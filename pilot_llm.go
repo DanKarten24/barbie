@@ -59,6 +59,31 @@ func (s credentialStore) saveLLMSettings(w http.ResponseWriter, r *http.Request,
 		invalid("Выберите провайдера LLM.")
 		return
 	}
+	token := strings.TrimSpace(r.PostForm.Get("polza_key"))
+	if len(token) > maxTokenBytes || strings.ContainsAny(token, "\r\n\x00") {
+		invalid("Некорректный формат ключа Polza.ai.")
+		return
+	}
+	if r.PostForm.Get("section") == "provider" {
+		if token != "" {
+			if err := s.save(r.Context(), current.ID, []credentialUpdate{{name: polzaToken, value: token}}); err != nil {
+				http.Error(w, "Не удалось сохранить API-ключ", http.StatusServiceUnavailable)
+				return
+			}
+		} else {
+			configured, err := s.configured(r.Context(), current.ID)
+			if err != nil {
+				http.Error(w, "Настройки LLM недоступны", http.StatusServiceUnavailable)
+				return
+			}
+			if !configured[polzaToken] {
+				invalid("Укажите API-ключ Polza.ai.")
+				return
+			}
+		}
+		http.Redirect(w, r, "/settings?saved=1#llm", http.StatusSeeOther)
+		return
+	}
 	for _, value := range []string{config.Router, config.Extraction, config.Orchestrator, config.UX} {
 		if value != "" && !modelID.MatchString(value) {
 			invalid("Проверьте ID моделей.")
@@ -67,11 +92,6 @@ func (s credentialStore) saveLLMSettings(w http.ResponseWriter, r *http.Request,
 	}
 	if config.Router == "" {
 		invalid("Укажите ID модели для Router.")
-		return
-	}
-	token := strings.TrimSpace(r.PostForm.Get("polza_key"))
-	if len(token) > maxTokenBytes || strings.ContainsAny(token, "\r\n\x00") {
-		invalid("Некорректный формат ключа Polza.ai.")
 		return
 	}
 
@@ -84,14 +104,6 @@ func (s credentialStore) saveLLMSettings(w http.ResponseWriter, r *http.Request,
 	defer tx.Rollback()
 	if token != "" {
 		err = s.writeCredential(ctx, tx, current.ID, credentialUpdate{name: polzaToken, value: token})
-	} else {
-		var exists bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM integration_credentials WHERE tenant_id=$1 AND name=$2)`, current.ID, polzaToken).Scan(&exists)
-		if err == nil && !exists {
-			_ = tx.Rollback()
-			invalid("Сохраните API-ключ Polza.ai.")
-			return
-		}
 	}
 	if err == nil {
 		_, err = tx.ExecContext(ctx, `
@@ -108,7 +120,7 @@ func (s credentialStore) saveLLMSettings(w http.ResponseWriter, r *http.Request,
 		http.Error(w, "Не удалось сохранить настройки LLM", http.StatusServiceUnavailable)
 		return
 	}
-	http.Redirect(w, r, "/settings?saved=1#llm", http.StatusSeeOther)
+	http.Redirect(w, r, "/settings?saved=1#llm-components", http.StatusSeeOther)
 }
 
 func (s credentialStore) pilotModel(ctx context.Context, tenantID int64) (pilotModel, error) {

@@ -150,7 +150,7 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 			}
 			model, err := credentials.pilotModel(ctx, current.ID)
 			if errors.Is(err, errPilotModelNotConfigured) {
-				http.Error(w, "Настройте API-ключ Polza.ai и модель Router в разделе «Языковые модели».", http.StatusServiceUnavailable)
+				http.Error(w, "Добавьте API-ключ в разделе «Языковые модели» и укажите модель маршрутизации в разделе «Модели компонентов».", http.StatusServiceUnavailable)
 				return
 			}
 			if err != nil {

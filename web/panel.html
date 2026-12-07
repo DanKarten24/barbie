@@ -43,17 +43,33 @@
       <form method="post" action="/settings/{{.Slug}}/test" id="test-{{.Slug}}"></form>
       {{end}}
       <form class="integration-form" id="llm" method="post" action="/settings/llm" autocomplete="off">
-        <h2>Языковые модели Polza.ai</h2>
-        <input type="hidden" name="provider" value="polza">
+        <h2>Языковые модели</h2>
+        <input type="hidden" name="section" value="provider">
+        <label for="llm-provider">Провайдер моделей</label>
+        <select id="llm-provider" name="provider" required>
+          <option value="polza"{{if eq .LLM.Provider "polza"}} selected{{end}}>Polza.ai</option>
+        </select>
         <label for="polza-key">API-ключ{{if .LLM.KeyConfigured}} · сохранён{{end}}</label>
         <input id="polza-key" name="polza_key" type="password" maxlength="8192" autocomplete="off">
-        <label for="llm-router">Router</label>
+        <div class="integration-actions">
+          <button class="submit" type="submit">Сохранить</button>
+          <button class="test-connection" type="submit" form="test-polza">Протестировать подключение</button>
+        </div>
+        {{if eq .CheckedProvider "polza"}}
+        <p class="connection-result {{if .ConnectionOK}}saved{{else}}error{{end}}" role="status">{{.ConnectionMessage}}</p>
+        {{end}}
+      </form>
+      <form method="post" action="/settings/polza/test#llm" id="test-polza"></form>
+      <form class="integration-form" id="llm-components" method="post" action="/settings/llm" autocomplete="off">
+        <h2>Модели компонентов</h2>
+        <input type="hidden" name="provider" value="{{.LLM.Provider}}">
+        <label for="llm-router">Маршрутизация (Router)</label>
         <input id="llm-router" name="router" value="{{.LLM.Router}}" maxlength="160" spellcheck="false" required>
-        <label for="llm-extraction">Нормализация</label>
+        <label for="llm-extraction">Нормализация данных</label>
         <input id="llm-extraction" name="extraction" value="{{.LLM.Extraction}}" maxlength="160" spellcheck="false">
-        <label for="llm-orchestrator">Orchestrator</label>
+        <label for="llm-orchestrator">Управление сценарием (Orchestrator)</label>
         <input id="llm-orchestrator" name="orchestrator" value="{{.LLM.Orchestrator}}" maxlength="160" spellcheck="false">
-        <label for="llm-ux">Conversation UX</label>
+        <label for="llm-ux">Формулировка ответов (Conversation UX)</label>
         <input id="llm-ux" name="ux" value="{{.LLM.UX}}" maxlength="160" spellcheck="false">
         <div class="integration-actions"><button class="submit" type="submit">Сохранить</button></div>
       </form>

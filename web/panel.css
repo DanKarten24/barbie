@@ -107,7 +107,8 @@ nav .settings { margin-top: auto; }
   border-radius: 8px;
 }
 .integration-form h2 { margin: 0 0 14px; font-size: 17px; }
-.integration-form input { width: 100%; margin-bottom: 4px; }
+.integration-form input, .integration-form select { width: 100%; margin-bottom: 4px; }
+.integration-form select { min-height: 38px; font: inherit; }
 .field-status { margin: 0 0 14px; color: #536175; font-size: 13px; }
 .integration-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .integration-actions button { padding: 8px 14px; }

@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const polzaBalanceURL = "https://polza.ai/api/v2/balance"
+
 const yclientsCompaniesURL = "https://api.yclients.ru/api/v1/companies?count=1"
 
 type providerStatusError int
@@ -53,6 +55,30 @@ func checkYClients(ctx context.Context, client *http.Client, url, partner string
 	return nil
 }
 
+func checkPolza(ctx context.Context, client *http.Client, token string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, polzaBalanceURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	response, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return providerStatusError(response.StatusCode)
+	}
+	var result struct {
+		Amount string `json:"amount"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&result); err != nil || result.Amount == "" {
+		return errors.New("Polza.ai did not confirm the connection")
+	}
+	return nil
+}
+
 func (s credentialStore) testConnection(umnico messagingFactory, client *http.Client) func(http.ResponseWriter, *http.Request, tenant, account) {
 	return func(w http.ResponseWriter, r *http.Request, current tenant, user account) {
 		ctx := r.Context()
@@ -71,6 +97,12 @@ func (s credentialStore) testConnection(umnico messagingFactory, client *http.Cl
 			if err == nil {
 				err = checkYClients(ctx, client, yclientsCompaniesURL, partner)
 			}
+		case "polza":
+			var token string
+			token, err = s.load(ctx, current.ID, polzaToken)
+			if err == nil {
+				err = checkPolza(ctx, client, token)
+			}
 		default:
 			http.NotFound(w, r)
 			return
@@ -81,6 +113,8 @@ func (s credentialStore) testConnection(umnico messagingFactory, client *http.Cl
 		case err == nil:
 			page.ConnectionOK = true
 			page.ConnectionMessage = "Подключение работает"
+		case errors.Is(err, sql.ErrNoRows) && page.CheckedProvider == "polza":
+			page.ConnectionMessage = "Сначала сохраните API-ключ Polza.ai"
 		case errors.Is(err, sql.ErrNoRows):
 			page.ConnectionMessage = "Сначала сохраните токен для этой интеграции"
 		case errors.As(err, &upstreamStatus) && (upstreamStatus == http.StatusUnauthorized || upstreamStatus == http.StatusForbidden):
