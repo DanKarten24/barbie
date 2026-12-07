@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{if .Settings}}Настройки{{else}}Диалоги{{end}}</title>
+  <link rel="stylesheet" href="/assets/panel.css">
+  <script defer src="/assets/panel.js"></script>
+</head>
+<body class="panel">
+  <aside class="sidebar">
+    <button class="toggle" type="button" aria-controls="sidebar-menu" aria-expanded="true" aria-label="Свернуть меню" title="Свернуть меню"><span aria-hidden="true">☰</span></button>
+    <nav id="sidebar-menu" aria-label="Меню">
+      <a href="/" title="Диалоги" aria-label="Диалоги" {{if not .Settings}}aria-current="page"{{end}}><span aria-hidden="true">▤</span><span class="label">Диалоги</span></a>
+      {{if .Admin}}<a href="/settings" class="settings" title="Настройки" aria-label="Настройки" {{if .Settings}}aria-current="page"{{end}}><span aria-hidden="true">⚙</span><span class="label">Настройки</span></a>{{end}}
+    </nav>
+  </aside>
+  <header class="topbar"><span class="profile">{{.Login}}</span></header>
+  <main aria-label="{{if .Settings}}Настройки{{else}}Диалоги{{end}}">
+    {{if .Settings}}
+    <section class="integration-settings">
+      {{if .ManageDiagnostics}}<nav><a href="/diagnostics">Диагностика</a></nav>{{end}}
+      <h1>Настройки</h1>
+      {{if .Saved}}<p class="saved" role="status">Изменения сохранены</p>{{end}}
+      {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+      {{range .Integrations}}
+      <form class="integration-form" method="post" action="/settings/{{.Slug}}" autocomplete="off">
+        <h2>{{.Label}}</h2>
+        {{range .Fields}}
+        <label for="{{.Name}}">{{.Label}}</label>
+        <input id="{{.Name}}" name="{{.Name}}" type="password" maxlength="8192" autocomplete="off" spellcheck="false"
+          aria-describedby="{{.Name}}-status" {{if .Configured}}placeholder="••••••••"{{end}}>
+        <p id="{{.Name}}-status" class="field-status">{{if .Configured}}Сохранён. Заполните, чтобы заменить.{{else}}Токен не задан{{end}}</p>
+        {{end}}
+        <div class="integration-actions">
+          <button class="submit" type="submit">Сохранить</button>
+          <button class="test-connection" type="submit" form="test-{{.Slug}}">Протестировать подключение</button>
+        </div>
+        {{if eq $.CheckedProvider .Slug}}
+        <p class="connection-result {{if $.ConnectionOK}}saved{{else}}error{{end}}" role="status">{{$.ConnectionMessage}}</p>
+        {{end}}
+      </form>
+      <form method="post" action="/settings/{{.Slug}}/test" id="test-{{.Slug}}"></form>
+      {{end}}
+      <form class="integration-form" id="llm" method="post" action="/settings/llm" autocomplete="off">
+        <h2>Языковые модели Polza.ai</h2>
+        <input type="hidden" name="provider" value="polza">
+        <label for="polza-key">API-ключ{{if .LLM.KeyConfigured}} · сохранён{{end}}</label>
+        <input id="polza-key" name="polza_key" type="password" maxlength="8192" autocomplete="off">
+        <label for="llm-router">Router</label>
+        <input id="llm-router" name="router" value="{{.LLM.Router}}" maxlength="160" spellcheck="false" required>
+        <label for="llm-extraction">Нормализация</label>
+        <input id="llm-extraction" name="extraction" value="{{.LLM.Extraction}}" maxlength="160" spellcheck="false">
+        <label for="llm-orchestrator">Orchestrator</label>
+        <input id="llm-orchestrator" name="orchestrator" value="{{.LLM.Orchestrator}}" maxlength="160" spellcheck="false">
+        <label for="llm-ux">Conversation UX</label>
+        <input id="llm-ux" name="ux" value="{{.LLM.UX}}" maxlength="160" spellcheck="false">
+        <div class="integration-actions"><button class="submit" type="submit">Сохранить</button></div>
+      </form>
+    </section>
+    {{else}}
+    <section class="dialog-workspace{{if .SelectedDialog}} has-selection{{end}}">
+      {{template "dialog-list" .}}
+      {{with .SelectedDialog}}
+      <section class="chat" aria-label="Переписка">
+        <header class="chat-header">
+          <a class="chat-back" href="/" aria-label="К списку диалогов">←</a>
+          {{template "avatar" .}}
+          <h2>{{.Name}}</h2>
+        </header>
+        <div class="chat-messages">
+          <button type="button" class="older" hidden>Показать предыдущие сообщения</button>
+          <div class="chat-history">
+            {{range $.Messages}}
+            {{if .Day}}<div class="chat-day">{{.Day}}</div>{{end}}
+            <article data-local="{{.Local}}" class="chat-bubble{{if .Outgoing}} outgoing{{end}}">
+              {{if .Sender}}<small>{{.Sender}}</small>{{end}}
+              {{if .Text}}<p>{{.Text}}</p>{{end}}
+              {{if .HasAttachments}}<p class="chat-attachment">Вложение в Umnico</p>{{end}}
+              <time datetime="{{.Timestamp}}">{{.Time}}</time>
+            </article>
+            {{end}}
+          </div>
+        </div>
+      </section>
+      {{end}}
+    </section>
+    {{end}}
+  </main>
+</body>
+</html>
+{{define "avatar"}}
+<span class="dialog-avatar" aria-hidden="true">
+  {{.Initials}}{{if .Avatar}}<img class="dialog-avatar-image" src="{{.Avatar}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{end}}
+</span>
+{{end}}
+
+{{define "dialog-list"}}
+<section class="dialog-list" data-through="{{.DialogThrough}}" aria-label="Список диалогов">
+  <h1>Диалоги</h1>
+  {{range .Dialogs}}
+  <a class="dialog-link" href="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}"{{if .Selected}} aria-current="page"{{end}}>
+    {{template "avatar" .}}
+    <span class="dialog-preview">
+      <strong class="dialog-name">{{.Name}}</strong>
+      <span class="dialog-preview-line">
+        {{if .Source.File}}<img class="channel-icon" src="/assets/icons/{{.Source.File}}.svg" alt="{{.Source.Label}}" title="{{.Source.Label}}">{{end}}
+        <span class="dialog-preview-text">{{if .Text}}{{.Text}}{{else if .HasAttachments}}Вложение{{end}}</span>
+      </span>
+    </span>
+    <time class="dialog-date" datetime="{{.Timestamp}}">{{.Date}}</time>
+  </a>
+  {{else}}
+  <p class="dialog-empty">Пока нет сообщений</p>
+  {{end}}
+  {{if .MoreDialogs}}<button type="button" class="older load-older-dialogs">Загрузить старее</button>{{end}}
+</section>
+{{end}}

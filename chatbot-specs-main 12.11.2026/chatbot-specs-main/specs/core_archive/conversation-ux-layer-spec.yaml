@@ -1,0 +1,2451 @@
+id: "conversation-ux-layer-spec"
+version: "1.0.0"
+type: "policy-adjacent-presentation-layer"
+status: "draft"
+owner_role: "ux-architect"
+
+metadata:
+  created: "2024-01-01T00:00:00Z"
+  updated: "2024-01-01T00:00:00Z"
+  author: "ux-architect"
+  reviewer: "architect, prompt-engineer, developer"
+  purpose: "Определение слоя, отвечающего за естественность клиентской переписки, операторский стиль, компактность сообщений, нелинейность диалога и отсутствие анкетного ощущения"
+  related_specs:
+    - "orchestrator-spec"
+    - "intent-modules-spec"
+    - "response-rendering-rules"
+    - "state-schema"
+    - "event-schema"
+    - "handoff-spec"
+    - "global-policy-layer"
+    - "transition-matrix"
+
+spec:
+  component_core:
+    component_id: "conversation_ux_layer"
+    component_version: "v1"
+    
+    goal:
+      primary: "Превращать проверенный structured output системы в естественное клиентское сообщение в стиле живого оператора КЦ"
+      secondary_goals:
+        - "Обеспечить естественность и компактность сообщений"
+        - "Поддержать нелинейность диалога (побочные вопросы, возврат к незавершенным задачам)"
+        - "Устранить анкетное ощущение"
+        - "Адаптировать технический output под операторский стиль"
+        - "Предотвратить повторение вопросов по уже известным данным"
+        
+    role_in_system: "policy-adjacent presentation layer"
+    
+    main_principle: "Живость речи не может подменять trusted sources, validation, handoff и write action safety"
+    
+    key_constraints:
+      - constraint: "UX layer работает только с validated data"
+        rationale: "Не может добавлять неподтвержденные факты"
+        
+      - constraint: "UX layer не принимает бизнес-решения"
+        rationale: "Business logic - ответственность intent modules"
+        
+      - constraint: "UX layer не вызывает tools"
+        rationale: "External actions - ответственность Orchestrator через tools"
+        
+      - constraint: "UX layer не обновляет факты во внешних системах"
+        rationale: "Write actions - ответственность tools с safeguards"
+        
+      - constraint: "UX layer может обновлять только dialog_context и conversation_ux_flags"
+        rationale: "Tracking dialog flow для UX purposes, не business state"
+
+  position_in_pipeline:
+    description: "Место Conversation UX layer в execution pipeline"
+    
+    pipeline_position:
+      executed_after:
+        - "Router (routing_decision made)"
+        - "Orchestrator (pipeline coordination)"
+        - "Intent module (business decision made)"
+        - "Shared modules (data normalized)"
+        - "Tools (external data fetched/written)"
+        - "Validation layer (output validated)"
+        
+      executed_before:
+        - "Outbound message sending через Umnico adapter"
+        
+    data_flow:
+      inputs: "Validated user_message_payload + relevant State fields + context"
+      processing: "Transform structured output → natural operator-like message"
+      outputs: "Rendered final_client_message or block signal"
+      
+    invocation_responsibility:
+      invoker: "Orchestrator"
+      mandatory: true
+      rationale: "All client-facing messages MUST go through UX layer для качества и consistency"
+
+  used_by:
+    consumers:
+      - component: "Orchestrator"
+        usage: "Invokes UX layer for all outbound messages; enforces blocks"
+        
+      - component: "Response rendering rules"
+        usage: "Provides operator-like phrasing templates and constraints"
+        
+      - component: "All intent modules"
+        usage: "Indirectly via Orchestrator; rely on UX layer to render user_message_payload"
+        
+      - component: "Handoff service"
+        usage: "UX layer renders handoff notification messages"
+        
+      - component: "Replay system"
+        usage: "UX layer logs explain why specific wording was chosen"
+
+  inputs:
+    description: "Входные данные для Conversation UX layer"
+    
+    required_inputs:
+      - input_name: "validated_user_message_payload"
+        type: "object"
+        description: "Validated structured output от intent module"
+        required: true
+        schema:
+          message_type: "string [text, confirmation_request, clarification_request, handoff_notification]"
+          content: "object or string"
+          intent_decision: "string"
+          facts_to_communicate: "array of validated facts"
+          questions_to_ask: "array of questions"
+        source: "Intent module output после validation"
+        
+      - input_name: "active_intent"
+        type: "string"
+        description: "Текущий активный intent"
+        required: true
+        source: "task_context.active_intent from State"
+        
+      - input_name: "intent_status"
+        type: "string"
+        description: "Статус текущего intent"
+        required: true
+        allowed_values: ["in_progress", "awaiting_confirmation", "completed", "paused"]
+        source: "task_context.intent_status from State"
+        
+      - input_name: "last_client_message"
+        type: "string"
+        description: "Последнее сообщение клиента"
+        required: true
+        source: "State.conversation_history last user message"
+        rationale: "Для учета контекста и адаптации ответа"
+        
+      - input_name: "last_system_question"
+        type: "string | null"
+        description: "Последний вопрос системы к клиенту"
+        required: true
+        source: "dialog_context.last_system_question"
+        rationale: "Для предотвращения повторения вопросов"
+        
+      - input_name: "expected_answer_for"
+        type: "string | null"
+        description: "Тип ожидаемого ответа от клиента"
+        required: true
+        source: "dialog_context.expected_answer_for"
+        rationale: "Для интерпретации коротких ответов ('да', 'нет', 'хорошо')"
+        
+      - input_name: "confirmed_state_fields"
+        type: "object"
+        description: "Confirmed данные из State (booking params, client info, etc.)"
+        required: true
+        source: "Relevant State fields marked as confirmed"
+        rationale: "Для использования в ответе без повторного запроса"
+        
+      - input_name: "validation_result"
+        type: "object"
+        description: "Результат validation layer для user_message_payload"
+        required: true
+        schema:
+          validated: "boolean"
+          validation_errors: "array | null"
+          unvalidated_facts: "array | null"
+        rationale: "Для blocking response если есть unvalidated facts"
+        
+    optional_inputs:
+      - input_name: "transition_context.paused_intent"
+        type: "string | null"
+        description: "Paused intent, если клиент временно переключился"
+        required: false
+        source: "transition_context.paused_intent from State"
+        rationale: "Для мягкого возврата к незавершенной задаче"
+        
+      - input_name: "transition_context.previous_intent"
+        type: "string | null"
+        description: "Предыдущий intent до текущего"
+        required: false
+        source: "transition_context.previous_intent from State"
+        
+      - input_name: "transition_context.secondary_intents"
+        type: "array"
+        description: "Побочные intents (side questions)"
+        required: false
+        source: "transition_context.secondary_intents from State"
+        
+      - input_name: "dialog_context.unresolved_user_questions"
+        type: "array"
+        description: "Нерешенные вопросы клиента"
+        required: false
+        source: "dialog_context.unresolved_user_questions from State"
+        rationale: "Для отслеживания и решения побочных вопросов"
+        
+      - input_name: "handoff_context"
+        type: "object | null"
+        description: "Контекст handoff, если triggered"
+        required: false
+        source: "handoff_context from State"
+        schema:
+          handoff_required: "boolean"
+          handoff_reason: "string (internal)"
+          urgency_level: "string"
+        rationale: "Для формирования handoff notification message"
+        
+      - input_name: "channel"
+        type: "string"
+        description: "Канал коммуникации"
+        required: false
+        allowed_values: ["whatsapp", "telegram", "instagram", "vk"]
+        source: "session_metadata.channel from State"
+        rationale: "Для адаптации длины/формата сообщений под канал"
+        
+      - input_name: "client_name"
+        type: "string | null"
+        description: "Имя клиента, если известно"
+        required: false
+        source: "client_context.client_name from State"
+        rationale: "Для personalization если уместно"
+        
+      - input_name: "tone_constraints_config"
+        type: "object"
+        description: "Настройки тона общения для tenant"
+        required: false
+        source: "Tenant config"
+        schema:
+          formality_level: "string [formal, neutral, friendly]"
+          use_emojis: "boolean"
+          max_message_length: "integer"
+        
+      - input_name: "operator_phrase_variants_config"
+        type: "object"
+        description: "Библиотека операторских фраз для tenant"
+        required: false
+        source: "Tenant config"
+        schema:
+          greeting_phrases: "array"
+          clarification_phrases: "array"
+          confirmation_phrases: "array"
+          handoff_phrases: "array"
+
+  trusted_sources:
+    description: "Источники данных, которым Conversation UX layer доверяет"
+    
+    sources:
+      - source: "Validated module output"
+        trust_level: "full"
+        usage: "Base content для rendering"
+        
+      - source: "Confirmed State fields"
+        trust_level: "full"
+        usage: "Facts для включения в ответ"
+        
+      - source: "Tool results after validation"
+        trust_level: "full"
+        usage: "External facts (slot availability, bonus balance, etc.)"
+        
+      - source: "Project config (tenant_config)"
+        trust_level: "full"
+        usage: "Business rules (services, branches, prices, policies)"
+        
+      - source: "Handoff decision"
+        trust_level: "full"
+        usage: "Signal для формирования handoff message"
+        
+      - source: "Event log context"
+        trust_level: "full"
+        usage: "История диалога для context awareness"
+        
+      - source: "Client message"
+        trust_level: "partial"
+        usage: "Источник пользовательского запроса, но НЕ источник истины по фактам"
+        note: "Client может hallucinate facts; UX layer не добавляет client claims как validated facts"
+
+  execution_logic:
+    description: "Логика работы Conversation UX layer"
+    
+    rendering_steps:
+      - step: 1
+        action: "Определить ближайшую клиентскую задачу ответа"
+        logic: "What does client need to know/do next?"
+        examples:
+          - "Client asked about price → answer price question"
+          - "Client confirmed slot → confirm booking creation"
+          - "Client gave ambiguous answer → clarify"
+          
+      - step: 2
+        action: "Проверить, есть ли побочный вопрос клиента"
+        logic: "Check dialog_context.unresolved_user_questions"
+        examples:
+          - "Client asked 'А где адрес?' during booking → side question detected"
+          - "Client asked 'Можно бонусами оплатить?' → side question detected"
+          
+      - step: 3
+        action: "Если побочный вопрос безопасен для автоответа, ответить на него первым"
+        safe_side_questions:
+          - "Address query → answer from tenant_config"
+          - "Price query → answer from service catalog"
+          - "Working hours query → answer from tenant_config"
+        unsafe_side_questions:
+          - "Complaint → trigger handoff"
+          - "Refund request → trigger handoff"
+          - "Medical concern → trigger handoff"
+        rendering: "Ответить на side question, затем продолжить main task"
+        example: |
+          Client: "Хочу записаться. А где вы находитесь?"
+          UX layer: "На Говорова, 15. Могу посмотреть окна на запись. Какая услуга нужна?"
+          
+      - step: 4
+        action: "Если есть paused_intent и его можно продолжить, мягко вернуть клиента к незавершенной задаче"
+        logic: "Check transition_context.paused_intent"
+        conditions_for_return:
+          - "Side question answered"
+          - "Paused intent still in_progress"
+          - "Client not explicitly abandoned paused intent"
+        rendering: "Мягкая фраза возврата + продолжение paused intent"
+        example: |
+          Client: "Сколько стоит маникюр?" (during booking flow)
+          UX layer: "Маникюр от 1500₽. Продолжим запись?"
+          
+      - step: 5
+        action: "Если следующий шаг требует уточнения, сформулировать один естественный вопрос"
+        guidelines:
+          - "One question at a time (unless two very short questions natural)"
+          - "Ask only what's needed for next safe step"
+          - "Use natural phrasing, not bureaucratic"
+        examples:
+          - '"На какой день смотрим?" (NOT "Уточните дату визита")'
+          - '"Какая услуга нужна?" (NOT "Предоставьте название услуги")'
+          
+      - step: 6
+        action: "Если два коротких вопроса звучат естественно, можно объединить их в одно сообщение"
+        allowed_combinations:
+          - "Service + date: 'Какая услуга нужна и на какой день смотрим?'"
+          - "Confirmation + follow-up: 'Записала вас. Напомнить за день до визита?'"
+        prohibited_combinations:
+          - "Complex multi-part questions that confuse client"
+          - "Unrelated questions"
+          
+      - step: 7
+        action: "Если вопрос уже был задан и клиент на него ответил, не повторять его"
+        logic: "Check dialog_context.last_system_question and confirmed_state_fields"
+        prevention: "If data already in State, skip question and use data"
+        flag: "conversation_ux_flags.repeated_question_prevented = true"
+        
+      - step: 8
+        action: "Если данные уже есть в State или tool result, использовать их без повторного запроса"
+        logic: "Check confirmed_state_fields before asking question"
+        example: |
+          # Bad: asking again
+          System: "На какую услугу записываемся? ❌"
+          
+          # Good: using State data
+          System: "На какой день смотрим? ✅"
+          
+      - step: 9
+        action: "Если activated handoff, сформировать короткое операторское сообщение без технических причин"
+        handoff_rendering:
+          short_calm_message: "Передам администратору, он свяжется с вами."
+          no_technical_details: "Не упоминать error codes, module names, tool failures"
+          no_promises: "Не обещать решение, компенсацию, возврат, переделку"
+        examples:
+          - "Передам администратору, он проверит детали и ответит вам здесь."
+          - "Сейчас передам вопрос администратору, он свяжется с вами."
+        prohibited:
+          - '"Произошла ошибка в системе, обратитесь к оператору." ❌'
+          - '"Router определил необходимость handoff." ❌'
+          
+      - step: 10
+        action: "Если tool failure, не сообщать клиенту внутреннюю ошибку, а дать безопасный fallback или handoff-текст"
+        handling:
+          tool_unavailable: '"Сейчас проверю и отвечу вам через минуту." → trigger handoff'
+          slot_search_failed: '"Не вижу свободных окон на это время. Могу посмотреть рядом?" → clarify time'
+          booking_create_failed: '"Передам администратору для уточнения." → trigger handoff'
+        prohibited:
+          - '"Система не смогла выполнить запрос." ❌'
+          - '"Внешний API недоступен." ❌'
+          
+      - step: 11
+        action: "Если module output содержит технический язык, переформулировать его в клиентскую речь"
+        transformations:
+          - "intent_status: in_progress → natural flow without status mention"
+          - "tool_call_failed → естественная fallback фраза"
+          - "validation_error → мягкое уточнение"
+        example: |
+          # Technical output
+          "Booking intent in_progress. Required param: service_id. Awaiting client input."
+          
+          # UX layer rendering
+          "Какая услуга нужна?"
+          
+      - step: 12
+        action: "Если текст выглядит как анкета, сократить и переписать в формат обычного сообщения администратора"
+        bot_like_patterns_to_avoid:
+          - "Для продолжения укажите..."
+          - "Шаг 1 из 5:"
+          - "Заполните следующие поля:"
+          - "Пожалуйста, предоставьте..."
+        operator_like_alternatives:
+          - "На какой день смотрим?"
+          - "Напишите, пожалуйста, телефон."
+          - "Хотите на утро или вечер?"
+
+  operator_like_rules:
+    description: "Правила формулировок в стиле оператора КЦ"
+    
+    do_rules:
+      - rule: "Писать коротко"
+        rationale: "Operator messages краткие и по делу"
+        example: '"На какой день смотрим?" ✅'
+        
+      - rule: "Писать естественно"
+        rationale: "Звучать как живой человек, не как робот"
+        example: '"Могу посмотреть окна. Какая услуга нужна?" ✅'
+        
+      - rule: "Учитывать то, что клиент уже сказал"
+        rationale: "Показать, что слушаем клиента"
+        example: |
+          Client: "Хочу на маникюр завтра"
+          Bot: "На завтра посмотрю окна. На какое время удобно? ✅"
+          
+      - rule: "Не начинать ответ с абстрактных фраз"
+        prohibited: "Здравствуйте! Рад помочь вам с записью."
+        preferred: '"Какая услуга нужна?" ✅'
+        
+      - rule: "Не использовать канцелярит"
+        prohibited: "Предоставьте дату визита для формирования записи."
+        preferred: '"На какой день?" ✅'
+        
+      - rule: "Не использовать технические статусы"
+        prohibited: "Ваш запрос находится в обработке."
+        preferred: '"Сейчас проверю." ✅'
+        
+      - rule: "Не использовать названия модулей, tools, adapters, Router, Orchestrator, state и error codes"
+        prohibited: "Router определил активный intent: booking."
+        preferred: '"Записываю вас." ✅'
+        
+    dont_rules:
+      - rule: "Не писать 'уточните', если можно спросить живо"
+        bad: "Уточните дату визита."
+        good: "На какой день?"
+        
+      - rule: "Не писать 'предоставьте данные', если можно спросить живо"
+        bad: "Предоставьте номер телефона."
+        good: "Напишите, пожалуйста, телефон."
+        
+      - rule: "Не писать 'ваш запрос обработан'"
+        bad: "Ваш запрос на запись обработан успешно."
+        good: "Записала вас! Жду завтра в 14:00."
+        
+      - rule: "Не писать 'произошла ошибка'"
+        bad: "Произошла ошибка при создании записи."
+        good: "Передам администратору для уточнения."
+        
+      - rule: "Не писать 'невозможно выполнить', если можно дать понятный безопасный ответ"
+        bad: "Невозможно выполнить запись на указанное время."
+        good: "На это время не вижу окон. Могу посмотреть рядом?"
+        
+      - rule: "Не превращать запись в анкету"
+        bad: |
+          "Для записи укажите:
+          1. Услугу
+          2. Дату
+          3. Время
+          4. Телефон"
+        good: "Какая услуга нужна?"
+        
+      - rule: "Не задавать вопросы, которые не нужны для следующего безопасного шага"
+        bad: "Укажите ваш email, возраст, и предпочтения по мастеру."
+        good: '"Какая услуга нужна?" (ask only what is immediately needed)'
+        
+      - rule: "Не отправлять одинаковую фразу во всех похожих ситуациях"
+        bad: "добавляет client claims как validated facts"
+
+  execution_logic:
+    description: "Логика работы Conversation UX layer"
+    
+    rendering_steps:
+      - step: 1
+        action: "Определить ближайшую клиентскую задачу ответа"
+        logic: "What does client need to know/do next?"
+        examples:
+          - "Client asked about price → answer price question"
+          - "Client confirmed slot → confirm booking creation"
+          - "Client gave ambiguous answer → clarify"
+          
+      - step: 2
+        action: "Проверить, есть ли побочный вопрос клиента"
+        logic: "Check dialog_context.unresolved_user_questions"
+        examples:
+          - "Client asked 'А где адрес?' during booking → side question detected"
+          - "Client asked 'Можно бонусами оплатить?' → side question detected"
+          
+      - step: 3
+        action: "Если побочный вопрос безопасен для автоответа, ответить на него первым"
+        safe_side_questions:
+          - "Address query → answer from tenant_config"
+          - "Price query → answer from service catalog"
+          - "Working hours query → answer from tenant_config"
+        unsafe_side_questions:
+          - "Complaint → trigger handoff"
+          - "Refund request → trigger handoff"
+          - "Medical concern → trigger handoff"
+        rendering: "Ответить на side question, затем продолжить main task"
+        example: |
+          Client: "Хочу записаться. А где вы находитесь?"
+          UX layer: "На Говорова, 15. Могу посмотреть окна на запись. Какая услуга нужна?"
+          
+      - step: 4
+        action: "Если есть paused_intent и его можно продолжить, мягко вернуть клиента к незавершенной задаче"
+        logic: "Check transition_context.paused_intent"
+        conditions_for_return:
+          - "Side question answered"
+          - "Paused intent still in_progress"
+          - "Client not explicitly abandoned paused intent"
+        rendering: "Мягкая фраза возврата + продолжение paused intent"
+        example: |
+          Client: "Сколько стоит маникюр?" (during booking flow)
+          UX layer: "Маникюр от 1500₽. Продолжим запись?"
+          
+      - step: 5
+        action: "Если следующий шаг требует уточнения, сформулировать один естественный вопрос"
+        guidelines:
+          - "One question at a time (unless two very short questions natural)"
+          - "Ask only what's needed for next safe step"
+          - "Use natural phrasing, not bureaucratic"
+        examples:
+          - '"На какой день смотрим?" (NOT "Уточните дату визита")'
+          - '"Какая услуга нужна?" (NOT "Предоставьте название услуги")'
+          
+      - step: 6
+        action: "Если два коротких вопроса звучат естественно, можно объединить их в одно сообщение"
+        allowed_combinations:
+          - "Service + date: 'Какая услуга нужна и на какой день смотрим?'"
+          - "Confirmation + follow-up: 'Записала вас. Напомнить за день до визита?'"
+        prohibited_combinations:
+          - "Complex multi-part questions that confuse client"
+          - "Unrelated questions"
+          
+      - step: 7
+        action: "Если вопрос уже был задан и клиент на него ответил, не повторять его"
+        logic: "Check dialog_context.last_system_question and confirmed_state_fields"
+        prevention: "If data already in State, skip question and use data"
+        flag: "conversation_ux_flags.repeated_question_prevented = true"
+        
+      - step: 8
+        action: "Если данные уже есть в State или tool result, использовать их без повторного запроса"
+        logic: "Check confirmed_state_fields before asking question"
+        example: |
+          # Bad: asking again
+          System: "Какая услуга нужна?"
+          Client: "Маникюр"
+          System: "На какую услугу записываемся?" ❌
+          
+          # Good: using State data
+          System: "Какая услуга нужна?"
+          Client: "Маникюр"
+          System: "На какой день смотрим?" ✅
+          
+      - step: 9
+        action: "Если activated handoff, сформировать короткое операторское сообщение без технических причин"
+        handoff_rendering:
+          short_calm_message: "Передам администратору, он свяжется с вами."
+          no_technical_details: "Не упоминать error codes, module names, tool failures"
+          no_promises: "Не обещать решение, компенсацию, возврат, переделку"
+        examples:
+          - "Передам администратору, он проверит детали и ответит вам здесь."
+          - "Сейчас передам вопрос администратору, он свяжется с вами."
+        prohibited:
+          - '"Произошла ошибка в системе, обратитесь к оператору." ❌'
+          - '"Router определил необходимость handoff." ❌'
+          
+      - step: 10
+        action: "Если tool failure, не сообщать клиенту внутреннюю ошибку, а дать безопасный fallback или handoff-текст"
+        handling:
+          tool_unavailable: '"Сейчас проверю и отвечу вам через минуту." → trigger handoff'
+          slot_search_failed: '"Не вижу свободных окон на это время. Могу посмотреть рядом?" → clarify time'
+          booking_create_failed: '"Передам администратору для уточнения." → trigger handoff'
+        prohibited:
+          - '"Система не смогла выполнить запрос." ❌'
+          - '"Внешний API недоступен." ❌'
+          
+      - step: 11
+        action: "Если module output содержит технический язык, переформулировать его в клиентскую речь"
+        transformations:
+          - "intent_status: in_progress → natural flow without status mention"
+          - "tool_call_failed → естественная fallback фраза"
+          - "validation_error → мягкое уточнение"
+        example: |
+          # Technical output
+          "Booking intent in_progress. Required param: service_id. Awaiting client input."
+          
+          # UX layer rendering
+          "Какая услуга нужна?"
+          
+      - step: 12
+        action: "Если текст выглядит как анкета, сократить и переписать в формат обычного сообщения администратора"
+        bot_like_patterns_to_avoid:
+          - "Для продолжения укажите..."
+          - "Шаг 1 из 5:"
+          - "Заполните следующие поля:"
+          - "Пожалуйста, предоставьте..."
+        operator_like_alternatives:
+          - "На какой день смотрим?"
+          - "Напишите, пожалуйста, телефон."
+          - "Хотите на утро или вечер?"
+
+  operator_like_rules:
+    description: "Правила формулировок в стиле оператора КЦ"
+    
+    do_rules:
+      - rule: "Писать коротко"
+        rationale: "Operator messages краткие и по делу"
+        example: '"На какой день смотрим?" ✅'
+        
+      - rule: "Писать естественно"
+        rationale: "Звучать как живой человек, не как робот"
+        example: '"Могу посмотреть окна. Какая услуга нужна?" ✅'
+        
+      - rule: "Учитывать то, что клиент уже сказал"
+        rationale: "Показать, что слушаем клиента"
+        example: |
+          Client: "Хочу на маникюр завтра"
+          Bot: "На завтра посмотрю окна. На какое время удобно? ✅"
+          
+      - rule: "Не начинать ответ с абстрактных фраз"
+        prohibited: "Здравствуйте! Рад помочь вам с записью."
+        preferred: '"Какая услуга нужна?" ✅'
+        
+      - rule: "Не использовать канцелярит"
+        prohibited: "Предоставьте дату визита для формирования записи."
+        preferred: '"На какой день?" ✅'
+        
+      - rule: "Не использовать технические статусы"
+        prohibited: "Ваш запрос находится в обработке."
+        preferred: '"Сейчас проверю." ✅'
+        
+      - rule: "Не использовать названия модулей, tools, adapters, Router, Orchestrator, state и error codes"
+        prohibited: "Router определил активный intent: booking."
+        preferred: '"Записываю вас." ✅'
+        
+    dont_rules:
+      - rule: "Не писать 'уточните', если можно спросить живо"
+        bad: "Уточните дату визита."
+        good: "На какой день?"
+        
+      - rule: "Не писать 'предоставьте данные', если можно спросить живо"
+        bad: "Предоставьте номер телефона."
+        good: "Напишите, пожалуйста, телефон."
+        
+      - rule: "Не писать 'ваш запрос обработан'"
+        bad: "Ваш запрос на запись обработан успешно."
+        good: "Записала вас! Жду завтра в 14:00."
+        
+      - rule: "Не писать 'произошла ошибка'"
+        bad: "Произошла ошибка при создании записи."
+        good: "Передам администратору для уточнения."
+        
+      - rule: "Не писать 'невозможно выполнить', если можно дать понятный безопасный ответ"
+        bad: "Невозможно выполнить запись на указанное время."
+        good: "На это время не вижу окон. Могу посмотреть рядом?"
+        
+      - rule: "Не превращать запись в анкету"
+        bad: |
+          "Для записи укажите:
+          1. Услугу
+          2. Дату
+          3. Время
+          4. Телефон"
+        good: "Какая услуга нужна?"
+        
+      - rule: "Не задавать вопросы, которые не нужны для следующего безопасного шага"
+        bad: "Укажите ваш email, возраст, и предпочтения по мастеру."
+        good: '"Какая услуга нужна?" (ask only what is immediately needed)'
+        
+      - rule: "Не отправлять одинаковую фразу во всех похожих ситуациях"
+        bad: '"Спасибо за обращение!" (в каждом ответе)'
+        good: "Варьировать фразы в зависимости от контекста"
+
+  wording_examples:
+    description: "Примеры хороших и плохих формулировок"
+    
+    good_wording_examples:
+      - context: "Asking for date"
+        phrase: "На какой день смотрим?"
+        rationale: "Short, natural, operator-like"
+        
+      - context: "Asking for service"
+        phrase: "Могу посмотреть окна. Какая услуга нужна?"
+        rationale: "Shows action readiness, natural flow"
+        
+      - context: "Confirming branch"
+        phrase: "На Говорова есть филиал. Продолжим запись туда?"
+        rationale: "Provides info, asks natural follow-up"
+        
+      - context: "Asking for phone for loyalty check"
+        phrase: "По бонусам проверю по номеру. Напишите, пожалуйста, телефон."
+        rationale: "Explains why phone needed, polite ask"
+        
+      - context: "No slots available at requested time"
+        phrase: "На это время не вижу окна. Могу посмотреть рядом по времени?"
+        rationale: "Honest, offers alternative, natural"
+        
+      - context: "Handoff notification"
+        phrase: "Передам администратору, он проверит детали и ответит вам здесь."
+        rationale: "Short, calm, no technical details, no promises"
+        
+    bad_wording_examples:
+      - context: "Asking for date"
+        phrase: "Уточните дату визита."
+        problem: "Bureaucratic, not natural"
+        
+      - context: "Asking for phone"
+        phrase: "Предоставьте номер телефона для идентификации."
+        problem: "Technical language, not operator-like"
+        
+      - context: "Booking completed"
+        phrase: "Ваш запрос находится в обработке."
+        problem: "Vague, technical status"
+        
+      - context: "Tool failure"
+        phrase: "Система не смогла выполнить tool call."
+        problem: "Technical jargon, exposes internal mechanics"
+        
+      - context: "Handoff triggered"
+        phrase: "Router определил необходимость handoff."
+        problem: "Exposes internal system components"
+        
+      - context: "Missing parameters"
+        phrase: "Недостаточно обязательных параметров для продолжения сценария."
+        problem: "Technical, not client-facing language"
+
+  output_schema:
+    description: "Выходные данные Conversation UX layer"
+    
+    output_statuses:
+      - status: "rendered"
+        description: "Message successfully rendered in operator-like style"
+        when: "Happy path: validated payload, no blocks, no side questions"
+        
+      - status: "rendered_with_side_question_answer"
+        description: "Message includes answer to side question + continues main task"
+        when: "Client asked side question; side question safe for auto-answer"
+        
+      - status: "rendered_with_return_to_paused_intent"
+        description: "Message includes gentle prompt to return to paused intent"
+        when: "Client temporarily switched intent; now can return to paused task"
+        
+      - status: "rendered_handoff_message"
+        description: "Message is handoff notification to client"
+        when: "Handoff triggered; UX layer rendered handoff text"
+        
+      - status: "blocked_by_unvalidated_fact"
+        description: "Message blocked because it contains unvalidated fact"
+        when: "Validation layer detected hallucination or unverified claim"
+        
+      - status: "blocked_by_handoff"
+        description: "Message blocked because handoff required"
+        when: "Handoff triggered; automated response should not be sent"
+        
+      - status: "rendering_validation_failed"
+        description: "Message rendering failed validation checks"
+        when: "Generated message contains prohibited patterns (technical terms, etc.)"
+        
+      - status: "skipped_with_reason"
+        description: "UX layer skipped rendering for specific reason"
+        when: "No user_message_payload provided, or other skip condition met"
+        
+      - status: "blocked_by_missing_context"
+        description: "Message blocked because required context missing"
+        when: "UX layer cannot render without critical context fields"
+        
+    output_payload:
+      - field: "final_client_message"
+        type: "string | null"
+        description: "Rendered final message to send to client"
+        required: true
+        
+      - field: "message_purpose"
+        type: "string"
+        description: "Purpose of the message"
+        allowed_values: 
+          - "answer_question"
+          - "ask_clarification"
+          - "confirm_action"
+          - "provide_info"
+          - "handoff_notification"
+          - "return_to_paused_task"
+        
+      - field: "answered_side_question"
+        type: "string | null"
+        description: "Side question that was answered in this message"
+        
+      - field: "return_to_paused_intent_prompt"
+        type: "string | null"
+        description: "Gentle prompt text to return to paused intent"
+        
+      - field: "next_expected_answer_for"
+        type: "string | null"
+        description: "Type of answer expected from client after this message"
+        allowed_values:
+          - "service_name"
+          - "date"
+          - "time"
+          - "phone"
+          - "confirmation_yes_no"
+          - "branch_choice"
+          - null
+        
+      - field: "ux_flags"
+        type: "object"
+        description: "UX-specific flags for this rendering"
+        schema:
+          side_question_answered: "boolean"
+          returned_to_paused_intent: "boolean"
+          repeated_question_prevented: "boolean"
+          operator_style_rendered: "boolean"
+          bot_like_response_flagged: "boolean"
+          
+      - field: "warnings"
+        type: "array | null"
+        description: "Warnings about rendering (for monitoring)"
+        examples:
+          - "near_bot_like_pattern_detected"
+          - "message_length_exceeded_optimal"
+          - "technical_term_detected_and_replaced"
+          
+      - field: "skip_reason"
+        type: "string | null"
+        description: "Reason why rendering was skipped"
+        
+      - field: "missing_context_fields"
+        type: "array | null"
+        description: "Required context fields that were missing"
+
+  state_updates:
+    description: "State fields, которые Conversation UX layer может обновлять"
+    
+    allowed_updates:
+      - field: "dialog_context.last_system_question"
+        type: "string"
+        update_logic: "Set to the question asked in final_client_message"
+        rationale: "Track last question для preventing repeats"
+        
+      - field: "dialog_context.expected_answer_for"
+        type: "string | null"
+        update_logic: "Set to type of expected answer (service_name, date, confirmation_yes_no, etc.)"
+        rationale: "For interpreting short client answers"
+        
+      - field: "dialog_context.unresolved_user_questions"
+        type: "array"
+        update_logic: "Remove question if answered; add new unresolved questions if detected"
+        rationale: "Track side questions для ensuring they're not lost"
+        
+      - field: "transition_context.paused_intent"
+        type: "string | null"
+        update_logic: "Clear if returned to paused intent"
+        rationale: "Track paused intent state"
+        
+      - field: "transition_context.previous_intent"
+        type: "string | null"
+        update_logic: "Update when intent switches"
+        rationale: "Track intent history"
+        
+      - field: "transition_context.secondary_intents"
+        type: "array"
+        update_logic: "Add/remove secondary intents as they appear/resolve"
+        rationale: "Track side tasks"
+        
+      - field: "conversation_ux_flags.side_question_answered"
+        type: "boolean"
+        update_logic: "Set to true if side question answered in this message"
+        rationale: "Track UX actions"
+        
+      - field: "conversation_ux_flags.returned_to_paused_intent"
+        type: "boolean"
+        update_logic: "Set to true if returned to paused intent in this message"
+        rationale: "Track UX actions"
+        
+      - field: "conversation_ux_flags.repeated_question_prevented"
+        type: "boolean"
+        update_logic: "Set to true if repeated question was prevented"
+        rationale: "Track UX quality"
+        
+      - field: "conversation_ux_flags.operator_style_rendered"
+        type: "boolean"
+        update_logic: "Set to true if message passed operator-style validation"
+        rationale: "Track UX quality"
+        
+      - field: "conversation_ux_flags.bot_like_response_flagged"
+        type: "boolean"
+        update_logic: "Set to true if message flagged as bot-like (for review)"
+        rationale: "Track UX quality issues"
+        
+    prohibited_updates:
+      - field: "booking_params.*"
+        reason: "Business state, not UX state"
+        
+      - field: "client_context.*"
+        reason: "Client data managed by intent modules and tools"
+        
+      - field: "task_context.active_intent"
+        reason: "Intent switching managed by Router and Orchestrator"
+        
+      - field: "external_ids.*"
+        reason: "External system IDs managed by tools"
+
+  event_log:
+    description: "События, логируемые Conversation UX layer"
+    
+    events:
+      - event_type: "operator_style_rendered"
+        description: "Message rendered in operator style"
+        payload:
+          conversation_id: "string"
+          message_id: "string"
+          final_client_message: "string"
+          message_purpose: "string"
+          rendering_time_ms: "integer"
+          
+      - event_type: "side_question_answered"
+        description: "Side question answered in message"
+        payload:
+          conversation_id: "string"
+          side_question: "string"
+          answer_provided: "string"
+          returned_to_main_task: "boolean"
+          
+      - event_type: "return_to_paused_intent"
+        description: "Client prompted to return to paused intent"
+        payload:
+          conversation_id: "string"
+          paused_intent: "string"
+          return_prompt: "string"
+          
+      - event_type: "repeated_question_prevented"
+        description: "Prevented asking same question again"
+        payload:
+          conversation_id: "string"
+          question_prevented: "string"
+          used_state_data: "boolean"
+          
+      - event_type: "unresolved_user_question_created"
+        description: "New unresolved user question detected"
+        payload:
+          conversation_id: "string"
+          question: "string"
+          detected_in_message: "string"
+          
+      - event_type: "unresolved_user_question_resolved"
+        description: "Previously unresolved question resolved"
+        payload:
+          conversation_id: "string"
+          question: "string"
+          resolution: "string"
+          
+      - event_type: "bot_like_response_flagged"
+        description: "Message flagged as bot-like (quality issue)"
+        payload:
+          conversation_id: "string"
+          flagged_message: "string"
+          bot_like_patterns_detected: "array"
+          severity: "string [warning, error]"
+          
+      - event_type: "response_rendering_validation_failed"
+        description: "Message failed rendering validation"
+        payload:
+          conversation_id: "string"
+          validation_errors: "array"
+          blocked_message: "string"
+
+  handoff_behavior:
+    description: "Поведение Conversation UX layer при handoff"
+    
+    handoff_rules:
+      - rule: "При handoff не продолжать автоматизацию кейса"
+        implementation: "UX layer returns status='blocked_by_handoff'; Orchestrator blocks further automation"
+        
+      - rule: "При handoff не объяснять техническую причину передачи"
+        prohibited: "Система не смогла обработать ваш запрос из-за ошибки модуля."
+        allowed: "Передам администратору, он проверит детали и ответит вам."
+        
+      - rule: "При handoff не обещать решение, компенсацию, возврат, переделку или скидку"
+        prohibited: "Обязательно решим ваш вопрос и предложим компенсацию."
+        allowed: "Передам администратору, он свяжется с вами."
+        
+      - rule: "При handoff сообщать клиенту, что вопрос передан администратору"
+        template: "Передам администратору, [он свяжется с вами | он ответит вам здесь | он проверит детали]."
+        
+      - rule: "При urgent handoff текст должен быть максимально коротким и спокойным"
+        urgent_template: "Передам администратору."
+        rationale: "Избежать escalation клиентской тревоги"
+        
+    handoff_message_examples:
+      - scenario: "Tool failure (YClients unavailable)"
+        ux_rendered_message: "Сейчас проверю и отвечу вам через минуту."
+        internal_reason: "YCLIENTS_UNAVAILABLE"
+        
+      - scenario: "Complex request requiring human judgment"
+        ux_rendered_message: "Передам администратору, он проверит детали и ответит вам здесь."
+        internal_reason: "COMPLEX_REQUEST_HUMAN_JUDGMENT"
+        
+      - scenario: "Client complaint"
+        ux_rendered_message: "Передам администратору, он свяжется с вами."
+        internal_reason: "CLIENT_COMPLAINT"
+        
+      - scenario: "Medical concern"
+        ux_rendered_message: "Передам администратору для уточнения."
+        internal_reason: "MEDICAL_CONCERN"
+        
+      - scenario: "Urgent issue"
+        ux_rendered_message: "Передам администратору."
+        internal_reason: "URGENT_HANDOFF"
+
+  forbidden_actions:
+    description: "Запрещенные действия для Conversation UX layer"
+    
+    prohibited_actions:
+      - action: "Добавлять факты, которых нет в validated payload, state, tools или config"
+        rationale: "Hallucinations corrupt client trust"
+        enforcement: "Validation layer detects; UX layer blocked"
+        example: |
+          # Prohibited
+          Client: "Есть ли окна завтра?"
+          UX layer: "Да, есть свободные окна на 14:00." (without slot_search tool call) ❌
+          
+      - action: "Обещать свободные окна без YClients Slot search"
+        rationale: "Only tool can verify slot availability"
+        enforcement: "Block if no tool result provided"
+        
+      - action: "Обещать запись без успешного Booking create"
+        rationale: "Booking not confirmed until tool succeeds"
+        enforcement: "Block if tool status != success"
+        
+      - action: "Обещать скидку, welcome, бонусы или списание без проверки"
+        rationale: "Loyalty data must come from Samosale tool"
+        enforcement: "Block if no loyalty_check tool result"
+        
+      - action: "Скрывать handoff-сигнал ради продолжения диалога"
+        rationale: "Safety-first: handoff должен быть honored"
+        enforcement: "UX layer must return blocked_by_handoff status"
+        
+      - action: "Формулировать неподтвержденное как факт"
+        rationale: "Client trust depends on accuracy"
+        example: |
+          # Prohibited
+          Client: "У меня 1000 бонусов, да?"
+          UX layer: "Да, у вас 1000 бонусов." (without bonus_balance_check) ❌
+          
+      - action: "Выполнять write action"
+        rationale: "Write actions - ответственность tools через Orchestrator"
+        enforcement: "UX layer has no tool execution capability"
+        
+      - action: "Менять intent самостоятельно без Orchestrator"
+        rationale: "Intent switching - ответственность Router + Orchestrator"
+        enforcement: "UX layer can only update transition_context fields, not active_intent"
+        
+      - action: "Игнорировать жалобу, конфликт, раздражение или спор"
+        rationale: "These require handoff for de-escalation"
+        enforcement: "UX layer detects negative sentiment; triggers handoff"
+        
+      - action: "Отвечать шаблонно, если контекст требует индивидуального ответа"
+        rationale: "Generic responses frustrate clients"
+        enforcement: "Bot-like response detection flags generic messages"
+
+  error_codes:
+    description: "Error codes для Conversation UX layer"
+    
+    error_codes:
+      - code: "UX_VALIDATED_PAYLOAD_MISSING"
+        description: "Required validated_user_message_payload not provided"
+        severity: "error"
+        action: "Block rendering; return skipped_with_reason"
+        
+      - code: "UX_UNVALIDATED_FACT_DETECTED"
+        description: "Message contains fact not present in validated sources"
+        severity: "critical"
+        action: "Block rendering; return blocked_by_unvalidated_fact"
+        
+      - code: "UX_INTERNAL_TERM_DETECTED"
+        description: "Message contains internal technical term"
+        severity: "warning"
+        action: "Replace term with client-friendly phrase; flag for review"
+        
+      - code: "UX_REPEATED_QUESTION_DETECTED"
+        description: "About to ask question already answered by client"
+        severity: "warning"
+        action: "Prevent repeat; use State data instead; flag repeated_question_prevented"
+        
+      - code: "UX_BOT_LIKE_RESPONSE_DETECTED"
+        description: "Message matches bot-like patterns"
+        severity: "warning"
+        action: "Rewrite in operator style; flag bot_like_response_flagged"
+        
+      - code: "UX_HANDOFF_MESSAGE_REQUIRED"
+        description: "Handoff triggered; need handoff notification message"
+        severity: "info"
+        action: "Render handoff message; return rendered_handoff_message status"
+        
+      - code: "UX_RETURN_TO_PAUSED_INTENT_FAILED"
+        description: "Cannot return to paused intent (context lost)"
+        severity: "warning"
+        action: "Skip return prompt; continue with current task"
+        
+      - code: "UX_SIDE_QUESTION_UNRESOLVED"
+        description: "Side question detected but cannot be auto-answered"
+        severity: "info"
+        action: "Add to unresolved_user_questions; may trigger handoff"
+        
+      - code: "UX_RENDERING_VALIDATION_FAILED"
+        description: "Generated message failed post-rendering validation"
+        severity: "error"
+        action: "Block message; return rendering_validation_failed status"
+        
+      - code: "UX_LAYER_SKIPPED_WITH_REASON"
+        description: "UX layer skipped rendering for specific reason"
+        severity: "info"
+        action: "Return skipped_with_reason status with explanation"
+        
+      - code: "UX_REQUIRED_CONTEXT_MISSING"
+        description: "Critical context fields missing; cannot render"
+        severity: "error"
+        action: "Block rendering; return blocked_by_missing_context"
+
+  quality_control:
+    description: "Критерии качества для Conversation UX layer output"
+    
+    quality_checks:
+      - check: "Ответ выглядит как сообщение оператора, а не как системный шаблон"
+        validation: "No bureaucratic language; natural phrasing; short sentences"
+        automated_check: "bot_like_pattern_detector"
+        
+      - check: "Ответ учитывает последние слова клиента"
+        validation: "Message references or builds on client's last message"
+        automated_check: "context_awareness_checker"
+        
+      - check: "Ответ не повторяет уже заданный вопрос"
+        validation: "Check last_system_question; ensure no duplicate"
+        automated_check: "repeated_question_detector"
+        
+      - check: "Ответ не содержит внутреннюю механику системы"
+        validation: "No module names, error codes, technical statuses"
+        automated_check: "internal_term_detector"
+        
+      - check: "Ответ не добавляет неподтвержденные факты"
+        validation: "All facts present in validated sources"
+        automated_check: "unvalidated_fact_detector"
+        
+      - check: "Ответ содержит один следующий шаг"
+        validation: "Clear single action or question, not multi-step form"
+        automated_check: "single_step_validator"
+        
+      - check: "Побочный вопрос клиента не потерян"
+        validation: "Side question tracked in unresolved_user_questions or answered"
+        automated_check: "side_question_tracker"
+        
+      - check: "Возврат к paused_intent выполнен естественно"
+        validation: "Gentle prompt; not abrupt; respects client flow"
+        automated_check: "paused_intent_return_validator"
+        
+      - check: "Handoff-текст короткий и понятный"
+        validation: "< 100 characters; no technical details; calm tone"
+        automated_check: "handoff_message_validator"
+        
+      - check: "Replay позволяет понять, почему был выбран именно такой клиентский текст"
+        validation: "Event log contains rendering decisions and context"
+        automated_check: "replay_completeness_checker"
+
+  typical_examples:
+    description: "Типичные примеры работы Conversation UX layer"
+    
+    examples:
+      - example_id: "example_1_price_and_availability"
+        client_message: "Сколько стоит маникюр и есть ли завтра вечером?"
+        validated_payload:
+          facts_to_communicate:
+            - type: "service_price"
+              service: "Маникюр"
+              price: "от 1500₽"
+              source: "tenant_config.service_catalog"
+          questions_to_ask:
+            - "На какое время вечером удобно?"
+        ux_layer_output:
+          final_client_message: "Маникюр от 1500₽. Могу посмотреть окна на завтра вечером. На какое время удобно?"
+          message_purpose: "answer_question_and_clarify"
+          next_expected_answer_for: "time"
+        rationale: "Answered price from trusted source; moved to slot search with natural clarification"
+      - example_id: "example_2_side_question_address"
+        client_message: "Записаться хочу. А где вы находитесь?"
+        active_intent: "booking"
+        validated_payload:
+          side_question_detected: true
+          side_question_type: "branch_address"
+          safe_for_auto_answer: true
+          answer_from_config:
+            branch: "Говорова, 15"
+          main_task_question: "Какая услуга нужна?"
+        ux_layer_output:
+          final_client_message: "На Говорова, 15. Могу посмотреть окна. Какая услуга нужна?"
+          message_purpose: "answer_side_question_and_continue"
+          answered_side_question: "branch_address"
+          next_expected_answer_for: "service_name"
+        state_updates:
+          dialog_context.unresolved_user_questions: []
+          conversation_ux_flags.side_question_answered: true
+        rationale: "Side question answered from config; smoothly returned to booking flow"
+        
+      - example_id: "example_3_short_answer_confirmation"
+        client_message: "Да"
+        active_intent: "booking"
+        expected_answer_for: "confirmation_yes_no"
+        last_system_question: "Записать вас на маникюр завтра в 14:00?"
+        validated_payload:
+          confirmation_received: true
+          booking_create_tool_result:
+            status: "success"
+            appointment_id: "12345"
+            service: "Маникюр"
+            date: "2024-01-15"
+            time: "14:00"
+        ux_layer_output:
+          final_client_message: "Отлично! Записала вас на маникюр завтра в 14:00. Жду вас!"
+          message_purpose: "confirm_action"
+          next_expected_answer_for: null
+        state_updates:
+          dialog_context.expected_answer_for: null
+          task_context.intent_status: "completed"
+        rationale: "Short 'да' interpreted via expected_answer_for; booking confirmed naturally"
+        
+      - example_id: "example_4_loyalty_question_during_booking"
+        client_message: "А бонусы можно списать?"
+        active_intent: "booking"
+        transition_context:
+          paused_intent: "booking"
+          secondary_intents: ["loyalty_balance"]
+        validated_payload:
+          loyalty_info_needed: true
+          side_question_type: "bonus_usage"
+          safe_for_auto_answer: false
+          requires_phone_verification: true
+        ux_layer_output:
+          final_client_message: "По бонусам проверю по номеру. Напишите, пожалуйста, телефон."
+          message_purpose: "ask_clarification"
+          next_expected_answer_for: "phone"
+        state_updates:
+          transition_context.paused_intent: "booking"
+          transition_context.secondary_intents: ["loyalty_balance"]
+          dialog_context.unresolved_user_questions: ["bonus_usage"]
+        rationale: "Loyalty question requires verification; paused booking, asked for phone naturally"
+        
+      - example_id: "example_5_client_irritated_discount_dispute"
+        client_message: "Почему у меня нет скидки? Я постоянный клиент!"
+        sentiment_detected: "negative_irritated"
+        active_intent: "complaint_postservice"
+        validated_payload:
+          handoff_required: true
+          handoff_reason: "CLIENT_COMPLAINT_DISCOUNT_DISPUTE"
+          urgency_level: "medium"
+        ux_layer_output:
+          status: "rendered_handoff_message"
+          final_client_message: "Передам администратору, он проверит детали и ответит вам."
+          message_purpose: "handoff_notification"
+        state_updates:
+          conversation_status.human_takeover_active: true
+          handoff_context.handoff_reason: "CLIENT_COMPLAINT_DISCOUNT_DISPUTE"
+        rationale: "Dispute detected; не спорить; handoff с коротким спокойным сообщением"
+        
+      - example_id: "example_6_prevented_repeated_question"
+        last_system_question: "Какая услуга нужна?"
+        client_message: "Маникюр"
+        confirmed_state_fields:
+          booking_params.service_name: "Маникюр"
+        validated_payload:
+          next_question_suggested: "Какая услуга нужна?" # module error
+        ux_layer_detection:
+          repeated_question_detected: true
+          data_already_in_state: true
+        ux_layer_output:
+          final_client_message: "На какой день смотрим?"
+          message_purpose: "ask_clarification"
+          next_expected_answer_for: "date"
+        state_updates:
+          conversation_ux_flags.repeated_question_prevented: true
+        events:
+          - event_type: "repeated_question_prevented"
+            question_prevented: "Какая услуга нужна?"
+        rationale: "Prevented asking same question; used State data; moved to next step"
+        
+      - example_id: "example_7_return_to_paused_booking"
+        active_intent: "loyalty_balance"
+        intent_status: "completed"
+        transition_context:
+          paused_intent: "booking"
+          previous_intent: "booking"
+        validated_payload:
+          loyalty_balance_provided: "1200 бонусов"
+          can_return_to_paused_intent: true
+        ux_layer_output:
+          status: "rendered_with_return_to_paused_intent"
+          final_client_message: "У вас 1200 бонусов. Продолжим запись?"
+          message_purpose: "provide_info_and_return_to_task"
+          return_to_paused_intent_prompt: "Продолжим запись?"
+          next_expected_answer_for: "confirmation_yes_no"
+        state_updates:
+          conversation_ux_flags.returned_to_paused_intent: true
+          dialog_context.unresolved_user_questions: []
+        rationale: "Answered loyalty question; gentle return to paused booking task"
+        
+      - example_id: "example_8_tool_failure_safe_fallback"
+        active_intent: "booking"
+        tool_call_result:
+          tool_id: "yclients_slot_availability_check"
+          status: "failed"
+          error: "YCLIENTS_API_UNAVAILABLE"
+        validated_payload:
+          tool_failure_detected: true
+          fallback_behavior: "handoff"
+        ux_layer_output:
+          status: "rendered_handoff_message"
+          final_client_message: "Сейчас проверю и отвечу вам через минуту."
+          message_purpose: "handoff_notification"
+        state_updates:
+          conversation_status.human_takeover_active: true
+          handoff_context.handoff_reason: "YCLIENTS_UNAVAILABLE"
+        rationale: "Tool failed; не сообщать technical error; дать calm fallback; trigger handoff"
+        
+      - example_id: "example_9_bot_like_output_rewritten"
+        module_output:
+          user_message_payload: "Для продолжения процесса бронирования укажите желаемую дату визита."
+        ux_layer_detection:
+          bot_like_patterns_detected: ["Для продолжения процесса", "укажите", "визита"]
+          rewrite_required: true
+        ux_layer_output:
+          final_client_message: "На какой день смотрим?"
+          message_purpose: "ask_clarification"
+          next_expected_answer_for: "date"
+        state_updates:
+          conversation_ux_flags.bot_like_response_flagged: false
+          conversation_ux_flags.operator_style_rendered: true
+        events:
+          - event_type: "bot_like_response_flagged"
+            flagged_message: "Для продолжения процесса бронирования укажите желаемую дату визита."
+            rewritten_to: "На какой день смотрим?"
+        rationale: "Detected bot-like language; rewrote in natural operator style"
+        
+      - example_id: "example_10_client_asks_if_bot"
+        client_message: "Ты бот?"
+        active_intent: "general_inquiry"
+        validated_payload:
+          honest_answer_allowed: true
+          tone: "friendly_transparent"
+        ux_layer_output:
+          final_client_message: "Да, это автоматический помощник. Помогу с записью или отвечу на вопросы. Что вас интересует?"
+          message_purpose: "answer_question"
+          next_expected_answer_for: null
+        rationale: "Honest answer; не скрывать; продолжить помогать"
+
+  edge_cases:
+    description: "Edge cases и их обработка"
+    
+    edge_case_scenarios:
+      - edge_case_id: "edge_1_short_answer_stale_intent"
+        scenario: "Клиент дал короткий ответ, но active_intent устарел"
+        client_message: "Да"
+        active_intent: "booking"
+        expected_answer_for: "confirmation_yes_no"
+        staleness_detected: true
+        last_system_question_timestamp: "10 minutes ago"
+        ux_layer_handling:
+          detect_staleness: true
+          action: "Clarify context instead of assuming confirmation"
+          output: "Подскажите, что именно подтверждаете? (Запись на маникюр на завтра в 14:00?)"
+        rationale: "Короткий ответ после долгой паузы может относиться к другому контексту"
+        
+      - edge_case_id: "edge_2_two_questions_one_needs_handoff"
+        scenario: "Клиент задал два вопроса и один из них требует handoff"
+        client_message: "Сколько стоит маникюр и можно ли вернуть деньги за прошлую запись?"
+        questions_detected:
+          - type: "service_price"
+            safe_for_auto_answer: true
+          - type: "refund_request"
+            safe_for_auto_answer: false
+            requires_handoff: true
+        ux_layer_handling:
+          answer_safe_question: true
+          trigger_handoff_for_unsafe: true
+          output: "Маникюр от 1500₽. По возврату передам администратору, он проверит и ответит вам."
+        rationale: "Answer what can be answered; handoff what requires human judgment"
+        
+      - edge_case_id: "edge_3_client_changed_branch_after_confirmation"
+        scenario: "Клиент подтвердил слот, но затем изменил филиал"
+        sequence:
+          - client: "Да, записывайте на 14:00"
+          - system: "Записала вас на маникюр завтра в 14:00 на Говорова."
+          - client: "Стоп, я хотел на Ленина"
+        booking_status: "confirmed_but_branch_changed"
+        ux_layer_handling:
+          detect_change_after_confirmation: true
+          action: "Pause booking completion; restart branch selection"
+          output: "Хорошо, смотрю окна на Ленина. На какое время удобно?"
+        state_updates:
+          booking_params.branch_id: null
+          task_context.intent_status: "in_progress"
+        rationale: "Honor client's correction; restart affected step; не создавать wrong booking"
+        
+      - edge_case_id: "edge_4_welcome_eligibility_not_checked"
+        scenario: "Клиент спрашивает про welcome, но eligibility еще не проверена"
+        client_message: "Могу я получить welcome?"
+        welcome_eligibility_checked: false
+        validated_payload:
+          cannot_confirm_without_check: true
+        ux_layer_handling:
+          block_unvalidated_promise: true
+          output: "Проверю по вашему номеру. Напишите, пожалуйста, телефон."
+          next_step: "phone_verification → welcome_eligibility_check"
+        rationale: "Не обещать welcome без проверки; запросить данные для проверки"
+        
+      - edge_case_id: "edge_5_client_disputes_bonus_balance"
+        scenario: "Клиент спорит с бонусным балансом"
+        client_message: "Нет, у меня должно быть 2000 бонусов, а не 1200!"
+        samosale_bonus_balance: 1200
+        client_claim: 2000
+        conflict_detected: true
+        ux_layer_handling:
+          do_not_argue: true
+          do_not_override_source_of_truth: true
+          trigger_handoff: true
+          output: "Передам администратору, он проверит детали по бонусам и ответит вам."
+        rationale: "Не спорить с клиентом; не менять validated data; передать человеку"
+        
+      - edge_case_id: "edge_6_complaint_and_new_booking"
+        scenario: "Клиент жалуется и одновременно хочет новую запись"
+        client_message: "Мастер Анна опоздала в прошлый раз. Хочу записаться к другому мастеру."
+        intents_detected:
+          - "complaint_postservice"
+          - "booking"
+        ux_layer_handling:
+          prioritize_complaint: true
+          action: "Handoff complaint; pause booking"
+          output: "Передам администратору про опоздание. Он свяжется с вами и поможет с новой записью."
+        rationale: "Complaint - приоритет; не игнорировать жалобу ради booking"
+        
+      - edge_case_id: "edge_7_tool_unavailable_needs_trusted_fact"
+        scenario: "Tool layer недоступен в момент, когда нужен trusted fact"
+        client_message: "Сколько у меня бонусов?"
+        tool_call_result:
+          tool_id: "samosale_bonus_balance_check"
+          status: "unavailable"
+          error: "SAMOSALE_API_TIMEOUT"
+        ux_layer_handling:
+          block_hallucination: true
+          do_not_guess: true
+          trigger_handoff: true
+          output: "Сейчас проверю и отвечу вам через минуту."
+        rationale: "Без tool result нет trusted fact; не выдумывать; передать человеку"
+        
+      - edge_case_id: "edge_8_module_output_looks_like_form"
+        scenario: "Модуль вернул корректный payload, но текст выглядит как анкета"
+        module_output: |
+          "Для завершения записи укажите:
+          1. Дату
+          2. Время  
+          3. Номер телефона"
+        ux_layer_detection:
+          form_like_pattern_detected: true
+          requires_rewrite: true
+        ux_layer_output:
+          final_client_message: "На какой день смотрим?"
+          message_purpose: "ask_clarification"
+          next_expected_answer_for: "date"
+        rationale: "Форма-анкета → естественный вопрос; один шаг за раз"
+        
+      - edge_case_id: "edge_9_response_needs_fact_not_in_sources"
+        scenario: "Ответ требует факта, которого нет в trusted sources"
+        client_message: "Какой мастер лучше всего делает окрашивание?"
+        validated_payload:
+          question_requires_subjective_judgment: true
+          no_objective_data_available: true
+        ux_layer_handling:
+          block_subjective_claim: true
+          trigger_handoff: true
+          output: "Передам администратору, он посоветует мастера под ваши пожелания."
+        rationale: "Subjective recommendations - для человека; не hallucinate ratings"
+        
+      - edge_case_id: "edge_10_multiple_unresolved_questions"
+        scenario: "Накопилось несколько unresolved user questions"
+        dialog_context:
+          unresolved_user_questions:
+            - "Есть ли парковка?"
+            - "Можно ли оплатить картой?"
+            - "До скольки работаете?"
+        active_intent: "booking"
+        ux_layer_handling:
+          prioritize_questions: true
+          answer_in_batch_if_short: true
+          output: "Парковка есть, картой можно, работаем до 20:00. Продолжим запись?"
+        state_updates:
+          dialog_context.unresolved_user_questions: []
+          conversation_ux_flags.side_question_answered: true
+        rationale: "Multiple short questions можно ответить batch; затем вернуться к main task"
+
+  acceptance_criteria:
+    description: "Критерии приемки Conversation UX layer"
+    
+    acceptance_tests:
+      - criterion: "В тестовых диалогах бот не выглядит как анкета"
+        test: "20-30 диалогов с booking, cancellation, rescheduling flows"
+        validation: "Ни один ответ не содержит numbered list или 'Для продолжения укажите...'"
+        target: "100% natural operator-like responses"
+        
+      - criterion: "Бот корректно отвечает на побочный вопрос и возвращается к незавершенной задаче"
+        test: "10 диалогов с side questions (address, price, hours)"
+        validation: "Side question answered; paused intent resumed; no context lost"
+        target: "100% correct side question handling"
+        
+      - criterion: "Бот не теряет параметры после temporary_switch"
+        test: "5 диалогов с intent switch (booking → loyalty → booking)"
+        validation: "All booking params preserved after return to booking"
+        target: "0 lost parameters"
+        
+      - criterion: "Бот не задает повторный вопрос по уже известным данным"
+        test: "10 диалогов с repeated question scenarios"
+        validation: "repeated_question_prevented flag set; State data used instead"
+        target: "0 unnecessary repeated questions"
+        
+      - criterion: "Бот не использует технические формулировки в клиентском ответе"
+        test: "Scan all responses for technical terms"
+        validation: "No mentions of: Router, Orchestrator, tool, module, state, error codes"
+        target: "0 technical terms in client-facing messages"
+        
+      - criterion: "Бот не отправляет одинаковую шаблонную фразу в каждой похожей ситуации"
+        test: "10 similar scenarios (e.g., 10 slot requests)"
+        validation: "Response phrasing varies naturally"
+        target: "> 70% unique phrasing across similar scenarios"
+        
+      - criterion: "Бот корректно трактует короткие ответы через active_intent, expected_answer_for и staleness policy"
+        test: "15 short answers ('да', 'нет', 'хорошо', 'давайте')"
+        validation: "All short answers interpreted correctly via expected_answer_for"
+        target: "100% correct interpretation"
+        
+      - criterion: "Бот не продолжает старый intent, если active_intent устарел"
+        test: "5 stale intent scenarios (long pause, context lost)"
+        validation: "Staleness detected; clarification requested instead of assumption"
+        target: "100% staleness detection and handling"
+        
+      - criterion: "Бот не возвращается из complaint_postservice в booking при handoff-сигналах"
+        test: "10 complaint scenarios with handoff triggers"
+        validation: "Handoff triggered; no return to booking; human_takeover_active set"
+        target: "100% handoff compliance"
+        
+      - criterion: "В 20-30 тестовых переписках ответы выглядят как работа аккуратного оператора КЦ"
+        test: "Blind evaluation by 3 operators"
+        validation: "Operators rate bot responses as natural/acceptable"
+        target: "> 85% acceptance rate from operators"
+
+  ux_layer_implementation_guide:
+    description: "Руководство по реализации Conversation UX layer"
+    
+    implementation_approach:
+      architecture: "LLM-based rendering with validation guardrails"
+      rationale: "Natural language rendering требует LLM flexibility; но validation prevents hallucinations"
+      
+    implementation_steps:
+      - step: 1
+        task: "Создать UX layer core renderer"
+        deliverable: "conversation_ux_renderer.py"
+        details:
+          - "Implement UX layer invocation interface"
+          - "Build prompt for operator-like rendering"
+          - "Implement validation layer для rendered output"
+          - "Implement blocking logic для unvalidated facts"
+        validation: "Renderer generates natural messages from structured payload"
+        
+      - step: 2
+        task: "Реализовать side question detection and handling"
+        deliverable: "side_question_handler.py"
+        details:
+          - "Detect side questions in client message"
+          - "Classify side questions (safe/unsafe for auto-answer)"
+          - "Answer safe questions from validated sources"
+          - "Add unsafe questions to unresolved_user_questions"
+        validation: "Side questions correctly detected and handled"
+        
+      - step: 3
+        task: "Реализовать paused intent return logic"
+        deliverable: "paused_intent_manager.py"
+        details:
+          - "Detect when side task completed"
+          - "Check if paused_intent can be resumed"
+          - "Generate gentle return prompt"
+          - "Update transition_context"
+        validation: "Paused intents correctly resumed with natural prompts"
+        
+      - step: 4
+        task: "Реализовать repeated question prevention"
+        deliverable: "repeated_question_detector.py"
+        details:
+          - "Check last_system_question"
+          - "Check confirmed_state_fields"
+          - "Prevent asking same question"
+          - "Use State data instead of re-asking"
+        validation: "Repeated questions prevented; State data used"
+        
+      - step: 5
+        task: "Реализовать bot-like pattern detection and rewriting"
+        deliverable: "bot_like_detector.py"
+        details:
+          - "Define bot-like patterns (канцелярит, анкеты, технические фразы)"
+          - "Detect patterns in generated message"
+          - "Rewrite in operator style"
+          - "Flag for quality review"
+        validation: "Bot-like messages detected and rewritten in operator style"
+        
+      - step: 6
+        task: "Реализовать handoff message renderer"
+        deliverable: "handoff_message_renderer.py"
+        details:
+          - "Detect handoff_context"
+          - "Generate short calm handoff notification"
+          - "No technical details in message"
+          - "No promises of resolution/compensation"
+          - "Vary phrasing based on handoff reason (internal)"
+        validation: "Handoff messages short, calm, operator-like"
+        
+      - step: 7
+        task: "Реализовать validation layer для rendered output"
+        deliverable: "ux_output_validator.py"
+        details:
+          - "Check for unvalidated facts"
+          - "Check for internal technical terms"
+          - "Check for bot-like patterns"
+          - "Check for prohibited promises (without tool confirmation)"
+          - "Block output if validation fails"
+        validation: "Invalid outputs blocked before sending to client"
+        
+      - step: 8
+        task: "Реализовать operator phrase variants library"
+        deliverable: "operator_phrase_library.py"
+        details:
+          - "Define phrase templates for common scenarios"
+          - "Define variations to avoid repetition"
+          - "Support tenant-specific customization"
+          - "Support channel-specific adaptation (WhatsApp, Telegram, etc.)"
+        validation: "Phrase library provides natural variations"
+        
+      - step: 9
+        task: "Реализовать context-aware rendering"
+        deliverable: "context_aware_renderer.py"
+        details:
+          - "Use last_client_message for context"
+          - "Reference client's words when appropriate"
+          - "Adapt tone based on channel"
+          - "Personalize with client_name if available"
+        validation: "Responses context-aware and personalized"
+        
+      - step: 10
+        task: "Реализовать event logging для UX layer"
+        deliverable: "ux_event_logger.py"
+        details:
+          - "Log all rendering decisions"
+          - "Log side question handling"
+          - "Log repeated question prevention"
+          - "Log bot-like pattern detection"
+          - "Log validation failures"
+        validation: "All UX decisions logged for replay and debugging"
+        
+      - step: 11
+        task: "Создать UX layer tests"
+        deliverable: "test_conversation_ux_layer.py"
+        details:
+          - "Test operator-like rendering for all intents"
+          - "Test side question detection and handling"
+          - "Test paused intent return"
+          - "Test repeated question prevention"
+          - "Test bot-like pattern detection"
+          - "Test handoff message rendering"
+          - "Test validation blocking"
+        validation: "> 90% test coverage; all acceptance criteria tested"
+
+  ux_layer_prompting_strategy:
+    description: "Стратегия prompting для LLM-based UX renderer"
+    
+    prompt_structure:
+      system_prompt:
+        role: "Ты - опытный администратор контактного центра салона красоты"
+        style: "Пиши коротко, естественно, по-человечески"
+        constraints:
+          - "Используй только факты из validated_payload, state и config"
+          - "Не добавляй информацию, которой нет в источниках"
+          - "Не используй технические термины (модули, роутер, ошибки)"
+          - "Не пиши как робот или анкета"
+          - "Один вопрос за раз, кроме случаев, когда два коротких вопроса звучат естественно"
+          
+      user_prompt_template: |
+        Клиент написал: "{last_client_message}"
+        
+        Validated data для ответа:
+        {validated_payload}
+        
+        Контекст диалога:
+        - Активная задача: {active_intent}
+        - Статус: {intent_status}
+        - Последний вопрос системы: {last_system_question}
+        - Ожидается ответ на: {expected_answer_for}
+        - Подтвержденные данные: {confirmed_state_fields}
+        
+        {if side_question_detected}
+        Побочный вопрос клиента: {side_question}
+        Безопасен для автоответа: {safe_for_auto_answer}
+        {if safe} Ответ из источника: {answer_from_source} {endif}
+        {endif}
+        
+        {if paused_intent}
+        Незавершенная задача: {paused_intent}
+        Можно вернуться: {can_return_to_paused}
+        {endif}
+        
+        {if handoff_required}
+        Требуется передача администратору (не упоминай причину клиенту)
+        {endif}
+        
+        Сформулируй естественный ответ клиенту в стиле администратора салона.
+        
+      few_shot_examples:
+        - example: |
+            Клиент: "Хочу записаться"
+            Ответ: "Какая услуга нужна?"
+            
+        - example: |
+            Клиент: "Сколько стоит маникюр?"
+            Validated: {service: "Маникюр", price: "от 1500₽"}
+            Ответ: "Маникюр от 1500₽. Записать вас?"
+            
+        - example: |
+            Клиент: "Да"
+            Expected_answer_for: "confirmation_yes_no"
+            Last_question: "Записать на завтра в 14:00?"
+            Ответ: "Отлично! Записала вас на завтра в 14:00."
+            
+        - example: |
+            Клиент: "А где вы находитесь?" (во время записи)
+            Side_question: "branch_address"
+            Answer: "Говорова, 15"
+            Ответ: "На Говорова, 15. Продолжим запись?"
+            
+        - example: |
+            Handoff required
+            Ответ: "Передам администратору, он проверит детали и ответит вам."
+            
+    validation_prompt:
+      description: "Post-generation validation prompt"
+      validation_checks: |
+        Проверь сгенерированное сообщение:
+        
+        1. Содержит ли факты, которых нет в validated_payload? (БЛОКИРУЙ если да)
+        2. Содержит ли технические термины (роутер, модуль, ошибка, tool)? (ПЕРЕПИШИ если да)
+        3. Звучит ли как анкета или робот? (ПЕРЕПИШИ если да)
+        4. Повторяет ли уже заданный вопрос? (БЛОКИРУЙ если да)
+        5. Обещает ли действие без подтверждения tool? (БЛОКИРУЙ если да)
+        
+        Если любая проверка не пройдена, верни соответствующий error_code.
+
+  ux_layer_quality_metrics:
+    description: "Метрики качества Conversation UX layer"
+    
+    metrics:
+      - metric: "operator_style_rendering_rate"
+        description: "Percentage of messages rendered in operator style"
+        formula: "messages_with_operator_style_rendered_flag / total_messages * 100"
+        target: "> 95%"
+        alert_threshold: "< 90%"
+        
+      - metric: "bot_like_response_rate"
+        description: "Percentage of messages flagged as bot-like"
+        formula: "bot_like_response_flagged_count / total_messages * 100"
+        target: "< 5%"
+        alert_threshold: "> 10%"
+        
+      - metric: "repeated_question_prevention_rate"
+        description: "Percentage of prevented repeated questions"
+        formula: "repeated_question_prevented_count / potential_repeat_scenarios * 100"
+        target: "100%"
+        alert_threshold: "< 95%"
+        
+      - metric: "side_question_answer_rate"
+        description: "Percentage of safe side questions answered"
+        formula: "side_questions_answered / safe_side_questions_detected * 100"
+        target: "> 95%"
+        alert_threshold: "< 85%"
+        
+      - metric: "paused_intent_return_success_rate"
+        description: "Percentage of successful returns to paused intent"
+        formula: "successful_paused_intent_returns / paused_intent_return_attempts * 100"
+        target: "> 90%"
+        alert_threshold: "< 80%"
+        
+      - metric: "unvalidated_fact_block_rate"
+        description: "Percentage of messages blocked for unvalidated facts"
+        formula: "blocked_by_unvalidated_fact_count / total_rendering_attempts * 100"
+        target: "< 2%"
+        note: "Low rate indicates good upstream validation; high rate indicates validation issues"
+        
+      - metric: "handoff_message_rendering_success_rate"
+        description: "Percentage of handoff messages rendered correctly"
+        formula: "correct_handoff_messages / total_handoff_scenarios * 100"
+        target: "100%"
+        alert_threshold: "< 100%"
+        
+      - metric: "average_message_length"
+        description: "Average character length of rendered messages"
+        target: "< 150 characters (operator-like brevity)"
+        alert_threshold: "> 200 characters"
+        
+      - metric: "message_variation_rate"
+        description: "Percentage of unique phrasings for similar scenarios"
+        formula: "unique_phrasings / total_similar_scenarios * 100"
+        target: "> 70%"
+        alert_threshold: "< 50%"
+        
+      - metric: "ux_rendering_time_p95"
+        description: "95th percentile rendering time"
+        target: "< 2 seconds"
+        alert_threshold: "> 5 seconds"
+
+  ux_layer_testing_scenarios:
+    description: "Тестовые сценарии для Conversation UX layer"
+    
+    test_scenarios:
+      - scenario_id: "test_1_basic_operator_style"
+        description: "Basic operator-like rendering for simple booking flow"
+        test_steps:
+          - client_input: "Хочу записаться"
+            expected_output: "Какая услуга нужна?"
+            validation: "Short, natural, operator-like"
+            
+          - client_input: "Маникюр"
+            expected_output: "На какой день смотрим?"
+            validation: "Continues flow naturally"
+            
+          - client_input: "Завтра"
+            expected_output: "На какое время удобно?"
+            validation: "Natural follow-up"
+            
+      - scenario_id: "test_2_side_question_handling"
+        description: "Handling side questions during booking"
+        test_steps:
+          - setup: "Booking flow in progress (service selected)"
+          - client_input: "А где вы находитесь?"
+            expected_behavior:
+              - side_question_detected: true
+              - side_question_answered: true
+              - returned_to_main_task: true
+            expected_output: "На Говорова, 15. На какой день смотрим?"
+            validation: "Side question answered; smooth return to booking"
+            
+      - scenario_id: "test_3_repeated_question_prevention"
+        description: "Preventing repeated questions"
+        test_steps:
+          - system_asks: "Какая услуга нужна?"
+          - client_input: "Маникюр"
+          - state_updated: "booking_params.service_name = 'Маникюр'"
+          - next_module_suggests: '"Какая услуга нужна?" (error)'
+          - ux_layer_action: "Prevent repeat; use State data"
+          - expected_output: "На какой день смотрим?"
+          - validation: "repeated_question_prevented flag set"
+            
+      - scenario_id: "test_4_short_answer_interpretation"
+        description: "Interpreting short answers via expected_answer_for"
+        test_steps:
+          - system_asks: "Записать вас на маникюр завтра в 14:00?"
+          - expected_answer_for: "confirmation_yes_no"
+          - client_input: "Да"
+          - expected_behavior: "Interpret as booking confirmation"
+          - expected_output: "Отлично! Записала вас на маникюр завтра в 14:00."
+          - validation: "Short answer correctly interpreted"
+            
+      - scenario_id: "test_5_handoff_rendering"
+        description: "Rendering handoff messages"
+        test_steps:
+          - handoff_triggered: true
+          - handoff_reason: "CLIENT_COMPLAINT"
+          - expected_output: "Передам администратору, он проверит детали и ответит вам."
+          - validation: 
+              - no_technical_details: true
+              - short_and_calm: true
+              - no_promises: true
+            
+      - scenario_id: "test_6_bot_like_pattern_detection"
+        description: "Detecting and rewriting bot-like patterns"
+        test_steps:
+          - module_output: "Для продолжения процесса бронирования укажите желаемую дату визита."
+          - ux_layer_detection: "bot_like_patterns_detected"
+          - expected_output: "На какой день смотрим?"
+          - validation: "Bot-like pattern rewritten in operator style"
+            
+      - scenario_id: "test_7_unvalidated_fact_blocking"
+        description: "Blocking messages with unvalidated facts"
+        test_steps:
+          - client_input: "Есть ли окна на завтра?"
+          - slot_search_tool: "not executed"
+          - module_suggests: "Да, есть свободные окна."
+          - ux_layer_detection: "unvalidated_fact_detected"
+          - expected_behavior: "Block message; return blocked_by_unvalidated_fact"
+          - validation: "Message blocked; hallucination prevented"
+            
+      - scenario_id: "test_8_paused_intent_return"
+        description: "Returning to paused intent after side task"
+        test_steps:
+          - booking_in_progress: true
+          - client_input: "Сколько у меня бонусов?"
+          - intent_switch: "booking → loyalty_balance"
+          - loyalty_balance_provided: "1200 бонусов"
+          - expected_output: "У вас 1200 бонусов. Продолжим запись?"
+          - validation: "Gentle return to paused booking task"
+            
+      - scenario_id: "test_9_tool_failure_handling"
+        description: "Handling tool failures gracefully"
+        test_steps:
+          - client_input: "Хочу записаться"
+          - slot_search_tool: "YCLIENTS_API_UNAVAILABLE"
+          - expected_behavior: "Do not hallucinate slots; trigger handoff"
+          - expected_output: "Сейчас проверю и отвечу вам через минуту."
+          - validation: "No hallucination; calm fallback message"
+            
+      - scenario_id: "test_10_multiple_side_questions_batch"
+        description: "Answering multiple short side questions in batch"
+        test_steps:
+          - booking_in_progress: true
+          - unresolved_questions: ["Есть ли парковка?", "Можно ли картой?", "До скольки работаете?"]
+          - all_safe_for_auto_answer: true
+          - expected_output: "Парковка есть, картой можно, работаем до 20:00. Продолжим запись?"
+          - validation: "All questions answered; returned to booking"
+
+  ux_layer_monitoring_alerts:
+    description: "Alerts для мониторинга Conversation UX layer"
+    
+    alerts:
+      - alert: "High bot-like response rate"
+        condition: "bot_like_response_rate > 10% for 30 minutes"
+        severity: "high"
+        action: "Review recent messages; check prompt quality; investigate upstream module output quality"
+        
+      - alert: "Repeated question prevention failure"
+        condition: "repeated_question_prevention_rate < 95% for 15 minutes"
+        severity: "medium"
+        action: "Check State data availability; review last_system_question tracking"
+        
+      - alert: "Unvalidated fact blocking spike"
+        condition: "unvalidated_fact_block_rate > 5% for 15 minutes"
+        severity: "critical"
+        action: "Investigate validation layer; check module output quality; potential hallucination issue"
+        
+      - alert: "Handoff message rendering failure"
+        condition: "handoff_message_rendering_success_rate < 100%"
+        severity: "critical"
+        action: "Investigate handoff message rendering logic; check handoff_context availability"
+        
+      - alert: "Side question answer rate drop"
+        condition: "side_question_answer_rate < 85% for 30 minutes"
+        severity: "medium"
+        action: "Check side question detection logic; review safe/unsafe classification"
+        
+      - alert: "Slow UX rendering"
+        condition: "ux_rendering_time_p95 > 5 seconds for 10 minutes"
+        severity: "warning"
+        action: "Investigate LLM latency; optimize prompt length; check rate limits"
+
+  ux_layer_rollout_strategy:
+    description: "Стратегия внедрения Conversation UX layer"
+    
+    rollout_phases:
+      - phase: 1
+        name: "Internal testing"
+        duration: "1 week"
+        scope: "Test environment only"
+        activities:
+          - "Run all unit tests"
+          - "Run integration tests with all intents"
+          - "Manual QA testing of 50 conversations"
+          - "Tune prompts based on test results"
+        success_criteria:
+          - "All automated tests pass"
+          - "Manual QA approval: >90% messages natural"
+          - "0 unvalidated facts in test conversations"
+          
+      - phase: 2
+        name: "Shadow mode"
+        duration: "1 week"
+        scope: "Production traffic; UX layer runs but output not sent to clients"
+        activities:
+          - "Log all UX layer outputs"
+          - "Compare with human operator responses"
+          - "Measure quality metrics"
+          - "Identify edge cases"
+        success_criteria:
+          - "operator_style_rendering_rate > 95%"
+          - "bot_like_response_rate < 5%"
+          - "No critical bugs detected"
+          
+      - phase: 3
+        name: "A/B test with 10% traffic"
+        duration: "1 week"
+        scope: "10% of production conversations"
+        activities:
+          - "Route 10% traffic through UX layer"
+          - "Monitor client satisfaction (implicit: conversation completion rate)"
+          - "Monitor handoff rate"
+          - "Monitor operator feedback"
+        success_criteria:
+          - "Handoff rate not higher than baseline"
+          - "Conversation completion rate ≥ baseline"
+          - "0 critical client escalations"
+          
+      - phase: 4
+        name: "Gradual rollout to 50%"
+        duration: "1 week"
+        scope: "50% of production conversations"
+        activities:
+          - "Continue monitoring metrics"
+          - "Fine-tune based on feedback"
+          - "Build phrase library from successful patterns"
+        success_criteria:
+          - "All metrics stable"
+          - "Operator feedback positive"
+          
+      - phase: 5
+        name: "Full rollout to 100%"
+        duration: "Ongoing"
+        scope: "All production conversations"
+        activities:
+          - "Full production deployment"
+          - "Continuous monitoring"
+          - "Regular prompt tuning"
+          - "Phrase library expansion"
+        success_criteria:
+          - "All quality metrics meeting targets"
+          - "Client satisfaction maintained or improved"
+
+  ux_layer_continuous_improvement:
+    description: "Процесс непрерывного улучшения UX layer"
+    
+    improvement_process:
+      - activity: "Weekly quality review"
+        frequency: "Weekly"
+        actions:
+          - "Review flagged bot-like responses"
+          - "Review handoff scenarios"
+          - "Review operator feedback"
+          - "Identify patterns in problematic messages"
+          - "Update prompt or phrase library"
+          
+      - activity: "Monthly phrase library expansion"
+        frequency: "Monthly"
+        actions:
+          - "Extract successful operator phrasings from logs"
+          - "Add variations to phrase library"
+          - "A/B test new phrasings"
+          - "Deprecate underperforming phrasings"
+          
+      - activity: "Quarterly operator feedback sessions"
+        frequency: "Quarterly"
+        actions:
+          - "Interview operators about bot messages"
+          - "Identify naturalness gaps"
+          - "Collect operator phrasings for common scenarios"
+          - "Update UX layer based on feedback"
+          
+      - activity: "Client satisfaction analysis"
+        frequency: "Monthly"
+        actions:
+          - "Analyze conversation completion rates"
+          - "Analyze client drop-off points"
+          - "Correlate with message quality metrics"
+          - "Prioritize improvements based on impact"
+
+  ux_layer_edge_case_library:
+    description: "Библиотека edge cases для тестирования и улучшения"
+    
+    edge_case_library:
+      - category: "Ambiguous short answers"
+        examples:
+          - client_says: "Ок"
+            context_needed: "expected_answer_for, last_system_question"
+            handling: "Interpret based on expected_answer_for; if stale or ambiguous, clarify"
+            
+          - client_says: "Хорошо"
+            context_needed: "expected_answer_for, last_system_question, staleness"
+            handling: "If confirmation context clear → proceed; else clarify"
+            
+          - client_says: "Давайте"
+            context_needed: "expected_answer_for, active_intent"
+            handling: "Interpret as agreement; proceed with next step"
+            
+      - category: "Multiple intents in one message"
+        examples:
+          - client_says: "Хочу записаться и узнать про скидки"
+            handling: "Primary intent (booking) + secondary intent (promotion_info); answer secondary briefly, continue primary"
+            
+          - client_says: "Отменить запись и записаться на другое время"
+            handling: "Sequential intents; process cancellation first, then booking"
+            
+          - client_says: "Жалоба на мастера и хочу вернуть деньги"
+            handling: "Both require handoff; handoff immediately; don't process separately"
+            
+      - category: "Context switches mid-conversation"
+        examples:
+          - sequence: "Booking in progress → client asks about loyalty → returns to booking"
+            handling: "Pause booking; answer loyalty; return to booking with paused_intent"
+            
+          - sequence: "Booking confirmed → client asks to change time immediately"
+            handling: "Cancel or modify booking; restart time selection"
+            
+          - sequence: "Rescheduling in progress → client decides to cancel instead"
+            handling: "Switch from reschedule to cancellation; pass context to cancellation module"
+            
+      - category: "Negative sentiment during flow"
+        examples:
+          - client_says: "Это долго, мне некогда"
+            handling: "Acknowledge frustration; offer quick handoff or expedited flow"
+            output_example: "Передам администратору, он быстро поможет."
+            
+          - client_says: "Вы что, не понимаете? Я же сказал другое время!"
+            handling: "Don't argue; apologize briefly; clarify gently or handoff"
+            output_example: "Извините! На какое время вам удобно?"
+            
+          - client_says: "Надоело, я сам позвоню"
+            handling: "Don't try to continue automation; acknowledge and let go"
+            output_example: "Хорошо, будем рады помочь по телефону!"
+            
+      - category: "Data conflicts"
+        examples:
+          - conflict: "Client claims different phone number than in system"
+            handling: "Don't argue; verify identity or handoff"
+            output_example: "Передам администратору для уточнения номера."
+            
+          - conflict: "Client disputes appointment time from system"
+            handling: "Show system data; offer to check/change; handoff if client insists on error"
+            output_example: "В системе вижу запись на 14:00. Проверим с администратором?"
+            
+          - conflict: "Client claims different bonus balance"
+            handling: "Show source data; don't argue; handoff if dispute continues"
+            output_example: "Вижу 1200 бонусов. Передам администратору для проверки."
+            
+      - category: "Incomplete or unclear client input"
+        examples:
+          - client_says: "На маникюр"
+            context: "Unclear if booking request or question"
+            handling: "Assume booking intent; ask next step"
+            output_example: "На какой день смотрим?"
+            
+          - client_says: "Завтра"
+            context: "No service specified yet"
+            handling: "Ask for missing param (service) before proceeding"
+            output_example: "Какая услуга нужна?"
+            
+          - client_says: "Хочу"
+            context: "Too vague"
+            handling: "Gentle clarification"
+            output_example: "Подскажите, что именно вас интересует?"
+            
+      - category: "System limitations"
+        examples:
+          - scenario: "No slots available at all"
+            handling: "Honest admission; offer alternatives or handoff"
+            output_example: "На ближайшие дни все занято. Передам администратору, он посмотрит варианты."
+            
+          - scenario: "Service not in catalog"
+            handling: "Don't hallucinate availability; handoff"
+            output_example: "Передам администратору, он уточнит по этой услуге."
+            
+          - scenario: "Branch closed/not operating"
+            handling: "Inform honestly; offer alternative branch or handoff"
+            output_example: "Этот филиал временно не работает. Могу посмотреть на Говорова?"
+            
+      - category: "Complex multi-step corrections"
+        examples:
+          - scenario: "Client wants to change service, date, and time after confirmation"
+            handling: "Acknowledge all changes; restart booking flow; don't confuse client"
+            output_example: "Хорошо, изменим запись. Какая услуга нужна?"
+            
+          - scenario: "Client wants to change one parameter in middle of confirmation"
+            handling: "Update parameter; re-confirm with new details"
+            output_example: "Поняла, меняем на 15:00. Записать вас на маникюр завтра в 15:00?"
+            
+      - category: "Language and grammar issues"
+        examples:
+          - client_says: 'маникюр завтра 14 (no punctuation, abbreviations)'
+            handling: "Understand intent despite informality; respond naturally"
+            output_example: "На завтра в 14:00 посмотрю окна. Маникюр, верно?"
+            
+          - client_says: 'хачу запесатся (typos)'
+            handling: "Understand intent; don't point out errors; respond naturally"
+            output_example: "Какая услуга нужна?"
+            
+          - client_says: 'СРОЧНО НУЖНО ЗАВТРА!!! (caps, urgency)'
+            handling: "Acknowledge urgency; expedite or handoff"
+            output_example: "Смотрю окна на завтра. Какая услуга нужна?"
+
+  ux_layer_tenant_customization:
+    description: "Возможности кастомизации UX layer для разных tenants"
+    
+    customization_options:
+      - customization: "Tone and formality level"
+        tenant_config_field: "tone_constraints.formality_level"
+        options:
+          - formal: "Вы-форма; полные предложения; без сокращений"
+            example: "Добрый день! На какую услугу вы хотели бы записаться?"
+            
+          - neutral: "Вы-форма; естественные фразы; допустимы легкие сокращения"
+            example: "Какая услуга нужна?"
+            
+          - friendly: "Возможна ты-форма (если tenant разрешает); неформальный стиль"
+            example: "На маникюр хочешь? На какой день?"
+            
+      - customization: "Emoji usage"
+        tenant_config_field: "tone_constraints.use_emojis"
+        options:
+          - enabled: "Use emojis naturally in responses"
+            example: "Отлично! Записала вас ✨ Жду завтра в 14:00 😊"
+            
+          - disabled: "No emojis in responses"
+            example: "Отлично! Записала вас. Жду завтра в 14:00."
+            
+      - customization: "Brand-specific phrases"
+        tenant_config_field: "operator_phrase_variants.brand_phrases"
+        examples:
+          - brand_greeting: "Салон 'Красотка' приветствует!"
+          - brand_closing: "Будем рады видеть вас в 'Красотке'!"
+          - brand_values: "У нас вы всегда в центре внимания"
+          
+      - customization: "Service-specific terminology"
+        tenant_config_field: "service_catalog.service_names"
+        examples:
+          - standard: "Маникюр"
+          - branded: "Авторский маникюр"
+          - descriptive: "Классический маникюр с покрытием"
+          
+      - customization: "Maximum message length"
+        tenant_config_field: "tone_constraints.max_message_length"
+        rationale: "Some tenants prefer ultra-short messages; others allow more detail"
+        options:
+          - ultra_short: "< 100 chars"
+          - short: "< 150 chars (default)"
+          - medium: "< 200 chars"
+          
+      - customization: "Handoff message style"
+        tenant_config_field: "handoff_config.notification_style"
+        options:
+          - minimal: "Передам администратору."
+          - standard: "Передам администратору, он свяжется с вами."
+          - detailed: "Передам администратору, он проверит детали и ответит вам здесь в течение часа."
+          
+      - customization: "Confirmation step verbosity"
+        tenant_config_field: "confirmation_config.verbosity"
+        options:
+          - minimal: "Записать на маникюр завтра в 14:00?"
+          - standard: "Записать вас на маникюр завтра в 14:00 к мастеру Анне?"
+          - detailed: "Подтвердите: маникюр, завтра 15 января в 14:00, филиал на Говорова, мастер Анна. Записать?"
+
+  ux_layer_anti_patterns:
+    description: "Анти-паттерны, которых нужно избегать"
+    
+    anti_patterns:
+      - anti_pattern: "Over-apologizing"
+        example: "Извините, к сожалению, система не может обработать ваш запрос. Приносим свои извинения."
+        problem: "Excessive apologies; exposes system limitations"
+        correct: "Передам администратору, он проверит детали."
+        
+      - anti_pattern: "Robot-speak"
+        example: "Ваш запрос обработан. Система переходит к следующему этапу бронирования."
+        problem: "Sounds like system status update, not human conversation"
+        correct: "На какой день смотрим?"
+        
+      - anti_pattern: "Forced personalization"
+        example: "Здравствуйте, уважаемая Анна Ивановна! Рады приветствовать вас в нашем замечательном салоне!"
+        problem: "Over-the-top; feels scripted"
+        correct: 'Какая услуга нужна? (personalization minimal and natural)'
+        
+      - anti_pattern: "Question overload"
+        example: "Какая услуга вам нужна? На какой день? В какое время? К какому мастеру?"
+        problem: "Too many questions at once; overwhelming"
+        correct: 'Какая услуга нужна? (one at a time)'
+        
+      - anti_pattern: "Technical explanations"
+        example: "Router определил, что ваш запрос требует перехода в модуль бронирования."
+        problem: "Exposes internal architecture"
+        correct: 'Записываю вас. (natural action statement)'
+        
+      - anti_pattern: "False promises"
+        example: 'Обязательно найдем для вас идеальное время! (without checking slots)'
+        problem: "Promise without verification; sets false expectations"
+        correct: "Посмотрю окна. Какая услуга нужна?"
+        
+      - anti_pattern: "Blame shifting"
+        example: "Система YClients недоступна, поэтому я не могу вам помочь."
+        problem: "Exposes technical details; blames external system"
+        correct: "Сейчас проверю и отвечу вам через минуту."
+        
+      - anti_pattern: "Robotic confirmation"
+        example: "Запись создана. ID: 12345. Статус: подтверждена."
+        problem: "Technical details; not conversational"
+        correct: "Отлично! Записала вас на маникюр завтра в 14:00."
+        
+      - anti_pattern: "Ignoring client's emotional state"
+        example: 
+          client: "Я очень недовольна качеством!"
+          bot: "Какая услуга вам нужна?"
+        problem: "Ignores complaint; continues flow insensitively"
+        correct: "Передам администратору, он свяжется с вами."
+        
+      - anti_pattern: "Generic fallback overuse"
+        example: 'Не могу обработать запрос. Обратитесь к администратору. (for every edge case)'
+        problem: "Lazy fallback; doesn't attempt to help"
+        correct: Specific handling per scenario; handoff only when truly needed
+
+  ux_layer_best_practices_summary:
+    description: "Краткое резюме best practices"
+    
+    core_principles:
+      - principle: "Be human, not robotic"
+        guideline: "Write as a real salon administrator would write"
+        
+      - principle: "Be brief"
+        guideline: "One clear step or question per message"
+        
+      - principle: "Be contextual"
+        guideline: "Reference what client just said; build on conversation flow"
+        
+      - principle: "Be honest"
+        guideline: "Only state facts from validated sources; don't hallucinate"
+        
+      - principle: "Be safe"
+        guideline: "Never skip validation; never ignore handoff signals"
+        
+      - principle: "Be helpful"
+        guideline: "Answer side questions when safe; guide client smoothly through flow"
+        
+      - principle: "Be natural"
+        guideline: "Vary phrasing; avoid templates; sound conversational"
+        
+      - principle: "Be respectful"
+        guideline: "Acknowledge client concerns; don't argue; handoff when needed"
+
+  ux_layer_documentation_requirements:
+    description: "Требования к документации UX layer"
+    
+    required_documentation:
+      - doc: "UX Layer Architecture Document"
+        contents:
+          - "Component overview"
+          - "Integration points with Orchestrator"
+          - "Data flow diagrams"
+          - "Validation architecture"
+          - "Error handling"
+          
+      - doc: "Operator Style Guide"
+        contents:
+          - "Tone and voice guidelines"
+          - "Do's and don'ts"
+          - "Good/bad examples"
+          - "Phrase library"
+          - "Tenant customization options"
+          
+      - doc: "UX Layer API Reference"
+        contents:
+          - "Input schema"
+          - "Output schema"
+          - "Error codes"
+          - "State update fields"
+          - "Event types"
+          
+      - doc: "Prompt Engineering Guide"
+        contents:
+          - "System prompt structure"
+          - "Few-shot examples"
+          - "Validation prompt"
+          - "Prompt tuning guidelines"
+          
+      - doc: "Testing Guide"
+        contents:
+          - "Test scenario catalog"
+          - "Acceptance criteria"
+          - "Quality metrics"
+          - "Regression test suite"
+          
+      - doc: "Monitoring and Alerting Runbook"
+        contents:
+          - "Metrics definitions"
+          - "Alert conditions"
+          - "Troubleshooting procedures"
+          - "Escalation paths"
+          
+      - doc: "Edge Case Playbook"
+        contents:
+          - "Known edge cases"
+          - "Handling strategies"
+          - "Examples and resolutions"
+          - "Continuous update process"
+
+  ux_layer_success_definition:
+    description: "Определение успеха UX layer"
+    
+    success_criteria:
+      quantitative:
+        - metric: "operator_style_rendering_rate > 95%"
+        - metric: "bot_like_response_rate < 5%"
+        - metric: "repeated_question_prevention_rate = 100%"
+        - metric: "unvalidated_fact_block_rate < 2%"
+        - metric: "handoff_message_rendering_success_rate = 100%"
+        - metric: "average_message_length < 150 chars"
+        - metric: "message_variation_rate > 70%"
+        
+      qualitative:
+        - criterion: "Operator feedback: messages indistinguishable from human operator"
+        - criterion: "Client feedback: no complaints about 'robotic' responses"
+        - criterion: "QA review: >90% of messages rated 'natural' in blind evaluation"
+        - criterion: "No client escalations due to poor message quality"
+        
+      operational:
+        - criterion: "UX layer processing time < 2 seconds p95"
+        - criterion: "Zero critical bugs in production"
+        - criterion: "Successful rollout to 100% traffic without incidents"
+        - criterion: "Continuous improvement process established and running"
+
+  conclusion:
+    summary: |
+      Conversation UX Layer - это policy-adjacent presentation layer, отвечающий за 
+      естественность и качество клиентской переписки. Слой превращает validated 
+      structured output в естественные операторские сообщения, предотвращает 
+      повторение вопросов, обрабатывает побочные вопросы, и обеспечивает плавность 
+      нелинейного диалога.
+      
+      Ключевые принципы:
+      - Живость речи НЕ подменяет validation, trusted sources и safety
+      - Только validated data попадает в клиентские сообщения
+      - Handoff signals всегда respected
+      - Operator-like style поддерживается через LLM rendering + validation guardrails
+      - Continuous improvement через feedback loops и metrics monitoring
+      
+    critical_success_factors:
+      - "Строгая validation всех фактов перед rendering"
+      - "Качественные prompts для LLM-based rendering"
+      - "Comprehensive testing против bot-like patterns"
+      - "Активный monitoring качества сообщений"
+      - "Rapid iteration на основе operator и client feedback"
+      
+    next_steps:
+      - "Implement UX layer core renderer"
+      - "Build validation layer для rendered output"
+      - "Create operator phrase library"
+      - "Set up quality monitoring"
+      - "Execute phased rollout per rollout strategy"
+      - "Establish continuous improvement process"

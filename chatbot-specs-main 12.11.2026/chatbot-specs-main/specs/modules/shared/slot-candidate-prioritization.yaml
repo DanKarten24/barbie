@@ -1,0 +1,230 @@
+id: slot-candidate-prioritization
+version: 1.7.0
+type: shared-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Rank slot candidates from YClients without inventing availability.
+  source_spec: specs/modules/shared/slot-candidate-prioritization.yaml
+  change_type: excluded_master_candidate_post_validation
+  updated: '2026-09-28T00:00:00Z'
+  notes: Rejects excluded or unverifiable master assignments before ranking, including every component of sequential packages.
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.slot_candidate_prioritization
+  module_version: v3
+  package_name: booking
+  runtime_function: rank_slot_candidates
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Rank slot candidates from YClients without inventing availability.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - slot_search_result
+    optional:
+    - time_preference
+    - branch_priority
+    - master_preference
+    - slot_search_constraints
+    - sequential_package_constraints
+    - tenant_priority_config
+    - search_plan
+    - search_coverage_status
+  outputs:
+  - ranked_slot_candidates
+  - prioritization_reason
+  - search_coverage_status
+  - search_space_summary
+  - state_patch
+  required_tools: []
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_TENANT_CONFIG
+  - TRUST_POLICY_STATE_RUNTIME
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Accept either one slot_search_result or an aggregate of atomic results from one validated slot_search_plan.
+  - Compute search_coverage_status=complete only when every planned atomic request ended in authoritative success or empty_result; timeout/provider failure/retry exhaustion makes coverage partial.
+  - Filter unavailable/expired slots.
+  - Post-validate every candidate against the original current slot_search_constraints and matching constraint_set_hash before ranking.
+  - Reject candidates outside allowed_branch_ids or on excluded_dates.
+  - When excluded_master_ids is non-empty, reject every standalone candidate whose master_id is missing or belongs to excluded_master_ids; a hard negative constraint must be provable before offer.
+  - For sequential package candidates, require a known master_id for every per-service component and reject the whole package when any component master_id belongs to excluded_master_ids.
+  - Apply excluded-master filtering before any ranking; exclusion is never a low score or soft preference.
+  - When search_alternatives exist, require each candidate to match at least one complete alternative and attach matched_alternative_ids; matching must not combine fields from different alternatives.
+  - Deduplicate the same provider slot/package returned by multiple atomics while preserving all matched_alternative_ids.
+  - Remove slots that violate confirmed hard constraints.
+  - Rank exact matches before soft-preference matches.
+  - For same-day sequential package candidates, treat allowed service order permutations as normal candidates when service_order_constraint is flexible.
+  - For same-day sequential package candidates, derive package_start_at, package_end_at, service_work_minutes, waiting_minutes_total, client_total_span_minutes, max_waiting_gap_minutes and staff_switch_count from validated per-service schedule data.
+  - For sequential_package_constraints.staff_group_constraints, remove candidates that violate a hard subgroup rule before ranking and compute fulfillment of same_staff_preferred or specific_master_preferred from validated per-service master assignments.
+  - Treat explicit staff-group preferences as client soft master preferences and rank their fulfillment before default client_total_span, waiting and staff_switch_count tie-breakers when higher-priority constraints are equal.
+  - For same-day sequential package candidates, rank waiting gap tiers in this order: 0 minutes, 5-15 minutes, 20-30 minutes with permission_required flag, then over 30 minutes only as fallback.
+  - If an explicit package optimization goal exists, apply it after all hard constraints and higher-priority explicit soft preferences: earliest_start minimizes package_start_at; earliest_finish minimizes package_end_at; minimum_waiting minimizes waiting_minutes_total then max_waiting_gap_minutes; shortest_total_span minimizes client_total_span_minutes.
+  - For balanced_default sequential packages, after date, time, branch and master or level fit, rank by client_total_span_minutes, waiting_minutes_total, staff_switch_count, then package_start_at.
+  - For non-package slots, keep the existing date, time, branch, master or level fit and earliest valid start behavior.
+  - Use tenant priority config only after client hard constraints are satisfied.
+  - If coverage is partial but at least one valid candidate exists, return ranked candidates with non-exhaustive coverage; do not claim globally earliest/best/only.
+  - If coverage is partial and no valid candidate exists, return SLOT_SEARCH_COVERAGE_INCOMPLETE rather than NO_SLOTS_FOUND.
+  - Return NO_SLOTS_FOUND only when coverage is complete and the validated aggregate contains no matching candidates.
+  - Return limited candidate set for offer formatting.
+  search_coverage_output_lifecycle:
+    fields: [search_coverage_status, search_space_summary]
+    creator: shared.slot_candidate_prioritization
+    source: "validated slot_search_plan plus correlated per-atomic yclients.slot_search statuses/results"
+    state_path: "none; transient downstream validation/rendering context. Persisted candidates carry constraint_set_hash/matched_alternative_ids instead."
+    readers: [shared.slot_offer_formatting, shared.no_slot_fallback_logic, orchestrator]
+    validation: "complete only when every planned atomic is authoritative success/empty; otherwise partial/failed according to aggregate contract"
+    blocking: "partial empty coverage blocks NO_SLOTS_FOUND/fallback and partial coverage blocks exhaustive/global-best claims"
+    error_code: SLOT_SEARCH_COVERAGE_INCOMPLETE
+    tests: [rank_partial_with_valid_candidate, rank_partial_empty_not_no_slots]
+    invalidation: "new search_plan_id or constraint_set_hash supersedes prior coverage output"
+
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - booking_context.slot_candidates
+  blocking_rules:
+  - Do not rank slots not returned by YClients.
+  - Block as NO_SLOTS_FOUND only when validated search coverage is complete and the aggregate result is empty.
+  - Block global no-slot conclusion when search coverage is partial.
+  - Do not rank hard-constraint-violating slots as client-offerable.
+  - Do not rank a candidate with an excluded master or with missing master identity while excluded_master_ids is active.
+  - Do not rank sequential package candidates with over 30 minute waiting gap as normal offers.
+  handoff_triggers:
+  - Slot result conflicts with selected slot after confirmation.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  - POLICY_WRITE_ACTION_CONFIRMATION
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - NO_SLOTS_FOUND
+  - SLOT_RESULT_INVALID
+  - SLOT_EXPIRED
+  - PRIORITIZATION_FAILED
+  - SLOT_CONSTRAINT_SET_INVALID
+  - SLOT_SEARCH_COVERAGE_INCOMPLETE
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+  - Preserve confirmed booking parameters and ask only for the next blocking field.
+test_cases:
+- id: rank_slots
+  input: 3 valid slots
+  expected: ranked candidates
+- id: rank_sequential_reorder_no_wait
+  input: flexible-order sequential candidates include original order with 15 minute gap and reordered candidate with 0 gap
+  expected: reordered 0-gap candidate ranked first
+- id: rank_sequential_wait_25
+  input: sequential candidate with 25 minute waiting gap
+  expected: candidate marked permission_required and ranked after 0 and 5-15 minute candidates
+- id: rank_sequential_earliest_finish
+  input: two valid packages satisfy hard constraints; client says they need to finish as early as possible
+  expected: candidate with earlier package_end_at ranks first even if another candidate starts earlier
+- id: rank_sequential_balanced_total_span
+  input: two equally fitting packages; one has shorter client_total_span_minutes and fewer waiting minutes
+  expected: shorter denser package ranks first
+- id: rank_staff_group_preferred_before_default_compactness
+  input: "client prefers services A+B with one master; candidate 1 satisfies preference with slightly longer span; candidate 2 splits A+B across masters"
+  expected: "candidate 1 ranks first when higher-priority hard and explicit soft constraints are otherwise equal"
+- id: no_slots
+  input: complete aggregate with no matching slots
+  expected: NO_SLOTS_FOUND
+- id: rank_candidate_requires_full_alternative_match
+  input: "candidate date matches alt-1 but time matches only alt-2"
+  expected: "candidate rejected; no cross-alternative field mixing"
+- id: rank_candidate_excluded_date_rejected
+  input: "candidate date is in excluded_dates"
+  expected: "candidate rejected before ranking"
+- id: rank_partial_with_valid_candidate
+  input: "one atomic times out and another returns a valid matching slot"
+  expected: "candidate may be ranked with search_coverage_status=partial and non-exhaustive semantics"
+- id: rank_partial_empty_not_no_slots
+  input: "one atomic empty and another unresolved after retry"
+  expected: SLOT_SEARCH_COVERAGE_INCOMPLETE
+- id: rank_excluded_master_rejected
+  input: "candidate master_id=Yana; current excluded_master_ids=[Yana]"
+  expected: "candidate rejected before ranking"
+- id: rank_missing_master_rejected_when_exclusion_active
+  input: "candidate master_id is null; excluded_master_ids is non-empty"
+  expected: "candidate rejected as unverifiable hard constraint"
+- id: rank_sequential_component_excluded_master_rejects_package
+  input: "one per_service_schedule component uses Yana while excluded_master_ids=[Yana]"
+  expected: "entire package candidate rejected"
+- id: rank_n03_n04_combined_constraints
+  input: "candidate satisfies one linked date/branch alternative but its master is excluded"
+  expected: "candidate rejected despite matching N03 alternative"
+human_notes:
+- Runtime implementation should live in package booking.rank_slot_candidates.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+changelog:
+- version: 1.7.0
+  date: '2026-09-28T00:00:00Z'
+  author: architect
+  reviewer: developer
+  changes: "Added defense-in-depth candidate validation for excluded_master_ids and required known master identities across standalone and sequential candidates."
+  reason: "Prevent an excluded master from reaching ranking or client offer even if provider-side filtering is incomplete."
+- version: 1.6.0
+  date: '2026-09-20T00:00:00Z'
+  author: architect
+  reviewer: developer
+  changes: "Added aggregate atomic-search coverage status, constraint-set post-validation, matched alternatives and partial-result safety."
+  reason: "Prevent invalid Cartesian candidates and false global no-slots/best-slot conclusions when only part of a bounded search plan completed."
+- version: 1.5.0
+  date: '2026-09-04T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added staff-group hard filtering and soft preference ranking for sequential packages."
+  reason: "Honor client wording such as preferably keep these two services with one master instead of relying only on package-level staff_switch_count."
+- version: 1.4.0
+  date: '2026-09-02T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added client-goal-aware ranking and explicit package timing metrics for sequential multi-staff candidates."
+  reason: "Make slot selection behave like an operator who optimizes the whole visit, not just the first available component slot."
+- version: 1.3.0
+  date: '2026-07-08T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added ranking tiers for same-day sequential multi-service candidates, including flexible order and waiting gaps."
+  reason: "Match operator behavior where reordered dense sequences and short gaps are normal, while longer gaps require explicit client acceptance."
+- version: 1.2.0
+  date: '2026-06-29T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added hard-constraint filtering before ranking and ranking order by date, time, branch, master or level fit."
+  reason: "Ensure YClients slots are not offered when they violate confirmed client constraints."
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.

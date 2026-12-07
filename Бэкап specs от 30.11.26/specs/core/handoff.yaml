@@ -1,0 +1,285 @@
+id: "handoff"
+version: "1.4.0"
+type: "core-component"
+status: "review"
+owner_role: "prompt-engineer"
+
+metadata:
+  purpose: "KISS runtime contract for controlled handoff to human operator"
+  source_spec: "specs/core/handoff.yaml"
+  change_type: "handoff_packet_summary_contract"
+  updated: "2026-09-01T00:00:00Z"
+  notes: "Defines KISS packet evidence, summary authority, freshness validation and deterministic fallback for operator handoff."
+
+runtime_contract:
+  module_id: "handoff_mvp"
+  module_version: "v3"
+
+  purpose:
+    description: "Stop unsafe automation and transfer the case to a human operator with enough context."
+    boundaries:
+      - "Handoff is a safety path, not an error."
+      - "Handoff is not an intent."
+      - "After handoff_required, bot must not continue automation unless operator returns control."
+
+  handoff_types:
+    - "controlled_handoff"
+    - "immediate_handoff"
+    - "human_takeover"
+
+  deferred_handoff_types:
+    - "soft_handoff"
+
+  reason_codes:
+    - "complaint"
+    - "redo_or_quality_issue"
+    - "urgent_health"
+    - "loyalty_conflict"
+    - "welcome_eligibility_conflict"
+    - "source_conflict"
+    - "critical_tool_failure"
+    - "unknown_write_result"
+    - "ambiguous_record"
+    - "unsupported_intent"
+    - "consultation_media_requires_human_assessment_mvp"
+    - "client_requested_human"
+    - "payment_or_compensation"
+    - "refund_request"
+    - "legal_threat"
+    - "client_irritation"
+    - "policy_block"
+    - "repeated_uncertainty"
+    - "human_takeover"
+    - "handoff_pipeline_failure"
+
+  severity_levels:
+    - "low"
+    - "medium"
+    - "high"
+    - "critical"
+
+  lifecycle_statuses:
+    - "not_required"
+    - "required"
+    - "packet_ready"
+    - "sent_to_operator"
+    - "human_takeover_active"
+    - "resolved_by_operator"
+    - "returned_to_bot"
+    - "failed"
+
+  validation:
+    handoff_required_validation:
+      required: true
+      rule: "If handoff_required = true, automation must stop before any further intent, tool or response generation step."
+      failure_error_code: "HANDOFF_AUTOMATION_NOT_STOPPED"
+    packet_build_validation:
+      required: true
+      failure_error_code: "HANDOFF_PACKET_BUILD_FAILED"
+    packet_source_freshness_validation:
+      required: true
+      rule: "Immediately before operator queue send, packet_metadata.source_state_version must match current State state_version; stale packet must be rebuilt from latest State before send."
+      failure_error_code: "HANDOFF_PACKET_SOURCE_STALE"
+      failure_action: "Rebuild packet once from latest State before queue send; if rebuild fails, use existing packet build failure path and keep automation stopped."
+    queue_availability_validation:
+      required: true
+      failure_error_code: "HANDOFF_QUEUE_UNAVAILABLE"
+    notification_validation:
+      required: true
+      failure_error_code: "HANDOFF_NOTIFICATION_FAILED"
+    human_takeover_state_validation:
+      required: true
+      failure_error_code: "HUMAN_TAKEOVER_STATE_CONFLICT"
+
+  stop_automation_rule:
+    - "If handoff_required = true, Orchestrator must not continue intent automation."
+    - "If human_takeover_active = true, bot must not send client messages."
+    - "If handoff pipeline fails, bot must not silently resume automation."
+    - "If operator queue is unavailable, create minimal failure packet and mark handoff_status = failed."
+
+  failure_mode_policy:
+    controlled_handoff_required:
+      - "complaint"
+      - "redo_or_quality_issue"
+      - "refund_request"
+      - "payment_or_compensation"
+      - "loyalty_conflict"
+      - "welcome_eligibility_conflict"
+      - "source_conflict"
+      - "ambiguous_record"
+      - "client_requested_human"
+      - "policy_block"
+      - "repeated_uncertainty"
+      - "client_irritation"
+      - "critical_tool_failure"
+      - "unknown_write_result"
+      - "consultation_media_requires_human_assessment_mvp"
+    immediate_handoff_required:
+      - "urgent_health"
+      - "legal_threat"
+      - "human_takeover"
+    automation_must_stop:
+      - "handoff_required = true"
+      - "human_takeover_active = true"
+      - "handoff_status in [sent_to_operator, human_takeover_active, failed]"
+    forbidden_after_handoff:
+      - "Do not call tools."
+      - "Do not continue active intent."
+      - "Do not ask booking clarification questions."
+      - "Do not create, reschedule or cancel booking."
+      - "Do not promise refund, redo, compensation, bonus correction or medical/legal outcome."
+      - "Do not assess media feasibility, exact result, exact price or exact duration."
+
+  handoff_packet:
+    required_fields:
+      - "conversation_id"
+      - "tenant_id"
+      - "channel"
+      - "client_message_summary"
+      - "conversation_history_short"
+      - "current_state_summary"
+      - "active_intent"
+      - "handoff_reason_code"
+      - "handoff_type"
+      - "handoff_severity"
+      - "operator_recommended_next_step"
+      - "packet_metadata"
+    optional_fields:
+      - "last_tool_results_summary"
+      - "client_phone_masked"
+      - "client_id_yclients"
+      - "selected_appointment"
+      - "selected_slot"
+      - "welcome_eligibility_status"
+      - "welcome_service_id"
+      - "promo_applicability_status"
+      - "loyalty_context"
+      - "attachments_summary"
+      - "media_attachment_refs"
+      - "detected_service_area"
+      - "detected_client_goal"
+      - "requested_result_summary"
+      - "known_booking_preferences"
+      - "failure_mode_summary"
+      - "last_safe_automation_step"
+    evidence_contract:
+      required_sources:
+        - "current validated State snapshot"
+        - "current normalized client message"
+      optional_sources:
+        - "bounded relevant conversation evidence"
+        - "validated tool results"
+        - "attachments or media context"
+      rules:
+        - "Handoff pipeline collects evidence after automation stop and before shared.handoff_packet_builder."
+        - "Missing conversation evidence or tool results must not block packet creation when current State and current client message are sufficient."
+        - "client_message_summary, conversation_history_short and current_state_summary are derived packet data and are not stored as separate State fields."
+    packet_metadata_contract:
+      creator: "shared.handoff_packet_builder"
+      readers:
+        - "handoff pipeline"
+        - "operator queue"
+        - "event_log_replay"
+      required_fields:
+        - "source_state_version"
+        - "source_message_id"
+        - "summary_generation_mode"
+        - "generated_at"
+      optional_fields:
+        - "source_message_refs"
+        - "source_event_refs"
+      summary_generation_modes:
+        - "llm_compacted"
+        - "deterministic_fallback"
+      invalidation_rule: "Packet becomes stale when current State version differs from source_state_version before operator queue send."
+      blocking_rule: "Missing or invalid required packet metadata blocks the full packet; use minimal failure path if rebuild cannot recover."
+    summary_authority_rules:
+      - "current_state_summary is a deterministic projection of validated State; conflicting and tentative values keep their status and expired operational values are not presented as current."
+      - "LLM may compact client_message_summary and conversation_history_short but is not authority for structured facts, handoff reason, severity, tool result or write status."
+      - "operator_recommended_next_step is derived from handoff_reason_code, validated runtime context and policy; model wording cannot authorize an action."
+      - "If LLM summarization is unavailable or invalid, deterministic fallback must be used without resuming automation."
+
+  client_message_payload:
+    allowed_types:
+      - "handoff_notification"
+      - "human_takeover_silence"
+    restrictions:
+      - "Do not admit fault."
+      - "Do not promise refund, compensation, redo or correction."
+      - "Do not expose internal reason codes."
+      - "Do not continue automation."
+      - "For consultation media handoff, do not promise feasibility, exact repeat, price, duration or result by photo."
+
+  event_log_impact:
+    required_events:
+      - "handoff_created"
+      - "handoff_packet_created"
+      - "handoff_sent_to_operator or handoff_failed"
+      - "state_updated"
+      - "outbound_message_created if client notification is sent"
+      - "human_takeover_started if operator takes over"
+      - "error_recorded if handoff pipeline fails"
+      - "consultation_media_detected if handoff was caused by consultation media"
+      - "consultation_media_handoff_required if handoff_reason_code is consultation_media_requires_human_assessment_mvp"
+    payload_rules:
+      - "handoff_packet_created includes handoff_packet_id, source_state_version and summary_generation_mode for replay."
+
+  error_codes:
+    - "HANDOFF_REQUIRED"
+    - "CONSULTATION_MEDIA_HANDOFF_REQUIRED"
+    - "HANDOFF_AUTOMATION_NOT_STOPPED"
+    - "HANDOFF_PACKET_BUILD_FAILED"
+    - "HANDOFF_PACKET_SOURCE_STALE"
+    - "HANDOFF_QUEUE_UNAVAILABLE"
+    - "HANDOFF_NOTIFICATION_FAILED"
+    - "HUMAN_TAKEOVER_STATE_CONFLICT"
+    - "HUMAN_TAKEOVER_ACTIVE"
+    - "HANDOFF_REASON_CODE_INVALID"
+    - "HANDOFF_STATUS_INVALID"
+    - "HANDOFF_RESUME_FORBIDDEN"
+
+prompt_behavior:
+  rules:
+    - "Use calm, short handoff wording."
+    - "Do not blame client, master or salon."
+    - "Do not promise outcome."
+    - "Do not mention internal handoff, router, policy or confidence."
+    - "For consultation media handoff, say that photo will be passed to administrator or master for accurate guidance."
+
+test_cases:
+  - id: "handoff_packet_build_failed"
+    expected_error_code: "HANDOFF_PACKET_BUILD_FAILED"
+  - id: "handoff_queue_unavailable"
+    expected_error_code: "HANDOFF_QUEUE_UNAVAILABLE"
+  - id: "handoff_notification_failed"
+    expected_error_code: "HANDOFF_NOTIFICATION_FAILED"
+  - id: "handoff_human_takeover_conflict"
+    expected_error_code: "HUMAN_TAKEOVER_STATE_CONFLICT"
+  - id: "handoff_consultation_media_mvp"
+    input: "client sends desired-result photo and asks whether salon can do it"
+    expected_handoff_reason_code: "consultation_media_requires_human_assessment_mvp"
+    expected_error_code: "CONSULTATION_MEDIA_HANDOFF_REQUIRED"
+  - id: "handoff_without_tool_results"
+    condition: "handoff is required before any tool call"
+    expected: "valid packet without last_tool_results_summary"
+  - id: "handoff_packet_source_stale"
+    condition: "State version changes after packet build and before operator queue send"
+    expected_error_code: "HANDOFF_PACKET_SOURCE_STALE"
+    expected_action: "rebuild packet from latest State before send"
+  - id: "handoff_summary_fallback_keeps_automation_stopped"
+    condition: "LLM summarization is unavailable but deterministic fallback succeeds"
+    expected: "packet is sent or queued with deterministic_fallback and automation remains stopped"
+
+human_notes:
+  - "Soft handoff stays deferred until pilot shows need."
+  - "The packet must be short enough for operator to read quickly."
+  - "Packet summaries are operator aids, not sources of truth for automated runtime actions."
+  - "MVP intentionally routes all pre-booking consultation media about desired service result to controlled handoff, even if some simple cases could be automated later."
+
+changelog:
+  - version: "1.4.0"
+    date: "2026-09-01T00:00:00Z"
+    author: "prompt-engineer"
+    reviewer: "developer"
+    changes: "Defined packet evidence and summary authority, made tool results optional, added deterministic summary fallback and State-version freshness validation."
+    reason: "Make handoff packet generation deterministic where facts matter, resilient to missing LLM or tool history, and safe against stale State without adding new State fields or runtime modules."

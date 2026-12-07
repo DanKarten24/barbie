@@ -1,0 +1,209 @@
+id: visit-history-read
+version: 1.4.0
+type: tool
+status: draft
+owner_role: developer
+metadata:
+  created: '2026-05-28T22:30:00Z'
+  updated: '2026-09-11T00:00:00Z'
+  author: prompt-engineer
+  purpose: Получить нормализованную историю визитов клиента из YClients для welcome, service history, postservice и самостоятельных read-only вопросов клиента.
+  related_specs:
+  - adapter-spec
+  - welcome-eligibility-check
+  - promo-applicability-check
+  - appointment-check
+  change_type: personal_history_read_route
+runtime_contract:
+  tool_id: yclients.visit_history_read
+  tool_version: v3
+  operation_type: read
+  access_mode: read-only
+  provider:
+    name: YClients
+    adapter_used: yclients_adapter
+  purpose:
+    description: Получить нормализованную историю визитов клиента из YClients для welcome, service history, postservice и самостоятельных read-only вопросов клиента.
+    boundaries:
+    - Read-only operation.
+    - Does not make business decisions.
+    - Does not form client-facing text.
+    - Does not update State directly.
+  ownership:
+    used_by:
+    - shared.welcome_eligibility_check
+    - shared.promo_applicability_check
+    - shared.loyalty_source_conflict_handling
+    - intent_booking_create
+    - intent_appointment_check
+    - intent_promo_welcome
+    - intent_complaint_postservice
+    - orchestrator
+    data_authority_role: authoritative for visits recorded in YClients for an unambiguous client_id_yclients
+    tenant_scope: tenant_id is required and provider configuration is resolved only from tenant config
+  inputs:
+    required:
+      tenant_id: string
+      client_id_yclients: string
+    optional:
+      date_range: object | null
+      service_id: string | null
+      service_group: string | null
+      welcome_category_id: string | null
+      branch_id: string | null
+      master_id: string | null
+      include_cancelled: boolean, default false
+      include_no_show: boolean, default false
+      history_depth: string | null
+    system:
+      conversation_id: string
+      trace_id: string
+      tool_call_id: string
+      requester_module: string
+      request_timestamp: datetime
+  validation:
+    input_rules:
+    - client_id_yclients is unambiguous.
+    - Optional IDs and date range are valid.
+    - welcome_category_id, when supplied, must come from caller-provided derived_welcome_map context, not tenant manual service mapping.
+    preconditions:
+    - Client identification produced one client_id_yclients.
+    - Caller defines the history purpose and filters.
+  outputs:
+    statuses:
+    - success
+    - partial_success
+    - empty_result
+    - failed
+    payload:
+      provider: string
+      tenant_id: string
+      client_id_yclients: string
+      fetched_at: datetime
+      lookup_request_hash: string
+      visits: array<internal_visit>
+      visit_summary_by_service_group: object
+      visit_summary_by_category: object
+      raw_response_ref: string | null
+    normalization_rules:
+    - Normalize to visit_id, appointment_id, status, date, service_id, service name, service category id, service category name, branch, master and paid amount allowed by contract.
+    - Preserve canonical visit_id/appointment_id needed by callers to group multiple service rows into one event and preserve service-to-master association when the provider supplies it.
+    - Do not merge records only because date/time is equal; separate canonical visits on the same day remain separate.
+    - Return normalized visit facts only; ordering, filtering, ordinal selection, current-master status and welcome eligibility decisions belong to the calling module/shared capability.
+    - Cancelled bookings and no-shows are not completed visits unless policy explicitly says otherwise.
+    - Missing service or category facts return null and are never inferred.
+    - Empty result does not automatically mean welcome eligibility; caller must decide eligibility after identity and history validation.
+  execution:
+    confirmation_required: false
+    side_effects: []
+    idempotency:
+      required: false
+      dedupe_key: tenant_id + tool_id + request_hash + request_minute
+    timeout:
+      target: 5s
+      hard_limit: 10s
+    retry_policy:
+      max_attempts: 1
+      retry_on:
+      - timeout
+      - provider_5xx
+      - temporary_unavailable
+      no_retry_on:
+      - input_invalid
+      - auth_failed
+      - empty_result
+    rate_limit_rule: Use per-tenant throttling and reuse fresh identical results inside one conversation step.
+    conflict_handling_rule: Fresh provider result overrides stale State; conflicts are returned to the calling module.
+  safety:
+    applied_policy_groups:
+    - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+    - POLICY_WELCOME_ELIGIBILITY_REQUIRED
+    - POLICY_NO_HALLUCINATED_FACTS
+    forbidden_actions:
+    - Do not change visit history.
+    - Do not decide welcome eligibility.
+    - Do not read fields outside the output contract.
+    - Do not use another tenant history.
+    handoff_conditions:
+    - History is unavailable for a mandatory welcome check.
+    - Client identity or visit mapping is conflicting.
+  error_codes:
+    TOOL_INPUT_INVALID: fix_input
+    TOOL_TENANT_NOT_CONFIGURED: check_tenant_config
+    TOOL_AUTH_FAILED: check_adapter_credentials
+    TOOL_TIMEOUT: retry_once_or_handoff
+    TOOL_RATE_LIMITED: backoff
+    TOOL_PROVIDER_UNAVAILABLE: use_fresh_cache_or_handoff
+    TOOL_CONTRACT_MISMATCH: block_and_alert
+    VISIT_HISTORY_EMPTY: return_to_welcome_logic_without_auto_eligibility
+    VISIT_SERVICE_MAPPING_UNKNOWN: clarify_or_handoff
+  observability:
+    logging_fields:
+    - tenant_id
+    - requester_module
+    - client_id_yclients
+    - request_hash
+    - output_status
+    - visit_count
+    - cache_used
+    - latency_ms
+    - error_code
+    correlation_fields:
+    - conversation_id
+    - trace_id
+    - tool_call_id
+    - external_request_id
+    - external_response_id
+    pii_rule: log only masked or hashed personal identifiers
+prompt_behavior:
+  not_applicable: true
+  rule: Tool never forms client-facing text and never receives raw model reasoning.
+test_cases:
+- id: history_completed_visit
+  input: client and optional category or service filters
+  expected: success with normalized completed visit facts and no eligibility decision
+- id: history_cancelled_only
+  input: cancelled appointment
+  expected: not counted as completed visit
+- id: history_empty
+  input: no visits returned
+  expected: empty_result, no automatic welcome eligibility
+- id: history_no_tenant_welcome_mapping
+  input: welcome_category_id provided from derived_welcome_map context
+  expected: accepted as filter context without tenant manual service mapping dependency
+- id: history_multi_service_rows_keep_canonical_visit
+  input: provider returns multiple service rows with the same canonical visit_id
+  expected: normalized rows preserve visit_id and service-master association so caller can treat them as one visit
+- id: history_same_day_distinct_visits_not_merged
+  input: provider returns two different visit_id values on the same date
+  expected: both canonical visits remain distinct
+human_notes:
+- Welcome eligibility is decided by shared.welcome_eligibility_check, not by this tool.
+- Tool returns visit facts; derived_welcome_map interpretation belongs to shared.welcome_eligibility_check.
+changelog:
+- version: 1.4.0
+  date: '2026-09-11T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'Allowed intent_appointment_check to use visit history for self-service read-only history questions and clarified canonical visit grouping/service-master preservation.'
+  reason: Support the P1 personal visit-history route without moving business selection or response generation into the tool.
+  impact: 'Tool remains read-only; caller owns filtering, ordinal selection, identity/privacy decisions and client-facing response.'
+- version: 1.3.0
+  date: '2026-08-25T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'Removed tenant-config welcome mapping dependency from visit history contract and aligned outputs with catalog-derived welcome eligibility.'
+  reason: Prevent visit-history-read from making or depending on welcome business decisions now owned by shared.welcome_eligibility_check.
+  impact: 'Tool still read-only; callers must map visits to welcome eligibility through derived_welcome_map.'
+- version: 1.2.0
+  date: '2026-06-18T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'Version bump 1.1.0 → 1.2.0: KISS v2.1 refactor applied.'
+  reason: Align versioning across all tool specs after KISS v2.1 patch.
+- version: 1.1.0
+  date: '2026-06-15T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: short operation contract, unified statuses and errors, separated tests and notes.'
+  reason: Reduce code surface without removing validation, safety, idempotency, logging or replay.

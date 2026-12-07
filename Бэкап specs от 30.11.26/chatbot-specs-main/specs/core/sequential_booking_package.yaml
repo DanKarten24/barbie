@@ -1,0 +1,432 @@
+id: "sequential-booking-package"
+version: "1.2.0"
+type: "core-extension"
+status: "review"
+owner_role: "architect"
+
+metadata:
+  purpose: "Allow one client to book a safe same-day sequential package across one or several staff members without mandatory handoff."
+  source_spec: "specs/core/sequential_booking_package.yaml"
+  change_type: "parent_bound_write_control_alignment"
+  updated: "2026-09-08T00:00:00Z"
+  notes: "Aligns whole-package client confirmation with atomic booking-write conversation-control using deterministic parent-bound component authorization."
+
+extends:
+  - spec_id: "orchestrator-spec"
+    file: "specs/core/orchestrator.yaml"
+    expected_min_version: "1.7.0"
+  - spec_id: "intent-booking-create"
+    file: "specs/modules/intent/intent-booking-create.yaml"
+    expected_min_version: "1.8.0"
+  - spec_id: "service-bundle-interpretation"
+    file: "specs/modules/shared/service-bundle-interpretation.yaml"
+    expected_min_version: "1.6.0"
+  - spec_id: "slot-selection-policy"
+    file: "specs/modules/shared/slot-selection-policy.yaml"
+    expected_min_version: "1.4.0"
+  - spec_id: "time-preference-extraction"
+    file: "specs/modules/shared/time-preference-extraction.yaml"
+    expected_min_version: "1.2.0"
+  - spec_id: "slot-search-request-builder"
+    file: "specs/modules/shared/slot-search-request-builder.yaml"
+    expected_min_version: "1.4.0"
+  - spec_id: "slot-candidate-prioritization"
+    file: "specs/modules/shared/slot-candidate-prioritization.yaml"
+    expected_min_version: "1.5.0"
+  - spec_id: "slot-offer-formatting"
+    file: "specs/modules/shared/slot-offer-formatting.yaml"
+    expected_min_version: "1.5.0"
+  - spec_id: "confirmation-step"
+    file: "specs/modules/shared/confirmation-step.yaml"
+    expected_min_version: "1.5.0"
+  - spec_id: "slot-search"
+    file: "specs/tools/slot-search.yaml"
+    expected_min_version: "1.7.0"
+  - spec_id: "booking-create"
+    file: "specs/tools/booking-create.yaml"
+    expected_min_version: "1.6.0"
+  - spec_id: "appointment-lookup"
+    file: "specs/tools/appointment-lookup.yaml"
+    expected_min_version: "1.3.0"
+  - spec_id: "booking-write-conversation-control"
+    file: "specs/tools/booking-write-conversation-control.yaml"
+    expected_min_version: "1.1.0"
+  - spec_id: "state-schema"
+    file: "specs/core/state_schema.yaml"
+    expected_min_version: "1.8.0"
+  - spec_id: "event-schema"
+    file: "specs/core/event_schema.yaml"
+    expected_min_version: "1.5.0"
+  - spec_id: "handoff"
+    file: "specs/core/handoff.yaml"
+    expected_min_version: "1.4.0"
+
+runtime_contract:
+  module_id: "sequential_booking_package_extension_mvp"
+  module_version: "v2"
+
+  purpose:
+    description: "Plan and execute safe one-client same-day sequential multi-service bookings as one confirmed package even when different component appointments use different staff."
+    boundaries:
+      - "This extension does not create a new intent or a multi-booking tool."
+      - "Orchestrator owns the package lifecycle and calls booking-create once per real appointment."
+      - "Different staff or multiple real appointments alone are not handoff reasons."
+      - "Parallel or four-hands services, multiple people and multi-day packages remain outside this automated package flow."
+      - "Existing global handoff, conversation-control, confirmation, idempotency and unknown-result policies remain authoritative."
+
+  eligibility:
+    required:
+      - "one client"
+      - "same day"
+      - "canonical_selection_type=multiple_service_ids"
+      - "visit_mode=single_day_sequential"
+      - "every true service unit is resolved through YClients-backed service normalization"
+      - "all component appointments belong to one branch"
+      - "no component intervals overlap"
+      - "every component has validated service_id, selected_slot_id or booking token, master_id, branch_id, start_at, end_at and duration"
+      - "all hard client constraints are satisfied"
+      - "candidate_write_strategy=bot_bookable_package before write confirmation"
+    excluded:
+      - "parallel or simultaneous services"
+      - "four-hands request"
+      - "multiple clients or booking for another person inside one package flow"
+      - "different days inside one package"
+      - "unresolved service, staff, branch, time or source conflict"
+      - "active complaint, refund, compensation, legal, health or other global handoff trigger"
+
+  package_input_normalization:
+    owner: "shared.time_preference_extraction + shared.slot_selection_policy under this extension"
+    inputs:
+      - "current normalized client wording relevant to time and waiting"
+      - "existing time_preferences, hard_requirements and soft_preferences"
+    outputs:
+      - "package_time_goal: earliest_start | earliest_finish | minimum_waiting | shortest_total_span | balanced_default"
+      - "sequential_waiting_preference with explicit max_gap_minutes or waiting_allowed when client wording provides it"
+    rules:
+      - "Interpret phrases such as finish as early as possible as earliest_finish, not earliest_start."
+      - "Interpret without waiting or immediately one after another as minimum_waiting and preserve any explicit maximum gap as a hard constraint."
+      - "Interpret client-provided maximum waiting such as no more than 10 minutes as hard max_gap_minutes=10."
+      - "Package-level end-before uses package_end_at; the base single-slot end_before rule remains unchanged for non-package booking."
+      - "These normalized package preferences are execution constraints, not new top-level State fields."
+      - "Read validated staff_group_constraints from slot_search_constraints.sequential_package_constraints when present; do not create a new top-level State field."
+
+  staff_group_constraints_contract:
+    source: "shared.service_bundle_interpretation through slot_search_constraints.sequential_package_constraints"
+    purpose: "Represent staff rules that apply to only part of a sequential package instead of forcing one global master rule across every service."
+    hard_rules:
+      - "same_staff_policy=same_staff_required means every service_id in that group must use the same master_id."
+      - "master_constraint=specific_master_required binds the group to its validated master_id."
+      - "different_from_group_ids requires the group master to differ from each referenced group master."
+      - "Hard group rules must be satisfied before candidate_write_strategy=bot_bookable_package."
+      - "Generic master fallback must not relax a hard group rule without explicit client permission and rebuilt slot search."
+    soft_rules:
+      - "same_staff_policy=same_staff_preferred is a ranking preference, not a hard filter."
+      - "master_constraint=specific_master_preferred is a ranking preference, not a hard filter."
+      - "Explicit group preferences outrank default compactness and staff_switch_count tie-breakers when higher-priority constraints are equal."
+    compatibility_rule: "Global staff_requirement remains the broad package search envelope; staff_group_constraints are precise subgroup restrictions and take precedence for referenced services."
+
+  package_candidate_contract:
+    source: "yclients.slot_search normalized sequential candidate"
+    required_component_fields:
+      - "service_id"
+      - "selected_slot_id or booking_token"
+      - "master_id"
+      - "branch_id"
+      - "start_at"
+      - "end_at"
+      - "duration"
+    required_package_fields:
+      - "candidate_write_strategy=bot_bookable_package"
+      - "service_order"
+      - "per_service_schedule"
+      - "branch_id"
+      - "start_at"
+      - "end_at"
+    validation_rules:
+      - "Every component branch_id must equal package branch_id."
+      - "Component intervals must be ordered and non-overlapping."
+      - "Package start_at equals the earliest component start_at and package end_at equals the latest component end_at."
+      - "Component duration must come from the concrete YClients slot or validated service-staff relation used for that component; do not substitute a generic service duration."
+      - "Every component must still match the canonical requested service composition and any verified welcome or promo condition that changes final_service_id."
+      - "Every hard staff_group_constraint must be satisfied by per_service_schedule before the package can be marked bot_bookable_package."
+      - "A package container is never a booking-create selected_slot_id."
+
+  derived_package_metrics:
+    storage_policy: "derived transient values; do not add new top-level State fields in this patch"
+    definitions:
+      package_start_at: "start_at of the first chronological component"
+      package_end_at: "end_at of the last chronological component"
+      service_work_minutes: "sum of validated component durations"
+      waiting_minutes_total: "sum of positive gaps between consecutive component intervals"
+      client_total_span_minutes: "package_end_at minus package_start_at"
+      max_waiting_gap_minutes: "maximum positive gap between consecutive component intervals, or 0"
+      staff_switch_count: "number of changes in master_id between consecutive components"
+    validation_rule: "Metrics must be derived only from the validated per_service_schedule and must never be guessed by the model."
+
+  planning_policy:
+    hard_constraints_first: true
+    same_branch_required: true
+    service_order:
+      explicit_required: "Preserve client-specified order."
+      flexible: "Evaluate allowed service permutations as normal search candidates."
+    staff_selection:
+      same_staff_required: "Only candidates where the validated same staff member can perform all required components are eligible."
+      different_staff_allowed: "Evaluate valid same-staff and different-staff combinations; do not stop at the first feasible combination."
+      different_staff_required: "Evaluate valid different-staff combinations."
+      staff_group_constraints: "Apply subgroup hard rules before candidate eligibility and subgroup soft preferences during ranking; services outside a group remain governed by the global envelope and their own validated constraints."
+      search_rule: "Implementation may prune impossible branches early but must search valid alternatives sufficiently to rank candidates according to client constraints instead of taking the first feasible sequence."
+    package_time_window:
+      start_not_before_rule: "If the client gives a hard earliest start, package_start_at must not be earlier."
+      end_not_after_rule: "If the client says they must be free by a time, the hard end-before constraint applies to package_end_at."
+      bounded_window_rule: "When client wording means the whole visit must fit inside a window, require package_start_at and package_end_at to fit that window; do not merely require every individual start time to fall inside it."
+    waiting_policy:
+      - "0 minutes: preferred dense sequence."
+      - "5-15 minutes: normal sequential candidate."
+      - "20-30 minutes: fallback candidate; explicit client acceptance is required unless the client already explicitly allowed that wait."
+      - "over 30 minutes: fallback only; disclose the approximate gap and require explicit client acceptance before write confirmation."
+      - "Explicit wording such as without waiting, immediately after, maximum 10 minutes or waiting is fine must override default waiting preference within safe hard constraints."
+    optimization_goals:
+      earliest_start: "minimize package_start_at after hard constraints and higher-priority explicit preferences"
+      earliest_finish: "minimize package_end_at after hard constraints and higher-priority explicit preferences"
+      minimum_waiting: "minimize waiting_minutes_total, then max_waiting_gap_minutes"
+      shortest_total_span: "minimize client_total_span_minutes"
+      balanced_default: "after hard constraints and explicit soft date/time/branch/master preferences, minimize client_total_span_minutes, then waiting_minutes_total, then staff_switch_count, then package_start_at"
+    precedence_rule: "Explicit client constraints and preferences outrank tenant defaults; optimization must never relax a hard constraint silently."
+
+  offer_policy:
+    rules:
+      - "Show the actual validated service order when order is flexible or differs from the client's listing order."
+      - "Do not expose package, component-write, fingerprint or orchestration terminology to the client."
+      - "Waiting up to 15 minutes may be described naturally as next or immediately after without a technical gap breakdown."
+      - "Waiting over 15 minutes must be disclosed before the client accepts the candidate."
+      - "Show planned package_end_at when the client asks when they will finish, when a hard end-before constraint exists, or for 3+ component packages when omitting it would materially hide total occupancy."
+      - "Package-end wording is a plan based on current YClients schedule, not a guarantee against real-world service overrun."
+
+  confirmation_contract:
+    rule: "One explicit client confirmation authorizes the exact immutable ordered package, not an open-ended set of appointments."
+    parent_action_payload_must_include:
+      - "client identity used for write"
+      - "canonical service composition"
+      - "actual service order"
+      - "each component service_id"
+      - "each component selected_slot_id or booking_token"
+      - "each component master_id"
+      - "each component branch_id"
+      - "each component start_at and end_at"
+      - "staff_group_constraints when present"
+      - "validated price-impacting welcome or promo conditions when present"
+      - "write_action_type=booking-create"
+      - "action_scope=sequential_package"
+    parent_fingerprint: "confirmation_action_fingerprint from shared.confirmation_step over the complete parent action payload"
+    component_authorization:
+      rule: "For each booking-create call, Orchestrator derives a deterministic atomic component fingerprint under booking-write-conversation-control.parent_bound_client_confirmation_contract."
+      package_component_context_required:
+        - "parent_package_fingerprint"
+        - "parent_confirmation_state_version"
+        - "parent_action_type=sequential_booking_package"
+        - "component_index"
+        - "component_count"
+        - "component_selected_slot_id"
+        - "component_confirmation_action_fingerprint"
+      client_confirmation_binding: "The confirmation_token remains bound to the complete parent package fingerprint; it is not rewritten as if the client separately confirmed each atomic booking-create."
+      component_fingerprint_rule: "component_confirmation_action_fingerprint = hash(parent_package_fingerprint + component_index + component_count + yclients.booking_create + exact atomic booking-create payload)."
+      conversation_control_rule: "Each component gets its own current conversation_control_token bound to component_confirmation_action_fingerprint."
+      operator_approval_rule: "If action_control=human_approval, each component approval remains bound to the component fingerprint; parent confirmation does not create one blanket operator approval."
+    invalidation_rule: "Any change to service composition, staff_group_constraints, order, component slot, master, branch, time, welcome or promo condition invalidates the selected package and parent confirmation before any further component write."
+    fallback_acceptance_rule: "Acceptance of a long waiting gap is not implicit write authorization; the final confirmed action summary must still cover the exact package."
+
+  package_preflight:
+    timing: "immediately before the first component write"
+    required_checks:
+      - "parent confirmation is current, unexpired and matches current state_version according to confirmation policy"
+      - "conversation-control mode still allows the write lifecycle"
+      - "refresh or revalidate every component slot through current YClients-backed availability before any component is created"
+      - "service_id, selected_slot_id or booking token, master_id, branch_id, start_at and end_at still match the confirmed package"
+      - "all components remain in one branch and non-overlapping"
+      - "all hard staff_group_constraints still match the confirmed per-service master assignments"
+      - "all hard package constraints and accepted waiting policy still hold"
+    failure_before_any_write:
+      action: "invalidate selected package as needed, return to slot search and require new client confirmation for any changed package"
+      handoff_rule: "Do not hand off solely because a component slot became unavailable before any appointment was created, unless another existing handoff trigger applies."
+
+  write_execution:
+    owner: "Orchestrator"
+    component_order: "chronological package order"
+    per_component_flow:
+      - "build exact atomic booking-create payload from the confirmed component"
+      - "derive deterministic component confirmation_action_fingerprint under booking-write-conversation-control.parent_bound_client_confirmation_contract"
+      - "build parent_action_context with parent_action_type=sequential_booking_package, parent_package_fingerprint, parent_confirmation_state_version, component_index, component_count and component_confirmation_action_fingerprint"
+      - "derive deterministic idempotency_key and idempotency_scope bound to parent_package_fingerprint + component_index + selected_slot_id + component_confirmation_action_fingerprint"
+      - "obtain current atomic conversation-control authorization for this exact component according to active action_control mode"
+      - "acquire the normal booking-create write lock"
+      - "call booking-create exactly once"
+      - "if result is unknown_result, run appointment-lookup before retry, next component or client success response"
+      - "after every verified component success, revalidate every remaining component slot before the next write"
+    success_rule: "Do not send package success until every component has provider-confirmed or verification-confirmed success."
+    retry_rule: "Never blind-retry a component after timeout or unknown_result."
+    no_rollback_rule: "Do not automatically cancel already created package components when a later component fails or becomes unavailable."
+
+  idempotency_contract:
+    parent_scope: "tenant_id + conversation_id + parent_package_fingerprint"
+    component_key_rule: "deterministic key from parent_package_fingerprint + component_index + selected_slot_id"
+    component_scope_rule: "tenant_id + conversation_id + booking-create + parent_package_fingerprint + component_index + selected_slot_id + component_confirmation_action_fingerprint"
+    parent_binding_rule: "The same parent_package_fingerprint may authorize only the exact declared component indexes and payloads from the confirmed immutable package; replay with a changed component must fail parent binding validation."
+    duplicate_rule: "A replayed component with the same deterministic key must return or verify the original result and must not create a duplicate appointment."
+
+  conversation_control_integration:
+    rule: "This extension removes mandatory handoff for multi-staff packages but does not change the active conversation-control mode."
+    fully_automated: "Each component may auto-execute after package confirmation and all normal write checks."
+    human_approval: "No package-level operator approval is introduced; each atomic component may pause for its own approval bound to component_confirmation_action_fingerprint."
+    human_only: "Bot-initiated package writes remain blocked."
+    client_confirmation_rule: "One parent client confirmation remains valid only for the immutable package and its deterministically derived component fingerprints."
+    token_rule: "Each atomic component write uses a current single-use conversation_control_token bound to that component fingerprint; the client confirmation_token remains parent-bound."
+
+  unknown_and_partial_result_policy:
+    unknown_component_result:
+      verification_tool: "appointment-lookup"
+      verified_success: "record the verified component result and continue only if the remaining confirmed package is still safe"
+      unresolved: "controlled_handoff with handoff_reason_code=unknown_write_result"
+    known_failure_before_any_success:
+      rule: "Stop package execution, invalidate the selected package and parent confirmation as needed, and return to fresh slot search when safe; do not report success."
+    partial_success:
+      condition: "one or more components are verified created and a later component cannot be verified or safely completed"
+      error_code: "SEQUENTIAL_PACKAGE_PARTIAL_SUCCESS"
+      action: "controlled_handoff"
+      handoff_reason_code: "policy_block"
+      failure_mode_summary: "partial_sequential_booking_package"
+      rollback: "forbidden automatically"
+      handoff_evidence:
+        - "parent package summary"
+        - "verified created appointment IDs from tool results"
+        - "component indexes and statuses"
+        - "failed or unresolved component"
+        - "last safe automation step"
+
+  state_and_replay_policy:
+    state_rule: "Do not add a new top-level State context or overload booking_context.appointment_id_yclients with multiple appointment IDs in this patch."
+    in_flight_state_version_rule: "Do not mutate package business State between successful component writes in auto_execute flow; keep component progress in replayable events so the parent confirmation_state_version remains valid until package terminal status."
+    selected_package_state: "Use the existing booking_context.selected_slot and slot_candidates objects for the confirmed package candidate and existing confirmation fields for the parent confirmation."
+    component_result_logging: "Every component tool_call_completed, tool_call_failed and write_result_verified event must include parent_package_fingerprint, parent_confirmation_state_version, component_index, component_count, component_confirmation_action_fingerprint and selected_slot_id in payload or correlation data; successful component events also include appointment_id. State projection may be deferred until package terminal status."
+    interruption_recovery:
+      - "Reconstruct package progress from current selected package, parent confirmation, idempotency context and replayable component tool events."
+      - "Verify previously attempted components through stored verified results or appointment-lookup before any resume."
+      - "Resume the next component only when every prior component result is proven, the parent confirmation is still valid and the remaining package is revalidated."
+      - "If exact progress cannot be proven, stop automation and use controlled handoff; never guess whether a component exists."
+
+  blocking_rules:
+    - "Block package confirmation when any required component field is missing or conflicting."
+    - "Block package confirmation when components span different branches or overlap."
+    - "Block package offer or confirmation when package_end_at violates a hard end-before constraint."
+    - "Block package confirmation while a waiting-gap fallback still requires explicit client acceptance."
+    - "Block package confirmation when any hard staff_group_constraint is unresolved, conflicting or violated."
+    - "Block first write until full package preflight passes."
+    - "Block every component write when parent confirmation, parent_action_context, deterministic component fingerprint, idempotency scope, conversation-control authorization or component slot validation is stale or mismatched."
+    - "Block next component after unknown_result until appointment-lookup verifies the previous component."
+    - "Block client success response until all components are verified successful."
+    - "Block automatic rollback after partial success."
+    - "Block automation after partial success or unresolved package progress and create controlled handoff."
+
+  handoff_conditions:
+    - "Any existing global handoff trigger becomes active."
+    - "Package constraints conflict and cannot be resolved safely."
+    - "A component write result remains unknown after required verification."
+    - "Known partial success cannot safely complete the remaining package."
+    - "Interrupted package execution cannot reconstruct exact component state."
+    - "Client becomes irritated, disputes conditions or requests a human."
+    - "Different staff by itself is explicitly not a handoff condition."
+
+  event_log_impact:
+    required_existing_events:
+      - "tool_call_completed or tool_call_failed for every component attempt"
+      - "write_result_verified after unknown-result verification"
+      - "state_updated or state_update_blocked when package-related State mutation occurs; component-only progress may remain event-backed until package terminal status"
+      - "handoff_created for partial success or unresolved component result"
+      - "error_recorded with SEQUENTIAL_PACKAGE_PARTIAL_SUCCESS for known partial package failure"
+    replay_rule: "Existing event types are reused; do not create package micro-events when component index and parent fingerprint in event payload are sufficient for deterministic replay."
+
+  error_codes:
+    - "SEQUENTIAL_PACKAGE_PARTIAL_SUCCESS"
+    - "SLOT_SEQUENTIAL_PACKAGE_INVALID"
+    - "WRITE_TIMEOUT_UNKNOWN_RESULT"
+    - "UNKNOWN_WRITE_RESULT"
+    - "CONFIRMATION_FINGERPRINT_MISMATCH"
+    - "CONFIRMATION_EXPIRED"
+    - "IDEMPOTENCY_SCOPE_INVALID"
+
+prompt_behavior:
+  not_applicable: true
+  rule: "Client-facing package wording is produced through slot-offer-formatting and Conversation UX; this core extension never renders raw technical package state."
+
+test_cases:
+  - id: "package_two_services_two_staff_success"
+    condition: "two resolved services, one branch, two staff, complete current slots, explicit whole-package confirmation"
+    expected: "preflight passes; two atomic booking-create calls succeed; one final package success response"
+  - id: "package_three_services_flexible_order_dense_wins"
+    condition: "original order has 20 minute total wait; another allowed permutation has 0 wait and satisfies the same client preferences"
+    expected: "zero-wait permutation ranks ahead under balanced_default"
+  - id: "package_end_before_applies_to_last_component"
+    condition: "client must finish by 15:00; one candidate ends at 14:30 and another at 15:20"
+    expected: "only candidate ending at 14:30 is client-offerable"
+  - id: "package_cross_branch_blocked"
+    condition: "component 1 is on Gogolya and component 2 is on Sakko"
+    expected: "package is not bot-bookable and SLOT_SEQUENTIAL_PACKAGE_INVALID is returned"
+  - id: "package_mixed_staff_group_success"
+    condition: "services A+B require one master; service C is unrestricted; valid schedule uses master X for A+B and master Y for C"
+    expected: "package remains bot_bookable_package and may execute autonomously after whole-package confirmation"
+  - id: "package_two_groups_different_masters"
+    condition: "A+B same_staff_required; C+D same_staff_required and different_from_group_ids=[group_ab]"
+    expected: "only candidates using one master for A+B and another master for C+D are eligible"
+  - id: "package_staff_group_change_invalidates_confirmation"
+    condition: "client confirmed package, then changes A+B from same_staff_preferred to same_staff_required"
+    expected: "selected package and parent confirmation are invalidated; rerun slot search"
+  - id: "package_long_gap_requires_acceptance"
+    condition: "only candidate contains a 40 minute gap and client did not already allow long waiting"
+    expected: "candidate may be shown only as fallback; package confirmation is blocked until client explicitly accepts the gap"
+  - id: "package_preflight_slot_lost_before_write"
+    condition: "third component slot disappears during preflight before any component is created"
+    expected: "no write occurs; return to fresh slot search without handoff solely for slot loss"
+  - id: "package_unknown_first_component_verified_then_continue"
+    condition: "first booking-create times out; appointment-lookup verifies exact appointment exists; remaining slots are revalidated"
+    expected: "continue with next component using deterministic component idempotency"
+  - id: "package_partial_success_no_rollback"
+    condition: "first appointment is verified created and second component cannot be safely completed"
+    expected: "SEQUENTIAL_PACKAGE_PARTIAL_SUCCESS -> controlled handoff with created appointment evidence; no automatic cancel"
+  - id: "package_resume_after_interruption_requires_proof"
+    condition: "process restarts after at least one component attempt"
+    expected: "replay and appointment verification prove prior results before resume; otherwise controlled handoff"
+  - id: "package_human_approval_mode_does_not_become_handoff"
+    condition: "valid multi-staff package in action_control=human_approval"
+    expected: "existing action-control blocks or pauses bot write as configured; different staff alone does not create controlled handoff"
+  - id: "package_parent_confirmation_binds_atomic_components"
+    condition: "client confirms two-component package once; Orchestrator derives component fingerprints from one parent fingerprint"
+    expected: "each booking-create passes write-control only with valid parent_action_context and atomic conversation-control token; no fingerprint mismatch"
+  - id: "package_parent_binding_rejects_component_change"
+    condition: "after parent confirmation, component 2 selected_slot_id or service_id changes before its write"
+    expected: "parent binding invalid; invalidate package confirmation and do not execute changed component"
+
+human_notes:
+  - "Keep booking-create atomic: one provider call creates one appointment."
+  - "Implement package planning and execution in Orchestrator/backend code, not in LLM prompt text."
+  - "Prefer constraint-based search with pruning over a naive full Cartesian product, but never stop at the first feasible staff/order combination when doing so can miss a materially better client-valid package."
+  - "Do not add automatic compensating cancellations in this patch; partial success is safer as controlled handoff."
+  - "If pilot data later shows a need for multi-day, multi-person or parallel package automation, treat those as separate product changes."
+
+changelog:
+  - version: "1.2.0"
+    date: "2026-09-08T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Aligned whole-package client confirmation with booking-write-conversation-control parent-bound atomic component authorization."
+    reason: "Ensure autonomous sequential packages can pass the existing atomic write gate without pretending that the client separately confirmed each component."
+  - version: "1.1.0"
+    date: "2026-09-04T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Added staff_group_constraints for mixed same-master, preferred-master and different-group requirements inside autonomous sequential packages."
+    reason: "Complete the multi-staff model so staff requirements can apply to selected service subsets without forcing or relaxing master rules for the entire visit."
+  - version: "1.0.0"
+    date: "2026-09-02T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Added autonomous same-day sequential multi-staff package planning and Orchestrator-managed atomic write lifecycle."
+    reason: "Remove staff-count as a handoff trigger while preserving operator-like scheduling, whole-package confirmation, write safety, replay and partial-success recovery."

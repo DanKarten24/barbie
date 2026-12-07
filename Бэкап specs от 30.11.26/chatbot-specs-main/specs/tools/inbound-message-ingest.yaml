@@ -1,0 +1,243 @@
+id: inbound-message-ingest
+version: 1.4.0
+type: tool
+status: draft
+owner_role: developer
+metadata:
+  created: '2026-05-28T22:30:00Z'
+  updated: '2026-09-17T00:00:00Z'
+  author: prompt-engineer
+  purpose: Принять событие Umnico и нормализовать клиентский inbound либо наблюдаемый outbound во внутренний формат сообщения.
+  related_specs:
+  - adapter-spec
+  - router
+  - state-schema
+  - event-schema
+  - conversation-control
+  change_type: client_inbound_freshness_revision
+runtime_contract:
+  tool_id: umnico.inbound_message_ingest
+  tool_version: v3
+  operation_type: messaging
+  access_mode: receive-only
+  provider:
+    name: Umnico
+    adapter_used: umnico_adapter
+  purpose:
+    description: Принять событие Umnico и нормализовать клиентский inbound либо наблюдаемый outbound во внутренний формат сообщения.
+    boundaries:
+    - Platform ingress operation, not an intent tool.
+    - Does not classify intent or generate a response.
+    - Does not mutate business data in CRM or loyalty systems.
+    - Produces one normalized conversation-message observation and ingestion event.
+    - Only a client inbound may start the normal Router pipeline.
+    - A provider-visible outbound not sent by the current bot is record-only context until a later client inbound arrives.
+    - Keeps the legacy tool/file id for KISS and backward compatibility; this is not a new intent or service-message subsystem.
+  ownership:
+    used_by:
+    - orchestrator
+    - router
+    - state-store
+    - event-log
+    data_authority_role: authoritative for receipt, deduplication and per-conversation ordering metadata of provider-visible messaging events
+    tenant_scope: tenant_id is required and provider configuration is resolved only from tenant config
+  inputs:
+    required:
+      tenant_id: string
+      umnico_webhook_payload: object
+    optional:
+      channel_hint: string | null
+      attachments_meta: object | null
+    system:
+      request_timestamp: datetime
+  validation:
+    input_rules:
+    - Payload contains external_message_id, external_conversation_id, channel, sender and timestamp.
+    - Webhook signature and tenant mapping are valid.
+    - Unsupported payloads are quarantined, not silently dropped.
+    preconditions:
+    - Umnico integration is configured for tenant.
+  execution_context:
+    conversation_id: resolve_existing_or_create
+    trace_id: create
+    tool_call_id: create
+  accepted_invariant:
+    required_non_null:
+    - internal_message_id
+    - conversation_id
+    - trace_id
+    - tool_call_id
+  outputs:
+    statuses:
+    - accepted
+    - duplicate
+    - ignored
+    - failed
+    payload:
+      internal_message_id: string | null
+      external_message_id: string
+      conversation_id: string | null
+      external_conversation_id: string
+      tenant_id: string
+      channel: string
+      sender_type: string
+      message_direction: inbound | outbound
+      external_user_id: string | null
+      text: string | null
+      attachments_meta: object | null
+      reply_to_external_message_id: string | null
+      quoted_message_excerpt: string | null
+      processing_directive: start_inbound_pipeline | record_only
+      client_inbound_revision: integer | null
+      provider_message_sequence: string | integer | null
+      received_at: datetime
+    normalization_rules:
+    - Normalize supported events to internal message schema and preserve the observed message direction.
+    - Text may be empty only when a supported attachment exists.
+    - Preserve external IDs for deduplication and replay.
+    - Preserve reply_to_external_message_id and provider quote excerpt when available; do not infer an explicit reply relation when the provider did not supply one.
+    - Client inbound returns processing_directive=start_inbound_pipeline.
+    - Provider-visible outbound not matched to the current bot outbound-send path returns processing_directive=record_only and creates external_outbound_observed context for conversation history.
+    - Provider-visible outbound already matched to the current bot send path is deduplicated against outbound-message-send events and must not create a second client-visible message record.
+    - Do not semantically classify a record-only outbound message as reminder, promo, service message, expected-answer request or any intent at ingestion time.
+    - For the first accepted occurrence of a client inbound, atomically allocate the next client_inbound_revision for tenant_id + conversation_id after deduplication succeeds.
+    - Duplicate delivery of the same external_message_id returns the previously allocated revision and must not increment the conversation revision or start a second processing pass.
+    - Record-only outbound observations do not increment client_inbound_revision.
+    - Preserve provider_message_sequence when the provider supplies a stable ordering key; otherwise preserve provider timestamp for canonical-order fallback.
+  client_inbound_revision_contract:
+    purpose: Provide authoritative message-store freshness metadata that can invalidate in-flight processing before State has changed.
+    lifecycle:
+      creator: messaging ingress message store
+      source: first accepted deduplicated client inbound
+      state_path: none
+      scope: tenant_id + conversation_id
+      readers:
+      - orchestrator
+      - outbound-message-send conversation-control gate
+      - booking-write conversation-control gate
+      - event_log_replay
+      validation:
+      - Revision is a positive monotonically increasing integer inside one tenant conversation.
+      - Allocation is atomic with canonical acceptance of the first client inbound occurrence.
+      - Duplicate webhook delivery reuses the recorded revision and never allocates another revision.
+      - A client inbound accepted later at ingress gets a greater revision even when provider ordering metadata shows it belongs earlier in canonical conversation order; prior processing still lacked that message and must be considered stale.
+      blocking: If the authoritative current revision cannot be read at a side-effect freshness gate, the gate must fail closed rather than infer freshness from State.
+      invalidation: Revisions are immutable message metadata and are never rewritten or deleted to make an older processing pass current.
+  execution:
+    confirmation_required: false
+    side_effects:
+    - creates_internal_ingestion_event
+    - records_external_outbound_observation_when_applicable
+    idempotency:
+      required: true
+      key_fields:
+      - tenant_id
+      - external_message_id
+      rule: repeated webhook returns duplicate and does not start a second pipeline
+    timeout:
+      target: 2s
+      hard_limit: 5s
+    retry_policy:
+      max_attempts: 1
+      rule: retry only with deduplication by external_message_id
+    rate_limit_rule: Use provider limits and queue backpressure.
+    conflict_handling_rule: Duplicate external_message_id is skipped. Corrupted payload is quarantined with trace.
+  safety:
+    applied_policy_groups:
+    - POLICY_NO_HALLUCINATED_FACTS
+    - POLICY_CONTROLLED_HANDOFF_REQUIRED
+    forbidden_actions:
+    - Do not generate a client response.
+    - Do not lose a rejected payload when quarantine storage is available.
+    - Do not change booking, client or loyalty data.
+    - Do not call Router, intents or business tools for processing_directive=record_only.
+    - Do not change conversation-control mode because a non-bot outbound was observed.
+    handoff_conditions:
+    - Unsupported attachment contains business-critical information.
+    - Message cannot be normalized safely when it is a client inbound requiring processing.
+    - A malformed record-only outbound observation is quarantined and alerted without creating a client handoff solely because of the observation.
+  error_codes:
+    INGEST_INPUT_INVALID: quarantine_payload
+    INGEST_DUPLICATE: skip_processing
+    INGEST_UNSUPPORTED_TYPE: handoff_or_supported_attachment_pipeline
+    INGEST_PROVIDER_INVALID: quarantine_and_alert
+    INGEST_INTERNAL_FAILED: quarantine_and_alert
+  observability:
+    logging_fields:
+    - tenant_id
+    - external_message_id
+    - internal_message_id
+    - external_conversation_id
+    - conversation_id
+    - channel
+    - message_direction
+    - processing_directive
+    - client_inbound_revision when message_direction=inbound
+    - provider_message_sequence when available
+    - output_status
+    - latency_ms
+    - error_code
+    correlation_fields:
+    - conversation_id
+    - trace_id
+    - tool_call_id
+    - external_request_id
+    - external_response_id
+    pii_rule: log only masked or hashed personal identifiers
+prompt_behavior:
+  not_applicable: true
+  rule: Tool never forms client-facing text and never receives raw model reasoning.
+test_cases:
+- id: ingest_text
+  input: valid text webhook
+  expected: accepted with internal message
+- id: ingest_duplicate
+  input: same external_message_id twice
+  expected: duplicate, one pipeline run
+- id: ingest_non_bot_outbound_record_only
+  input: provider-visible outbound sent by operator or external service
+  expected: accepted observation with processing_directive=record_only, no Router or mode change
+- id: ingest_reply_metadata
+  input: client inbound with provider reply_to_external_message_id
+  expected: explicit reply relation preserved for Router context resolution
+- id: ingest_unsupported
+  input: unsupported attachment
+  expected: failed or ignored with handoff path
+- id: ingest_client_inbound_revision_monotonic
+  input: two distinct client inbound messages accepted for the same conversation
+  expected: second message receives a greater client_inbound_revision than the first
+- id: ingest_duplicate_does_not_advance_revision
+  input: same external_message_id delivered twice
+  expected: one canonical message, one revision allocation and one logical processing pass
+- id: ingest_late_older_message_still_advances_acceptance_revision
+  input: a newly accepted webhook arrives later but provider ordering metadata places it before the previously accepted message
+  expected: allocate a newer client_inbound_revision and preserve provider order metadata so in-flight work is invalidated and canonical history can be rebuilt
+human_notes:
+- MVP must reliably support text messages. Attachments may route through metadata and handoff.
+- The legacy inbound-message-ingest id is intentionally retained; outbound observation is a compact extension, not a second AssistBot-specific ingest tool.
+changelog:
+- version: 1.4.0
+  date: '2026-09-17T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: Added authoritative per-conversation client_inbound_revision allocation after webhook deduplication, including provider ordering metadata for stale-pass detection and replay.
+  reason: A newer client message can be accepted while business State is unchanged; side-effect freshness therefore needs message-store ordering metadata independent from state_version.
+- version: 1.3.0
+  date: '2026-09-07T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: Added record-only observation of provider-visible non-bot outbound messages and explicit reply/quote metadata.
+  reason: Let later client inbound be interpreted against the actual preceding conversation without pre-classifying outbound messages or maintaining a template registry.
+- version: 1.2.0
+  date: '2026-06-18T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: Added execution_context (conversation_id, trace_id, tool_call_id creation) and accepted_invariant (required_non_null
+    after ingestion).
+  reason: Clarify who creates execution envelope fields and guarantee non-null invariant for downstream pipeline.
+- version: 1.1.0
+  date: '2026-06-15T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: short operation contract, unified statuses and errors, separated tests and notes.'
+  reason: Reduce code surface without removing validation, safety, idempotency, logging or replay.

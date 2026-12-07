@@ -1,0 +1,1008 @@
+id: "state-schema"
+version: "1.12.0"
+type: "core-component"
+status: "review"
+owner_role: "prompt-engineer"
+
+metadata:
+  purpose: "KISS state schema for compact, replayable external conversation memory"
+  source_spec: "specs/core/state-schema.yaml"
+  change_type: "hard_master_exclusion_lifecycle"
+  notes: "Extends existing N03 slot-search nested objects with excluded_master_ids validation, hashing, propagation and stale-object invalidation; no new State context is added."
+  updated: "2026-09-28T00:00:00Z"
+
+runtime_contract:
+  module_id: "state_schema_mvp"
+  module_version: "v10"
+
+  purpose:
+    description: "Store confirmed or explicitly tentative data required for continuation, validation, write actions, handoff and replay."
+    boundaries:
+      - "State is not a source of truth for external business data."
+      - "State does not store model reasoning."
+      - "State is updated only by Orchestrator via validated state_patch."
+      - "Low confidence values cannot overwrite confirmed values."
+
+  contexts:
+    - "state_meta"
+    - "client_context"
+    - "task_context"
+    - "dialog_context"
+    - "request_parameters_context"
+    - "booking_context"
+    - "loyalty_context"
+    - "handoff_context"
+    - "conversation_ux_context"
+    - "conversation_control_context"
+
+  forbidden_contexts:
+    - "welcome_context"
+    - "promo_context"
+
+  field_catalog:
+    state_meta:
+      required_fields:
+        - "state_version"
+        - "schema_version"
+        - "tenant_id"
+        - "conversation_id"
+        - "created_at"
+        - "updated_at"
+      optional_fields:
+        - "last_event_id"
+        - "last_replay_checkpoint_id"
+
+    client_context:
+      required_fields: []
+      optional_fields:
+        - "client_id_yclients"
+        - "client_id_samosale"
+        - "phone"
+        - "normalized_phone"
+        - "client_name"
+        - "client_name_status"
+        - "client_identity_status"
+        - "client_lookup_status"
+
+    task_context:
+      required_fields:
+        - "active_intent"
+        - "automation_allowed"
+      optional_fields:
+        - "task_status"
+        - "intent_status"
+        - "routing_decision"
+        - "router_confidence_level"
+        - "secondary_intents"
+        - "paused_intent"
+        - "paused_intent_source_transition_id"
+        - "paused_intent_return_allowed"
+        - "return_to_paused_intent_status"
+        - "active_intent_staleness_status"
+        - "clarify_count"
+        - "transition_id"
+        - "transition_type"
+
+    dialog_context:
+      required_fields: []
+      optional_fields:
+        - "last_user_message_id"
+        - "last_user_message_at"
+        - "last_system_question"
+        - "expected_answer_for"
+        - "unresolved_user_questions"
+        - "message_channel"
+
+    request_parameters_context:
+      required_fields: []
+      optional_fields:
+        - "service"
+        - "service_group"
+        - "service_id"
+        - "raw_client_service_text"
+        - "client_request_components"
+        - "canonical_service_selection"
+        - "canonical_selection_type"
+        - "resolved_service_ids"
+        - "included_components"
+        - "service_normalization_status"
+        - "service_clarification_reason"
+        - "visit_mode"
+        - "staff_requirement"
+        - "service_composition_signature"
+        - "service_parameters"
+        - "final_service_id"
+        - "branch"
+        - "branch_id"
+        - "master"
+        - "master_id"
+        - "service_level_constraint"
+        - "date"
+        - "date_search_scope"
+        - "time_preference"
+        - "service_bundle"
+        - "time_preferences"
+        - "hard_requirements"
+        - "soft_preferences"
+        - "slot_search_constraints"
+        - "slot_search_request"
+        - "slot_candidates"
+        - "selected_slot"
+        - "missing_required_fields"
+        - "next_best_question"
+
+    booking_context:
+      required_fields: []
+      optional_fields:
+        - "slot_candidates"
+        - "selected_slot"
+        - "selected_slot_id"
+        - "time_preferences"
+        - "hard_requirements"
+        - "soft_preferences"
+        - "selected_appointment"
+        - "selected_appointment_id"
+        - "selected_appointment_state_hash"
+        - "record_lookup_request"
+        - "appointment_id_yclients"
+        - "appointment_status"
+        - "welcome_eligibility_status"
+        - "welcome_service_id"
+        - "promo_code"
+        - "promo_applicability_status"
+        - "confirmation_status"
+        - "confirmation_token_hash"
+        - "confirmation_action_type"
+        - "confirmation_action_fingerprint"
+        - "confirmation_state_version"
+        - "confirmation_issued_at"
+        - "confirmation_expires_at"
+        - "confirmation_used_at"
+        - "confirmation_invalidated_reason"
+        - "idempotency_key_hash"
+        - "idempotency_scope"
+        - "write_action_type"
+        - "write_action_lock_key"
+        - "write_action_status"
+        - "write_result_status"
+        - "write_verification_status"
+        - "write_verification_attempted_at"
+        - "write_unknown_result_reason"
+
+    loyalty_context:
+      required_fields: []
+      optional_fields:
+        - "loyalty_registration_status"
+        - "loyalty_balance_summary"
+        - "loyalty_source_status"
+        - "loyalty_conflict_status"
+        - "loyalty_source_conflict"
+
+    handoff_context:
+      required_fields:
+        - "handoff_required"
+      optional_fields:
+        - "handoff_status"
+        - "handoff_reason_code"
+        - "handoff_type"
+        - "handoff_severity"
+        - "human_takeover_active"
+        - "handoff_packet_id"
+        - "handoff_packet_status"
+        - "handoff_packet_summary"
+        - "handoff_queue_status"
+        - "operator_queue_id"
+        - "handoff_created_at"
+        - "handoff_sent_at"
+        - "handoff_failed_at"
+        - "handoff_failure_code"
+        - "handoff_failure_summary"
+        - "automation_stop_reason"
+        - "handoff_return_policy"
+        - "last_safe_automation_step"
+
+    conversation_ux_context:
+      required_fields: []
+      optional_fields:
+        - "operator_style_required"
+        - "operator_style_rendered"
+        - "bot_like_response_flagged"
+        - "side_question_status"
+        - "temporary_switch_status"
+        - "repeated_question_prevented"
+
+    conversation_control_context:
+      required_fields:
+        - "mode_profile"
+      optional_fields:
+        - "active_operator_id"
+        - "pending_message_review"
+        - "pending_action_approval"
+        - "resume_validation_status"
+        - "last_mode_change"
+        - "last_operator_command_id"
+
+  field_attributes:
+    required_minimum:
+      - "value"
+      - "source"
+      - "status"
+      - "updated_at"
+      - "trace_event_id"
+    optional:
+      - "expires_at"
+      - "blocking_rule"
+      - "visibility"
+
+  allowed_value_statuses:
+    - "confirmed"
+    - "tentative"
+    - "conflicting"
+    - "expired"
+    - "pending_validation"
+
+  field_lifecycle_contracts:
+    task_context.secondary_intents:
+      state_path: "task_context.secondary_intents"
+      value_type: "array"
+      max_live_items: 2
+      live_statuses:
+        - "pending"
+        - "active"
+        - "waiting_client"
+      terminal_statuses:
+        - "completed"
+        - "declined"
+        - "superseded"
+        - "expired"
+        - "blocked"
+        - "handoff_required"
+      item_contract:
+        required_keys:
+          - "task_id"
+          - "intent_id"
+          - "status"
+          - "blocking"
+          - "source_message_id"
+          - "task_summary"
+          - "attempt_count"
+          - "created_at"
+          - "expires_at"
+        optional_keys:
+          - "parent_task_id"
+          - "source_transition_id"
+          - "last_transition_id"
+          - "waiting_for"
+          - "error_code"
+        allowed_statuses:
+          - "pending"
+          - "active"
+          - "waiting_client"
+          - "completed"
+          - "declined"
+          - "superseded"
+          - "expired"
+          - "blocked"
+          - "handoff_required"
+        allowed_blocking_values:
+          - "non_blocking"
+          - "blocking"
+      creators:
+        - "router"
+        - "shared.mixed_request_splitter"
+        - "shared.intent_switch_detection"
+        - "shared.secondary_intent_lifecycle"
+      writer: "orchestrator through validated state_patch"
+      sources:
+        - "validated client inbound message"
+        - "router_decision_created"
+        - "validated message_relation"
+        - "transition_validated"
+      readers:
+        - "router"
+        - "orchestrator"
+        - "transition_matrix_v2"
+        - "shared.secondary_intent_lifecycle"
+        - "shared.handoff_packet_builder"
+        - "event_log_replay"
+      validation_rule: "task_id must be unique; intent_id must exist in Transition Matrix; supporting_tasks are forbidden; no more than two items may have a live status; only one item may be active."
+      ttl_policy:
+        source: "runtime_config.secondary_intent_ttl_seconds"
+        default_seconds: 21600
+        expiry_action: "set status=expired through validated state_patch and log before compaction"
+      blocking_rule: "Invalid item schema, a third live task, expired activation or a handoff_required live task blocks automatic continuation."
+      invalidation_rules:
+        - "A newer explicit client request that replaces a task sets status=superseded."
+        - "Explicit client refusal sets status=declined."
+        - "TTL expiry sets status=expired."
+        - "Missing trusted source, invalid transition or mode gate may set status=blocked."
+        - "Terminal items may be compacted only after their terminal transition is replayable in Event log."
+      invalidation_error_code: "STATE_SECONDARY_INTENT_INVALID"
+      queue_limit_error_code: "STATE_SECONDARY_INTENT_QUEUE_LIMIT_EXCEEDED"
+
+    task_context.paused_intent:
+      state_path: "task_context.paused_intent"
+      value_type: "string | null"
+      creators:
+        - "router"
+        - "shared.intent_switch_detection"
+        - "shared.secondary_intent_lifecycle"
+      writer: "orchestrator through validated state_patch"
+      sources:
+        - "current task_context.active_intent"
+        - "validated temporary_switch transition"
+      readers:
+        - "orchestrator"
+        - "transition_matrix_v2"
+        - "shared.secondary_intent_lifecycle"
+        - "shared.handoff_packet_builder"
+        - "event_log_replay"
+      validation_rule: "Value may be set only by a validated temporary_switch and must match paused_intent_source_transition_id."
+      clear_when:
+        - "Validated return_to_paused_intent completes."
+        - "Client explicitly cancels or supersedes the paused task."
+        - "Handoff policy makes automatic return forbidden."
+      blocking_rule: "A stale, superseded or handoff-blocked paused_intent cannot be automatically reactivated."
+      invalidation_error_code: "STATE_PAUSED_INTENT_INVALID"
+
+    task_context.paused_intent_source_transition_id:
+      state_path: "task_context.paused_intent_source_transition_id"
+      value_type: "string | null"
+      creator: "orchestrator after Transition Matrix validation"
+      source: "temporary_switch transition_id"
+      readers:
+        - "orchestrator"
+        - "transition_matrix_v2"
+        - "event_log_replay"
+      validation_rule: "Must identify the same validated temporary_switch that created paused_intent."
+      clear_when:
+        - "paused_intent is cleared"
+      blocking_rule: "Missing or mismatched source transition blocks automatic return."
+      invalidation_error_code: "STATE_PAUSED_INTENT_INVALID"
+
+    task_context.paused_intent_return_allowed:
+      state_path: "task_context.paused_intent_return_allowed"
+      value_type: "boolean | null"
+      creator: "orchestrator after shared.secondary_intent_lifecycle and Transition Matrix validation"
+      source: "validated blocking temporary_switch lifecycle result plus current handoff/control/freshness checks"
+      readers:
+        - "orchestrator"
+        - "transition_matrix_v2"
+        - "event_log_replay"
+      validation_rule: "true is allowed only while no handoff, explicit cancellation, superseding intent, stale operational dependency or unresolved conflict blocks the return."
+      invalidation_rules:
+        - "Set false on handoff or human takeover."
+        - "Set false on explicit cancellation or superseding intent."
+        - "Set false when slot/confirmation or another required operational dependency becomes stale until revalidated."
+      blocking_rule: "return_to_paused_intent requires current value=true immediately before transition execution."
+      invalidation_error_code: "STATE_PAUSED_INTENT_RETURN_BLOCKED"
+
+    task_context.return_to_paused_intent_status:
+      state_path: "task_context.return_to_paused_intent_status"
+      value_type: "string | null"
+      allowed_values:
+        - "pending"
+        - "completed"
+        - "blocked"
+      creator: "orchestrator"
+      source: "validated return_to_paused_intent transition or recorded blocked return validation"
+      readers:
+        - "orchestrator"
+        - "event_log_replay"
+      validation_rule: "completed requires a successful return transition; blocked requires a recorded validation or policy reason."
+      clear_when:
+        - "A new unrelated primary task replaces the previous lifecycle."
+      blocking_rule: "A blocked status cannot be changed to completed without a new successful return validation."
+      invalidation_error_code: "STATE_PAUSED_INTENT_RETURN_BLOCKED"
+
+    dialog_context.expected_answer_for:
+      value_type: "string | null"
+      allowed_values:
+        - "service"
+        - "service_choice"
+        - "service_composition"
+        - "date"
+        - "time_preference"
+        - "date_time_preference"
+        - "branch"
+        - "master"
+        - "phone"
+        - "slot_selection"
+        - "slot_confirmation"
+        - "confirmation"
+        - "clarification"
+      creators:
+        - "shared.next_best_question_builder"
+        - "shared.confirmation_step"
+        - "router clarification path"
+      sources:
+        - "validated missing blocking field"
+        - "validated slot offer"
+        - "validated write action summary"
+        - "validated clarification target"
+      readers:
+        - "router"
+        - "shared.intent_switch_detection"
+        - "shared.confirmation_step"
+        - "active intent module"
+        - "event_log_replay"
+      validation_rule: "Value must match last_system_question and active_intent; age is derived from the related outbound_message_sent event."
+      ttl_policy:
+        general_seconds: 21600
+        sensitive_seconds: 1800
+        sensitive_values: ["slot_selection", "slot_confirmation", "confirmation"]
+      clear_when:
+        - "A direct_answer fully resolves the expected value."
+        - "A replacement system question is issued."
+        - "An explicit intent switch, handoff or TTL expiry occurs."
+      preserve_when:
+        - "message_relation is partial_answer and the target remains unresolved."
+        - "message_relation is side_question and active_intent remains valid."
+      blocking_rule: "Missing, expired or mismatched expected_answer_for cannot resolve a short reply or authorize confirmation; Router must clarify."
+      invalidation_error_code: "STATE_EXPECTED_ANSWER_INVALID"
+
+    conversation_control_context.mode_profile:
+      value_type: "object"
+      allowed_nested_keys:
+        - "interaction_mode"
+        - "response_control"
+        - "action_control"
+        - "control_owner"
+        - "mode_version"
+        - "changed_by"
+        - "changed_at"
+        - "change_reason"
+      creators:
+        - "conversation_control_mvp"
+        - "orchestrator"
+      sources:
+        - "tenant default config"
+        - "authenticated operator command"
+        - "validated handoff projection"
+        - "validated resume from handoff"
+      readers:
+        - "orchestrator"
+        - "outbound-message-send"
+        - "YClients write tools"
+        - "handoff"
+        - "event_log_replay"
+      validation_rule: "interaction_mode, response_control, action_control and control_owner must match a canonical mode profile from conversation-control; mode_version must monotonically increase on every mode or ownership change."
+      blocking_rule: "Missing, malformed or mismatched mode_profile fails closed to operator_only before outbound send or write action."
+      invalidation_error_code: "STATE_CONVERSATION_CONTROL_INVALID"
+
+    conversation_control_context.active_operator_id:
+      value_type: "string | null"
+      creators:
+        - "conversation_control_mvp"
+        - "handoff"
+      sources:
+        - "authenticated operator command"
+        - "operator queue assignment"
+      readers:
+        - "orchestrator"
+        - "operator interface"
+        - "event_log_replay"
+      validation_rule: "If present, operator id must be authorized for tenant and conversation at command time."
+      clear_when:
+        - "Control returns to bot-owned fully_automated or automated_with_approval mode."
+        - "Operator assignment is superseded by a newer mode_version."
+      blocking_rule: "Stale or unauthorized active_operator_id cannot approve drafts, approve actions or send human-only outbound messages."
+      invalidation_error_code: "STATE_CONTROL_OPERATOR_COMMAND_STALE"
+
+    conversation_control_context.pending_message_review:
+      value_type: "object | null"
+      creators:
+        - "conversation_control_mvp"
+        - "orchestrator"
+      sources:
+        - "validated bot draft in semi_automated mode"
+      readers:
+        - "orchestrator"
+        - "outbound-message-send"
+        - "operator interface"
+        - "event_log_replay"
+      validation_rule: "Draft review must include message_review_id, draft_message_id, response_validation_token, source_state_version, source_mode_version, source_message_id, source_client_inbound_revision, processing_pass_id, created_at and expires_at."
+      clear_when:
+        - "Operator sends unchanged, sends edited text, replaces, rejects or takes over."
+        - "mode_version changes."
+        - "source_state_version becomes stale."
+        - "a newer accepted client inbound has client_inbound_revision greater than source_client_inbound_revision."
+        - "expires_at passes."
+      blocking_rule: "response_control=human_review blocks outbound until pending_message_review has a valid operator decision for the current mode_version and its source_client_inbound_revision still equals the authoritative current client inbound revision."
+      invalidation_error_code: "STATE_CONTROL_PENDING_OUTPUT_STALE"
+
+    conversation_control_context.pending_action_approval:
+      value_type: "object | null"
+      creators:
+        - "conversation_control_mvp"
+        - "orchestrator"
+      sources:
+        - "validated client confirmation for YClients write action"
+      readers:
+        - "orchestrator"
+        - "YClients write tools"
+        - "operator interface"
+        - "event_log_replay"
+      validation_rule: "Approval request must include approval_request_id, write_action_type, canonical_action_summary, confirmation_action_fingerprint, client_confirmation_message_id, confirmation_state_version, source_mode_version, source_message_id, source_client_inbound_revision, processing_pass_id, created_at and expires_at."
+      clear_when:
+        - "Operator approves, rejects, returns for clarification or takes over."
+        - "The approval is consumed by a write attempt."
+        - "mode_version changes."
+        - "confirmation_action_fingerprint changes."
+        - "a newer accepted client inbound has client_inbound_revision greater than source_client_inbound_revision."
+        - "expires_at passes."
+      blocking_rule: "action_control=human_approval blocks YClients write tools until approval is approved, current, unexpired, bound to the exact confirmation_action_fingerprint and bound to the authoritative current client inbound revision."
+      invalidation_error_code: "STATE_CONTROL_PENDING_OUTPUT_STALE"
+
+    conversation_control_context.resume_validation_status:
+      value_type: "string | null"
+      allowed_values:
+        - "not_required"
+        - "pending"
+        - "passed"
+        - "failed"
+      creators:
+        - "conversation_control_mvp"
+        - "orchestrator"
+      sources:
+        - "operator resolve_handoff command"
+        - "automation-rank increase request"
+      readers:
+        - "orchestrator"
+        - "handoff"
+        - "event_log_replay"
+      validation_rule: "Automation increase after operator_only or unresolved handoff requires passed resume validation before mode activation."
+      clear_when:
+        - "Mode transition is completed."
+        - "Mode transition is blocked."
+        - "A newer operator command supersedes the validation attempt."
+      blocking_rule: "Failed or missing resume validation blocks transition to a higher automation rank."
+      invalidation_error_code: "STATE_CONTROL_RESUME_VALIDATION_FAILED"
+
+    conversation_control_context.last_mode_change:
+      value_type: "object | null"
+      creators:
+        - "conversation_control_mvp"
+      sources:
+        - "validated mode transition"
+      readers:
+        - "orchestrator"
+        - "operator interface"
+        - "event_log_replay"
+      validation_rule: "Value must reference previous_mode, target_mode, previous_mode_version, target_mode_version, actor_type, changed_at and trace_event_id."
+      blocking_rule: "last_mode_change cannot authorize a side effect; current mode_profile is authoritative."
+      invalidation_error_code: "STATE_CONVERSATION_CONTROL_INVALID"
+
+    conversation_control_context.last_operator_command_id:
+      value_type: "string | null"
+      creators:
+        - "conversation_control_mvp"
+      sources:
+        - "authenticated operator command"
+      readers:
+        - "orchestrator"
+        - "event_log_replay"
+      validation_rule: "operator_command_id must be idempotent and must match expected_mode_version at execution time."
+      blocking_rule: "Duplicate or stale operator command is rejected without State mutation or side effect."
+      invalidation_error_code: "STATE_CONTROL_OPERATOR_COMMAND_STALE"
+
+  nested_object_contracts:
+    request_parameters_context.slot_search_constraints:
+      state_path: "request_parameters_context.slot_search_constraints"
+      allowed_nested_keys:
+        - service_order_constraint
+        - sequential_waiting_policy
+        - sequential_package_constraints
+        - allowed_branch_ids
+        - preferred_branch_ids
+        - excluded_dates
+        - excluded_master_ids
+        - search_alternatives
+        - constraint_set_hash
+      creator: "shared.slot_selection_policy"
+      writer: "orchestrator through validated state_patch"
+      sources:
+        - "validated client wording normalized by shared.branch_normalization, shared.date_normalization, shared.time_preference_extraction and shared.master_normalization"
+        - "current canonical service/master constraints"
+        - "tenant slot-selection config where applicable"
+      readers:
+        - shared.slot_search_request_builder
+        - shared.slot_candidate_prioritization
+        - shared.slot_offer_formatting
+        - shared.no_slot_fallback_logic
+        - intent_booking_create
+        - intent_booking_reschedule
+        - orchestrator
+        - event_log_replay
+      search_alternative_contract:
+        required_keys:
+          - alternative_id
+          - source_message_id
+          - date_search_scope
+          - time_constraint
+        optional_keys:
+          - allowed_branch_ids
+          - preference_type
+        rule: "Each item is one complete AND-clause inside the bounded OR list; fields from different alternatives must never be combined into one executable candidate."
+      validation_rule: "allowed_branch_ids/preferred_branch_ids contain unique trusted branch ids; preferred ids are a subset of allowed ids when a hard allowed set exists; excluded_dates are unique normalized dates; excluded_master_ids are unique canonical master IDs in deterministic order; a required master cannot also be excluded; each search alternative satisfies its item contract; excluded dates/masters cannot become executable candidates; constraint_set_hash must match canonical executable content including excluded_master_ids. Sequential constraints must still come from validated client wording, tenant config or YClients/tool result, not model inference."
+      blocking_rule: "Malformed bounded constraints, stale/missing constraint_set_hash, an unresolved explicit branch/master exclusion, a positive/negative master conflict or an invalid linked alternative blocks slot search and booking write."
+      invalidation_rules:
+        - "Any client change to service, branch, date, time, master, allowed subset, excluded date, excluded master or linked alternative rebuilds the canonical constraint set and constraint_set_hash."
+        - "A changed constraint_set_hash invalidates slot_search_request, slot_candidates, selected_slot and confirmation before another offer/write."
+      invalidation_error_code: "STATE_SLOT_CONSTRAINT_SET_INVALID"
+      tests:
+        - "state_accepts_bounded_slot_constraint_set"
+        - "state_rejects_invalid_linked_slot_constraint_set"
+        - "state_invalidates_slot_objects_on_constraint_hash_change"
+      invalidates_selected_slot_when_changed: true
+      invalidates_confirmation_when_changed: true
+    request_parameters_context.slot_search_request:
+      state_path: "request_parameters_context.slot_search_request"
+      allowed_nested_keys:
+        - service_order_constraint
+        - sequential_waiting_policy
+        - resolved_service_ids
+        - staff_requirement
+        - branch_id
+        - date_range
+        - time_preference
+        - excluded_dates
+        - excluded_master_ids
+        - search_plan_id
+        - atomic_request_id
+        - alternative_id
+        - constraint_set_hash
+      creator: "shared.slot_search_request_builder"
+      writer: "orchestrator through validated state_patch"
+      sources:
+        - "current request_parameters_context.slot_search_constraints"
+        - "current canonical_service_selection"
+        - "validated single atomic request from shared.slot_search_request_builder"
+      readers:
+        - yclients.slot_search
+        - orchestrator
+        - event_log_replay
+      validation_rule: "Persisted request, when used, represents one exact atomic request; it must match canonical_service_selection and current constraint_set_hash, preserve the exact excluded_dates and excluded_master_ids plus alternative correlation, and must not include included_components as standalone service_id values. A multi-atomic slot_search_plan is transient and is not persisted here."
+      blocking_rule: "A request with stale constraint_set_hash, widened branch/date/time/master-exclusion constraints or mismatched atomic correlation cannot call yclients.slot_search."
+      invalidation_rules:
+        - "Invalidate when slot_search_constraints.constraint_set_hash changes."
+        - "Invalidate when canonical_service_selection changes."
+      invalidation_error_code: "STATE_SLOT_SEARCH_OBJECT_INVALID"
+      tests:
+        - "state_accepts_current_atomic_slot_search_request"
+        - "state_rejects_stale_atomic_slot_search_request"
+      invalidates_selected_slot_when_changed: true
+      invalidates_confirmation_when_changed: true
+    booking_context.slot_candidates:
+      state_path: "booking_context.slot_candidates"
+      allowed_nested_keys:
+        - candidate_write_strategy
+        - service_order
+        - per_service_schedule
+        - waiting_gap_minutes
+        - branch_id
+        - master_id
+        - start_at
+        - end_at
+        - matched_alternative_ids
+        - search_plan_id
+        - constraint_set_hash
+      creator: "yclients.slot_search or shared.slot_candidate_prioritization"
+      writer: "orchestrator through validated state_patch"
+      sources:
+        - "validated yclients.slot_search result"
+        - "shared.slot_candidate_prioritization post-validation against current slot_search_constraints"
+      readers:
+        - shared.slot_offer_formatting
+        - intent_booking_create
+        - shared.handoff_packet_builder
+        - orchestrator
+        - event_log_replay
+      validation_rule: "candidate_write_strategy=operator_handoff_required is offerable only as operator-assisted and must not become booking-create input. Every persisted bounded-search candidate must carry the current constraint_set_hash; matched_alternative_ids, when present, must reference alternatives in the current constraint set and the candidate must fully satisfy at least one referenced alternative. When excluded_master_ids is active, a standalone candidate requires a known non-excluded master_id and every sequential per_service_schedule component requires a known non-excluded master_id."
+      blocking_rule: "A stale constraint_set_hash, invalid matched_alternative_ids, excluded/unverifiable master assignment or other hard-constraint mismatch blocks offer and booking-create input."
+      invalidation_rules:
+        - "Invalidate candidates when slot_search_constraints.constraint_set_hash changes."
+        - "Invalidate candidates on normal slot TTL expiry or authoritative YClients refresh conflict."
+      invalidation_error_code: "STATE_SLOT_SEARCH_OBJECT_INVALID"
+      tests:
+        - "state_accepts_candidate_with_current_constraint_hash"
+        - "state_rejects_candidate_with_stale_constraint_hash"
+      invalidates_selected_slot_when_changed: true
+      invalidates_confirmation_when_changed: true
+
+  validation:
+    patch_validation:
+      - "state_patch must include target_context, field, value, source, status, trace_event_id and updated_at."
+      - "target_context.field must exist in field_catalog."
+      - "State paths outside field_catalog are rejected."
+      - "conversation_control_context.mode_profile must exist before any outbound send or write action."
+      - "conversation_control_context.mode_profile must match one canonical profile from specs/core/conversation_control.yaml."
+      - "Every mode_profile change must increment mode_version and invalidate stale pending_message_review and pending_action_approval."
+      - "pending_message_review and pending_action_approval must include source_message_id, source_client_inbound_revision and processing_pass_id; state_version equality alone does not prove that either object reflects the latest accepted client instruction."
+      - "A pending_message_review or pending_action_approval whose source_client_inbound_revision is older than the authoritative current client inbound revision is stale and must not authorize outbound send or booking write."
+      - "response_control=human_review requires current pending_message_review before outbound-message-send."
+      - "action_control=human_approval requires current pending_action_approval before YClients write tools."
+      - "action_control=human_only forbids bot-initiated write action state patches."
+      - "operator_only must set task_context.automation_allowed=false before the next automated pipeline step."
+      - "welcome_context and promo_context are forbidden in MVP; welcome and promo fields belong to booking_context."
+      - "previous_intent is forbidden; use task_context.paused_intent."
+      - "Router may propose state_patch but Orchestrator is the only writer."
+      - "dialog_context.expected_answer_for must use an allowed value and must be consistent with last_system_question and active_intent."
+      - "A partial_answer or side_question must not clear expected_answer_for unless a replacement question, explicit switch, handoff or TTL expiry occurs."
+      - "task_context.paused_intent can be written only when transition_type = temporary_switch."
+      - "task_context.secondary_intents must satisfy its item contract, live-status limit and one-active-item rule before State write."
+      - "A supporting_task must never be persisted inside task_context.secondary_intents."
+      - "A task_context.secondary_intents item with expired expires_at cannot transition to active."
+      - "task_context.paused_intent_return_allowed must be false while handoff/human takeover, superseding intent or stale required operational data blocks return."
+      - "task_context.return_to_paused_intent_status can be written only after a valid return_to_paused_intent transition or a recorded blocked return validation."
+      - "Write action state_patch must include confirmation_action_fingerprint, confirmation_state_version and idempotency_scope."
+      - "Slot search state_patch must not be applied if canonical_service_selection is missing for booking intent."
+      - "request_parameters_context.slot_search_constraints must satisfy the bounded constraint lifecycle contract before slot-search request creation."
+      - "Persisted slot_search_request and booking_context.slot_candidates must carry the current constraint_set_hash when bounded constraints are active."
+      - "A candidate with branch outside allowed_branch_ids, date in excluded_dates, master in excluded_master_ids, an unverifiable master while exclusions are active, or no complete matched search_alternative is invalid."
+      - "Included components must not be added as standalone service_id values."
+      - "Any change to client_request_components, canonical_service_selection, resolved_service_ids or included_components after selected_slot must invalidate selected_slot."
+      - "Any change to client_request_components, canonical_service_selection, resolved_service_ids or included_components after confirmation must invalidate confirmation_status."
+      - "Any change to service_order_constraint, sequential_waiting_policy, sequential_package_constraints, allowed_branch_ids, preferred_branch_ids, excluded_dates, excluded_master_ids, search_alternatives, constraint_set_hash or candidate_write_strategy after selected_slot must invalidate selected_slot."
+      - "Any change to service_order_constraint, sequential_waiting_policy, sequential_package_constraints, allowed_branch_ids, preferred_branch_ids, excluded_dates, excluded_master_ids, search_alternatives, constraint_set_hash or candidate_write_strategy after confirmation must invalidate confirmation_status."
+      - "A changed slot_search_constraints.constraint_set_hash invalidates any persisted slot_search_request and booking_context.slot_candidates before they can be reused."
+      - "candidate_write_strategy=operator_handoff_required must block booking-create and set controlled handoff path after client acceptance."
+      - "Bot-initiated upsell or cross-sell must not write new service components in MVP."
+      - "Write action success state_patch must reference a successful provider response or verification read."
+      - "Unknown write result cannot set appointment_status as confirmed success."
+      - "Expired confirmation_token_hash cannot be used for write action."
+      - "handoff_required=true must set handoff_reason_code, handoff_type and handoff_severity."
+      - "handoff_required=true must stop automation before any next intent or tool step."
+      - "human_takeover_active=true forbids outbound bot messages."
+      - "handoff_status=failed must not resume automation automatically."
+      - "handoff_packet_status=failed must set handoff_failure_code."
+      - "target_context must be one of allowed contexts."
+      - "confirmed values cannot be overwritten by tentative values."
+      - "expired values cannot be used for write actions."
+      - "conflicting values must trigger validation or handoff."
+      - "state_version must match expected state_version before write."
+    ttl_expiry_check:
+      required: true
+      fast_expiring_fields:
+        - "dialog_context.expected_answer_for"
+        - "task_context.secondary_intents"
+        - "booking_context.slot_candidates"
+        - "booking_context.selected_slot"
+        - "request_parameters_context.canonical_service_selection"
+        - "request_parameters_context.service_composition_signature"
+        - "request_parameters_context.slot_search_constraints"
+        - "request_parameters_context.slot_search_request"
+        - "booking_context.welcome_eligibility_status"
+        - "loyalty_context.loyalty_balance_summary"
+        - "booking_context.selected_appointment"
+        - "conversation_control_context.pending_message_review"
+        - "conversation_control_context.pending_action_approval"
+        - "conversation_control_context.resume_validation_status"
+      failure_error_code: "STATE_TTL_EXPIRED"
+    corruption_check:
+      required: true
+      rule: "If required State contexts are missing, malformed or state_version is inconsistent, block automation and log state corruption."
+      failure_error_code: "STATE_CORRUPTION_DETECTED"
+
+  update_rules:
+    - "Only Orchestrator writes State."
+    - "Every update requires validated state_patch."
+    - "Every update requires trace_event_id."
+    - "Confirmed fields cannot be overwritten by tentative fields."
+    - "Any patch to a field outside field_catalog is blocked."
+    - "Any patch to previous_intent, welcome_context or promo_context is blocked."
+    - "Secondary-intent lifecycle mutations are applied only from validated shared.secondary_intent_lifecycle or Transition Matrix results and must remain replayable."
+    - "Terminal secondary tasks are not silently deleted before their terminal State/Event-log mutation is persisted."
+    - "Conversation control fields are written only by Orchestrator after conversation-control validation."
+    - "Mode and ownership changes are atomic and must compare-and-set current mode_version."
+    - "Lower automation transitions must invalidate stale bot outbound and pending write approvals before any next side effect."
+    - "Higher automation transitions require passed resume_validation_status before activation."
+    - "Conflicting values must set status = conflicting and trigger validation or handoff."
+    - "Tool-derived fields must reference tool event."
+    - "Nested slot-search fields, including bounded constraints and atomic correlation, must stay inside existing allowed slot objects and must not create new top-level State paths."
+    - "PII fields must follow PII Shield policy when used with LLM."
+
+  event_log_impact:
+    required_events:
+      - "state_updated"
+      - "state_update_blocked"
+      - "error_recorded if state corruption or write failure is detected"
+
+  error_codes:
+    - "STATE_TTL_EXPIRED"
+    - "STATE_CORRUPTION_DETECTED"
+    - "STATE_PATCH_INVALID"
+    - "STATE_UPDATE_CONFLICT"
+    - "STATE_VERSION_CONFLICT"
+    - "STATE_WRITE_FAILED"
+    - "STATE_REQUIRED_CONTEXT_MISSING"
+    - "STATE_FIELD_NOT_ALLOWED"
+    - "STATE_CONTEXT_FORBIDDEN"
+    - "STATE_PAUSED_INTENT_INVALID"
+    - "STATE_CONFIRMATION_EXPIRED"
+    - "STATE_CONFIRMATION_FINGERPRINT_MISMATCH"
+    - "STATE_IDEMPOTENCY_SCOPE_INVALID"
+    - "STATE_WRITE_LOCK_ACTIVE"
+    - "STATE_UNKNOWN_WRITE_RESULT"
+    - "STATE_HANDOFF_REQUIRED_INVALID"
+    - "STATE_HANDOFF_STATUS_INVALID"
+    - "STATE_HANDOFF_PACKET_INVALID"
+    - "STATE_HUMAN_TAKEOVER_ACTIVE"
+    - "STATE_AUTOMATION_RESUME_FORBIDDEN"
+    - "STATE_SEQUENTIAL_SLOT_OBJECT_INVALID"
+    - "STATE_EXPECTED_ANSWER_INVALID"
+    - "STATE_CONVERSATION_CONTROL_INVALID"
+    - "STATE_CONTROL_MODE_VERSION_STALE"
+    - "STATE_CONTROL_PENDING_OUTPUT_STALE"
+    - "STATE_CONTROL_CLIENT_HEAD_STALE"
+    - "STATE_CONTROL_RESUME_VALIDATION_FAILED"
+    - "STATE_CONTROL_OPERATOR_COMMAND_STALE"
+    - "STATE_SECONDARY_INTENT_INVALID"
+    - "STATE_SECONDARY_INTENT_QUEUE_LIMIT_EXCEEDED"
+    - "STATE_PAUSED_INTENT_RETURN_BLOCKED"
+    - "STATE_SLOT_CONSTRAINT_SET_INVALID"
+    - "STATE_SLOT_SEARCH_OBJECT_INVALID"
+
+  error_mapping:
+    STATE_SECONDARY_INTENT_INVALID: "SECONDARY_INTENT_LIFECYCLE_INVALID"
+    STATE_SECONDARY_INTENT_QUEUE_LIMIT_EXCEEDED: "SECONDARY_INTENT_QUEUE_LIMIT_EXCEEDED"
+    STATE_PAUSED_INTENT_RETURN_BLOCKED: "PAUSED_INTENT_RETURN_BLOCKED"
+    STATE_SLOT_CONSTRAINT_SET_INVALID: "SLOT_CONSTRAINT_SET_INVALID"
+
+prompt_behavior:
+  not_applicable: true
+
+test_cases:
+  - id: "state_ttl_expired_blocks_booking"
+    expected_error_code: "STATE_TTL_EXPIRED"
+  - id: "state_corruption_detected"
+    expected_error_code: "STATE_CORRUPTION_DETECTED"
+  - id: "state_no_overwrite_confirmed"
+    expected_error_code: "STATE_UPDATE_CONFLICT"
+  - id: "state_version_conflict"
+    expected_error_code: "STATE_VERSION_CONFLICT"
+  - id: "state_rejects_unknown_field"
+    expected_error_code: "STATE_FIELD_NOT_ALLOWED"
+  - id: "state_rejects_previous_intent"
+    expected_error_code: "STATE_FIELD_NOT_ALLOWED"
+  - id: "state_rejects_promo_context"
+    expected_error_code: "STATE_CONTEXT_FORBIDDEN"
+  - id: "state_invalidate_slot_on_service_composition_change"
+    expected_error_code: "STATE_TTL_EXPIRED or SERVICE_COMPOSITION_CHANGED"
+  - id: "state_rejects_included_component_duplication"
+    expected_error_code: "STATE_UPDATE_CONFLICT"
+  - id: "state_rejects_bot_initiated_upsell_component"
+    expected_error_code: "STATE_UPDATE_CONFLICT"
+  - id: "state_rejects_unknown_sequential_nested_key"
+    expected_error_code: "STATE_SEQUENTIAL_SLOT_OBJECT_INVALID"
+  - id: "state_accepts_bounded_slot_constraint_set"
+    condition: "allowed_branch_ids, excluded_dates and two valid linked search_alternatives have a matching constraint_set_hash"
+    expected: "slot_search_constraints patch is accepted"
+  - id: "state_rejects_invalid_linked_slot_constraint_set"
+    condition: "search_alternative misses its time_constraint or constraint_set_hash does not match canonical content"
+    expected_error_code: "STATE_SLOT_CONSTRAINT_SET_INVALID"
+  - id: "state_accepts_excluded_master_constraint"
+    condition: "excluded_master_ids contains unique canonical IDs in deterministic order and constraint_set_hash matches canonical content"
+    expected: "slot_search_constraints patch is accepted"
+  - id: "state_rejects_required_and_excluded_same_master"
+    condition: "required master_id is also present in excluded_master_ids"
+    expected_error_code: "STATE_SLOT_CONSTRAINT_SET_INVALID"
+  - id: "state_excluded_master_change_invalidates_slot_objects"
+    condition: "client explicitly adds or removes one excluded master after candidates/confirmation exist"
+    expected: "new constraint_set_hash invalidates slot_search_request, slot_candidates, selected_slot and confirmation before reuse"
+  - id: "state_invalidates_slot_objects_on_constraint_hash_change"
+    condition: "client changes one linked alternative after candidates/confirmation exist"
+    expected: "slot_search_request, slot_candidates, selected_slot and confirmation become invalid before reuse"
+  - id: "state_accepts_current_atomic_slot_search_request"
+    condition: "single persisted atomic request carries the current constraint_set_hash and valid plan/alternative correlation"
+    expected: "slot_search_request patch is accepted"
+  - id: "state_rejects_stale_atomic_slot_search_request"
+    condition: "persisted atomic request carries a previous constraint_set_hash"
+    expected_error_code: "STATE_SLOT_SEARCH_OBJECT_INVALID"
+  - id: "state_accepts_candidate_with_current_constraint_hash"
+    condition: "candidate carries current constraint_set_hash and matched_alternative_ids references a fully matched current alternative"
+    expected: "candidate patch is accepted"
+  - id: "state_rejects_candidate_with_stale_constraint_hash"
+    condition: "candidate carries previous constraint_set_hash after client constraint change"
+    expected_error_code: "STATE_SLOT_SEARCH_OBJECT_INVALID"
+  - id: "state_operator_assisted_candidate_blocks_booking_create"
+    expected_error_code: "STATE_HANDOFF_REQUIRED_INVALID"
+  - id: "state_rejects_unknown_expected_answer"
+    condition: "dialog_context.expected_answer_for is outside allowed_values"
+    expected_error_code: "STATE_EXPECTED_ANSWER_INVALID"
+  - id: "state_preserves_expected_answer_on_partial_answer"
+    condition: "message_relation=partial_answer and the target remains unresolved"
+    expected: "expected_answer_for remains active"
+  - id: "state_expires_sensitive_expected_answer"
+    condition: "slot_confirmation or confirmation is older than 30 minutes"
+    expected_error_code: "STATE_TTL_EXPIRED"
+  - id: "state_requires_conversation_control_context_before_side_effect"
+    condition: "outbound or write action is requested without conversation_control_context.mode_profile"
+    expected_error_code: "STATE_CONVERSATION_CONTROL_INVALID"
+  - id: "state_blocks_stale_mode_version_side_effect"
+    condition: "pending outbound was created before operator changed mode_version"
+    expected_error_code: "STATE_CONTROL_MODE_VERSION_STALE"
+  - id: "state_invalidates_pending_message_review_on_mode_change"
+    condition: "semi_automated draft exists and operator switches to operator_only"
+    expected_error_code: "STATE_CONTROL_PENDING_OUTPUT_STALE"
+  - id: "state_invalidates_pending_action_approval_on_fingerprint_change"
+    condition: "operator changes selected time after client confirmation and approval request"
+    expected_error_code: "STATE_CONTROL_PENDING_OUTPUT_STALE"
+  - id: "state_blocks_automation_increase_without_resume_validation"
+    condition: "operator_only changes to automated_with_approval without YClients resync"
+    expected_error_code: "STATE_CONTROL_RESUME_VALIDATION_FAILED"
+  - id: "state_accepts_valid_pending_secondary_item"
+    condition: "one independent secondary task has all required item keys, fresh TTL and status=pending"
+    expected: "task_context.secondary_intents patch is accepted"
+  - id: "state_rejects_supporting_task_in_secondary_queue"
+    condition: "same-object booking price_check is written as secondary_intent"
+    expected_error_code: "STATE_SECONDARY_INTENT_INVALID"
+  - id: "state_rejects_third_live_secondary_item"
+    condition: "patch would create three pending/active/waiting_client secondary tasks"
+    expected_error_code: "STATE_SECONDARY_INTENT_QUEUE_LIMIT_EXCEEDED"
+  - id: "state_blocks_expired_secondary_activation"
+    condition: "secondary item expires_at is in the past and patch changes pending to active"
+    expected_error_code: "STATE_SECONDARY_INTENT_INVALID"
+  - id: "state_blocks_paused_return_when_not_allowed"
+    condition: "paused_intent_return_allowed=false and return_to_paused_intent is requested"
+    expected_error_code: "STATE_PAUSED_INTENT_RETURN_BLOCKED"
+  - id: "state_invalidates_pending_review_on_new_client_inbound"
+    condition: "pending_message_review source_client_inbound_revision=10, newer client inbound revision=11 is accepted while state_version is unchanged"
+    expected_error_code: "STATE_CONTROL_CLIENT_HEAD_STALE"
+  - id: "state_invalidates_pending_approval_on_new_client_inbound"
+    condition: "pending_action_approval source_client_inbound_revision=20, newer client inbound revision=21 is accepted before provider write while state_version and fingerprint are unchanged"
+    expected_error_code: "STATE_CONTROL_CLIENT_HEAD_STALE"
+
+human_notes:
+  - "This version keeps State compact and adds explicit runtime failures."
+  - "Do not store model chain-of-thought or unstructured reasoning in State."
+
+changelog:
+  - version: "1.12.0"
+    date: "2026-09-28T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Added excluded_master_ids lifecycle inside existing slot constraints/requests/candidate validation, including deterministic hashing and stale-object invalidation."
+    reason: "Make N04 replayable and fail-closed without a new master blacklist or State context."
+  - version: "1.11.0"
+    date: "2026-09-20T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Extended existing slot-search nested objects with lifecycle, validation and invalidation for bounded branch sets, date exclusions, linked alternatives and atomic-search correlation."
+    reason: "Make N03 constraints replayable and stale-safe without adding a new State context or persisting the transient multi-call search plan."
+  - version: "1.10.0"
+    date: "2026-09-17T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Bound pending message reviews and action approvals to source_message_id, source_client_inbound_revision and processing_pass_id, with invalidation on a newer accepted client inbound."
+    reason: "Pending human-review objects can become stale before business State changes; message-store freshness must therefore be part of their lifecycle validation."
+  - version: "1.9.0"
+    date: "2026-09-11T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Defined canonical lifecycle and validation for existing secondary_intents and paused_intent fields, including bounded live queue, TTL, return guards and error mappings."
+    reason: "Make G01 lifecycle State mutations enforceable and replayable without adding a new State context."
+  - version: "1.8.0"
+    date: "2026-07-24T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Added conversation_control_context lifecycle, validation and TTL rules for four-mode human-in-the-loop operation."
+    reason: "Bind accepted conversation-control spec to replayable State fields without changing Orchestrator or tool contracts in this patch."
+  - version: "1.7.0"
+    date: "2026-07-14T00:00:00Z"
+    author: "prompt-engineer"
+    reviewer: "developer"
+    changes: "Added lifecycle, allowed values, readers, TTL, preservation and invalidation rules for dialog_context.expected_answer_for."
+    reason: "Make short-answer routing replayable and prevent stale expected-answer context from resolving or confirming the wrong action."
+  - version: "1.6.0"
+    date: "2026-07-09T00:00:00Z"
+    author: "prompt-engineer"
+    reviewer: "developer"
+    changes: "Added nested lifecycle contract for sequential operator-assisted slot constraints, requests and candidates."
+    reason: "Keep State compact while making sequential package data validation, invalidation and handoff behavior replayable."
+  - version: "1.5.0"
+    date: "2026-07-03T00:00:00Z"
+    author: "prompt-engineer"
+    reviewer: "developer"
+    changes: "Added compact State fields for multi-component service requests, canonical service selection, included components and service composition signature."
+    reason: "Allow replayable slot and confirmation invalidation when the client changes requested service composition and prevent MVP bot-initiated upsell/cross-sell writes."

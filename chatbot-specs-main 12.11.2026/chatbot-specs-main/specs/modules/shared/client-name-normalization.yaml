@@ -1,0 +1,104 @@
+id: client-name-normalization
+version: 1.1.0
+type: shared-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Normalize client name for polite addressing without treating it as verified identity.
+  source_spec: specs/modules/shared/client-name-normalization.yaml
+  change_type: kiss_refactor_candidate_v2_1
+  updated: '2026-06-10T00:00:00Z'
+  notes: 4-layer KISS structure with package_name and runtime_function.
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.client_name_normalization
+  module_version: v1
+  package_name: normalization
+  runtime_function: normalize_client_name
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Normalize client name for polite addressing without treating it as verified identity.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - raw_client_name
+    optional:
+    - message_context
+  outputs:
+  - normalized_client_name
+  - confidence_level
+  - state_patch
+  required_tools: []
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_TENANT_CONFIG
+  - TRUST_POLICY_STATE_RUNTIME
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Trim noise and normalize casing.
+  - Reject non-name text.
+  - Return tentative name unless verified by tool or operator.
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - client_context.client_name
+  blocking_rules:
+  - Do not use normalized name as identity proof.
+  handoff_triggers: []
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - CLIENT_NAME_EMPTY
+  - CLIENT_NAME_INVALID
+  - LOW_CONFIDENCE
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+  - Ask short clarification when normalized result is ambiguous.
+test_cases:
+- id: name_normal
+  input: мария
+  expected: Мария
+- id: name_noise
+  input: я Мария, хочу запись
+  expected: Мария
+- id: name_invalid
+  input: маникюр
+  expected: blocked
+human_notes:
+- Runtime implementation should live in package normalization.normalize_client_name.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+changelog:
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.

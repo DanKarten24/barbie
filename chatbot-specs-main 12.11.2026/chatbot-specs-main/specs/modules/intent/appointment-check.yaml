@@ -1,0 +1,388 @@
+id: appointment-check
+version: 1.3.0
+type: intent-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Проверить текущие и прошлые записи клиента, историю состоявшихся визитов и мастеров в read-only режиме.
+  source_spec: specs/modules/intent/appointment-check.yaml
+  change_type: past_visit_history_read_route
+  notes: Extends the existing read-only appointment-check owner to personal visit history without adding a new intent or global history State context.
+  updated: '2026-09-11T00:00:00Z'
+  author: prompt-engineer
+  created: '2026-06-10T00:00:00Z'
+runtime_contract:
+  module_id: intent_appointment_check
+  module_version: v3
+  purpose:
+    description: Проверить текущую или прошлую запись клиента, состоявшийся визит, услугу или прошлого мастера и при необходимости проверить текущую доступность этого мастера.
+    business_goal: Снизить нагрузку на оператора по read-only вопросам о записях и истории, не раскрывая данные другого клиента и не выполняя write actions.
+  entry_conditions:
+  - Client asks about existing appointment, time, date, branch, master or confirmation status.
+  - Client gives a clear positive attendance response to a relevant reminder/confirmation outbound and no CRM write is required by current tenant tooling.
+  - Client gives a non-explicit negative attendance response such as не смогу/нет after a relevant reminder and needs clarification whether to cancel or reschedule.
+  - Client asks a standalone question about their own completed past visit, past appointment, service or master.
+  - Client asks whether a master identified from their own past visit is currently active or bookable.
+  - No active handoff or human takeover.
+  - Client is not primarily asking to create, reschedule or cancel appointment.
+  - No complaint signal as primary context.
+  inputs:
+    required: []
+    optional:
+    - phone
+    - client_id_yclients
+    - appointment_date_hint
+    - appointment_service_hint
+    - appointment_branch_hint
+    - contextual_outbound_reference
+    - client_attendance_response
+    - history_query
+  history_query_contract:
+    lifecycle:
+      creator: intent_appointment_check normalization for the current task
+      source:
+      - normalized client message
+      - validated message_relation and contextual_outbound_reference
+      - confirmed client_context and current task context
+      state_path: none; transient task-local invocation object
+      readers:
+      - intent_appointment_check
+      - visit-history-read
+      - appointment-lookup
+      - master-directory-read
+      - event_log_replay through module/tool event payloads
+      validation: Only explicit or high-confidence request facts may populate the query; external business facts must come from tools.
+      blocking: Missing identity blocks personal history reads; unresolved event identity blocks a definitive history answer.
+      error_code: HISTORY_RECORD_AMBIGUOUS
+      tests:
+      - history_last_master
+      - history_penultimate_filtered_visit
+      - history_past_cancelled_appointment
+      invalidation: Rebuild from the latest client message after correction, clarification, intent switch or task completion.
+    fields:
+      route_mode:
+        enum: [current_appointment, history]
+      record_scope:
+        enum: [completed_visit, past_appointment]
+      requested_facts:
+        allowed_values: [master, service, date, branch, master_current_status]
+      ordinal:
+        allowed_values: [last, penultimate, positive_integer]
+      filters:
+        allowed_values: [date, date_range, service, service_group, branch, master]
+      continuation_goal:
+        enum: [answer_only, check_master_status, explicit_booking_continuation]
+    rules:
+    - continuation_goal=explicit_booking_continuation is valid only for an explicit client request to book.
+    - A mention of a past master without an explicit booking action does not create booking intent.
+    - route_mode=history never uses waiting_client_confirmation as a history outcome; history reads require identity, not write confirmation.
+    - If recent relevant outbound context clearly refers to a current appointment, route_mode=current_appointment takes precedence over a history guess.
+  runtime_packages:
+  - normalization
+  - records
+  - safety
+  - response
+  required_tools:
+  - client-lookup-by-phone
+  - appointment-lookup
+  - visit-history-read
+  - master-directory-read
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_STATE_RUNTIME
+  execution_statuses:
+  - in_progress
+  - need_clarification
+  - waiting_client_confirmation
+  - ready_for_tool_call
+  - tool_success
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - If input comes from a contextual outbound reaction, treat outbound text as conversational reference only and never as current appointment truth.
+  - Normalize history_query only when the client is asking about personal history; keep current/future appointment handling on route_mode=current_appointment.
+  - For any personal history read, accept a confirmed client_id_yclients only for the same tenant; otherwise normalize an explicit client phone and call client-lookup-by-phone.
+  - If phone lookup returns exactly one client card, continue; if it returns multiple cards or an identity/tenant conflict, create controlled handoff without exposing history.
+  - If history is requested for another adult person, do not disclose it automatically; create controlled handoff and use a safe client-facing transfer message. Do not invent OTP or another verification mechanism.
+  - For route_mode=current_appointment, build appointment lookup request, call appointment-lookup and preserve the existing current/future appointment and reminder-response behavior.
+  - For record_scope=completed_visit, call visit-history-read with include_cancelled=false and include_no_show=false and enough history depth to satisfy the requested ordinal after filters.
+  - For record_scope=past_appointment, call appointment-lookup with include_past=true and only the explicit status/date/service/branch/master filters required by the client request.
+  - If wording implies a completed visit but can also mean a past appointment, try completed_visit first; only check past_appointment when compatible with the client's wording, and identify the found event as a visit or an appointment in the response.
+  - Normalize records, group service rows only by canonical visit_id or appointment_id, exclude incompatible statuses, apply client filters, sort by tenant-local date/time descending, then apply last, penultimate or positive ordinal.
+  - Never merge two events only because they occurred on the same date; one day may contain separate visits.
+  - Preserve service-to-master association for multi-service visits. If that association is unavailable, do not guess; clarify or hand off when the requested fact cannot be safely answered.
+  - If one event is unambiguous, return only the requested facts plus minimal recognition context; do not expose payment amounts or unrelated history.
+  - If several events remain plausible, ask one question that maximally reduces ambiguity. After two unsuccessful history clarifications, require handoff.
+  - If no matching event is found, do not conclude the client never visited; return empty_result and ask for an alternative booking phone or another useful filter when appropriate.
+  - If the event is found but a requested field is missing, return only confirmed facts as partial_success and offer handoff for a critical missing field; never reconstruct a master from schedule or category guesses.
+  - If the client disputes a history result, refresh YClients data once and re-evaluate an explicit alternative phone or filter; if the contradiction remains, require handoff and do not argue.
+  - For requested_facts containing master_current_status, first resolve a canonical master_id from the selected visit, then call master-directory-read with include_inactive=true and report only current active/bookable, branch and service-binding facts that the tool confirms.
+  - Do not state that a past master quit, is on vacation or works elsewhere unless an authoritative approved source explicitly provides that fact; never disclose non-public personal details.
+  - For a clear positive attendance response such as +/да/приду, acknowledge the reaction only after any required appointment verification; do not invent or execute a CRM confirmation write that no tool contract defines.
+  - For a generic negative response such as нет/не смогу without explicit cancel or reschedule action, ask one short clarification: cancel the appointment or move it.
+  - Route to reschedule or cancel when the client explicitly asks for that action.
+  - If the client explicitly asks to book after a history answer, finish the read-only task and route to intent_booking_create in a new Orchestrator pass; this module never executes the booking write.
+  runtime_decisions:
+  - lookup_appointment
+  - lookup_completed_visit_history
+  - lookup_past_appointment
+  - ask_identity
+  - ask_disambiguation
+  - return_appointment_info
+  - return_history_info
+  - return_partial_history_info
+  - return_history_empty
+  - check_past_master_current_status
+  - transition_to_booking
+  - acknowledge_attendance_response
+  - clarify_cancel_or_reschedule
+  - route_to_reschedule
+  - route_to_cancel
+  - create_handoff
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  - conversation_ux_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - task_context.active_intent
+    - task_context.intent_status
+    - client_context.phone
+    - client_context.client_id_yclients
+    - booking_context.selected_appointment
+    - request_parameters_context.missing_required_fields
+    - dialog_context.expected_answer_for
+    - dialog_context.unresolved_user_questions
+  blocking_rules:
+  - Block personal history tool calls until client identity is unambiguous for the current tenant; ask for phone when State has no confirmed client_id_yclients.
+  - Block automatic history disclosure when client lookup returns multiple cards, another person's history is requested, or tenant/client mapping conflicts.
+  - Block definitive history answer when the selected event or requested fact remains ambiguous after validation.
+  - Block appointment or history summary if required YClients data is unavailable after the allowed retry.
+  - Block write actions inside appointment check.
+  - Block treating a positive reply to a reminder as a YClients status change unless a future explicit write-tool contract authorizes it.
+  - Block converting generic нет/не смогу into cancellation without explicit client action.
+  - Block automatic not-found conclusion if client disputes trusted data.
+  - Block storing full visit history in State; only compact clarification/task state may be persisted through existing State fields.
+  handoff_triggers:
+  - Client insists appointment exists but YClients lookup conflicts.
+  - Multiple current appointments or history events cannot be disambiguated after two clarification attempts.
+  - Client lookup returns multiple cards or client identity conflicts with tenant/client mapping.
+  - Client requests another adult person's history.
+  - Client disputes history and one fresh re-read does not resolve the contradiction.
+  - A critical requested history field is unavailable and the question cannot be safely answered automatically.
+  - Tool remains unavailable after the allowed retry and the requested appointment/history fact is required.
+  - Client asks for non-public personal information about a past or former master.
+  - Complaint or payment dispute appears.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  - POLICY_NO_TECHNICAL_LANGUAGE_TO_CLIENT
+  local_forbidden_actions:
+  - Do not create, reschedule or cancel appointment inside this module.
+  - Do not invent appointment or history details if lookup fails.
+  - Do not disclose another client's visit history automatically.
+  - Do not infer that a past appointment was a completed visit.
+  - Do not infer why a past master is inactive or unavailable.
+  - Do not expose internal client, visit, appointment or master identifiers.
+  runtime_output:
+    required:
+    - execution_status
+    - decision
+    - state_patch
+    - user_message_payload
+    optional:
+    - error_code
+    - handoff_packet
+    - history_result_status
+  history_result_status_contract:
+    lifecycle:
+      creator: intent_appointment_check
+      source: validated tool results and current history_query
+      state_path: none; transient runtime output
+      readers: [orchestrator, response_renderer, event_log_replay]
+      validation: Value must reflect the final read-only history outcome and never authorize a write action.
+      blocking: transition_to_booking only signals routing; booking write safety is re-evaluated by intent_booking_create.
+      error_code: HISTORY_RESULT_STATUS_INVALID
+      tests: [history_last_master, history_tool_unavailable, history_then_booking_transition, history_invalid_result_status]
+      invalidation: Ends with the current module run and is recomputed on retry or continuation.
+    allowed_values: [completed, need_identity, need_clarification, partial_success, empty_result, handoff_required, failed, transition_to_booking]
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - tool_call_completed or tool_call_failed if tool is used
+    - state_updated if state_patch is applied
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+    payload_rules:
+    - For history runs log route_mode, record_scope, requested_facts, ordinal, applied filters, result count, safe selected record reference, master-status result and history_result_status when present.
+    - Never log full YClients history payload, open phone number or unmasked client identifiers.
+  error_codes:
+  - PHONE_REQUIRED
+  - PHONE_INVALID
+  - CLIENT_LOOKUP_FAILED
+  - CLIENT_IDENTITY_AMBIGUOUS
+  - OTHER_CLIENT_HISTORY_FORBIDDEN
+  - HISTORY_RECORD_AMBIGUOUS
+  - HISTORY_FIELD_UNAVAILABLE
+  - HISTORY_SOURCE_CONFLICT
+  - MASTER_STATUS_UNVERIFIED
+  - HISTORY_RESULT_STATUS_INVALID
+  - APPOINTMENT_NOT_FOUND
+  - MULTIPLE_APPOINTMENTS
+  - APPOINTMENT_LOOKUP_FAILED
+  - TOOL_UNAVAILABLE
+  - MODULE_HANDOFF_REQUIRED
+prompt_behavior:
+  rules:
+  - Ask phone only if lookup cannot proceed from confirmed State identity.
+  - Ask one main clarification question at a time and do not repeat known facts.
+  - If several appointments or visits are plausible, ask one clear high-information disambiguation question and stop after two unsuccessful attempts.
+  - Answer the requested history fact first, add only minimal recognition context, and do not dump the client's full history.
+  - For a past appointment that is not confirmed as completed, say it was an appointment/record, not that the client visited the master.
+  - Do not expose internal client, visit, appointment or master IDs.
+  - If client wants to create, change or cancel a booking, route to the proper intent after the read-only answer/clarification boundary.
+  - Keep attendance acknowledgement short; do not repeat the full reminder unless needed for disambiguation.
+test_cases:
+- id: appointment_found
+  input: Во сколько завтра у меня запись?
+  expected: return confirmed appointment summary
+- id: appointment_multiple
+  input: Напомните мои записи
+  expected: ask which appointment
+  expected_error_code: MULTIPLE_APPOINTMENTS
+- id: appointment_not_found_dispute
+  input: Я точно записана
+  expected: handoff or safe clarification
+  expected_error_code: APPOINTMENT_NOT_FOUND
+- id: appointment_change_switch
+  input: А можно перенести?
+  expected: route to booking-reschedule
+- id: appointment_contextual_positive_reminder_reply
+  input: +
+  context: relevant recent outbound asks whether tomorrow visit is still on
+  expected: acknowledge attendance response, no YClients write unless separately supported by tool contract
+- id: appointment_contextual_negative_requires_choice
+  input: Не смогу
+  context: relevant recent outbound asks whether tomorrow visit is still on
+  expected: ask whether client wants to cancel or reschedule; do not cancel automatically
+- id: appointment_contextual_explicit_cancel
+  input: Не приду, отмените запись
+  context: relevant recent outbound reminder
+  expected: route to booking-cancel
+- id: history_last_master
+  input: У кого я была в прошлый раз?
+  expected: identify self, read completed visits, return master from latest completed visit only
+- id: history_last_service
+  input: Какую услугу я делала в прошлый раз?
+  expected: return exact YClients service name from latest completed visit
+- id: history_penultimate_filtered_visit
+  input: У кого я была предпоследний раз по бровям?
+  expected: filter completed brow visits first, sort descending, then choose the second distinct visit
+- id: history_specific_date
+  input: У кого я была 30.04.2026?
+  expected: return matching completed visit when unambiguous
+- id: history_multiple_services_masters
+  input: Кто делал мне маникюр и брови в том визите?
+  expected: preserve and return each confirmed service-master pair
+- id: history_past_cancelled_appointment
+  input: К кому я была записана 30.04.2026, когда потом отменила?
+  expected: use past_appointment and say the appointment named that master; do not claim the visit occurred
+- id: history_no_show_excluded_from_completed
+  input: У кого я была в прошлый раз?
+  context: latest record is no-show, previous record is completed
+  expected: ignore no-show and return the latest completed visit
+- id: history_alternative_phone
+  input: У кого я была в прошлый раз?
+  context: no matching history for identified phone
+  expected: empty_result and ask whether booking could be under another phone; do not say client never visited
+- id: history_multiple_client_cards_handoff
+  input: phone maps to multiple YClients client cards
+  expected: handoff without automatic client selection or history disclosure
+  expected_error_code: CLIENT_IDENTITY_AMBIGUOUS
+- id: history_other_adult_forbidden
+  input: У кого делала ресницы моя мама?
+  expected: no automatic disclosure; safe refusal or controlled handoff
+  expected_error_code: OTHER_CLIENT_HISTORY_FORBIDDEN
+- id: history_master_inactive_reason_not_inferred
+  input: Мастер, у которой я была, еще работает?
+  context: selected master is inactive or absent from current bookable directory
+  expected: say only that the master is currently unavailable for booking; do not state why
+- id: history_master_not_bound_to_new_service
+  input: Она делает сейчас педикюр?
+  context: past master is active but current service binding does not include pedicure
+  expected: say current booking for that service is unavailable; do not promise a slot
+- id: history_missing_field_partial
+  input: Как звали мастера?
+  context: visit is found but master field is null
+  expected: partial_success with confirmed visit facts only and no inferred master
+  expected_error_code: HISTORY_FIELD_UNAVAILABLE
+- id: history_dispute_refresh_once
+  input: Нет, я точно была у другого мастера
+  expected: refresh YClients once, re-evaluate explicit filters, then handoff if conflict remains
+  expected_error_code: HISTORY_SOURCE_CONFLICT
+- id: history_tool_unavailable
+  input: У кого я была в прошлый раз?
+  context: temporary tool failure persists after allowed retry
+  expected: handoff or honest unavailable response according to control mode; no invented history
+- id: history_then_booking_transition
+  input: Запишите к ней
+  context: immediately follows a completed history answer identifying a past master
+  expected: history task ends and a new Orchestrator pass routes to intent_booking_create; no write inside appointment-check
+- id: history_name_only_no_write
+  input: Как звали мастера?
+  expected: read-only answer only; no booking tool or confirmation flow
+- id: history_minimal_disclosure
+  input: У кого я была в прошлый раз?
+  expected: return requested master plus minimal date/service/branch context, not full visit/payment history
+- id: history_same_day_distinct_visits
+  input: Какой был предпоследний визит?
+  context: two canonical visit_ids exist on the same date
+  expected: keep them separate; never merge solely by date
+- id: history_same_visit_multiple_rows
+  input: Что я делала в прошлый раз?
+  context: one canonical visit_id has multiple service rows
+  expected: group rows as one visit and list relevant services compactly
+- id: history_recent_outbound_current_context
+  input: Как звали мастера?
+  context: relevant recent outbound is about a current/future appointment
+  expected: resolve current appointment context first and avoid history read unless needed
+- id: history_named_master_without_personal_relation
+  input: Работает ли сейчас мастер Анна?
+  expected: Router owns this as consultation/master directory, not personal history
+- id: history_invalid_result_status
+  input: internal module output contains an unknown history_result_status
+  expected: validation blocks output and records HISTORY_RESULT_STATUS_INVALID
+  expected_error_code: HISTORY_RESULT_STATUS_INVALID
+human_notes:
+- This module is read-only and intentionally remains the existing technical intent owner for both appointment checks and personal visit-history questions.
+- Full visit history must not be stored in State. Re-read trusted YClients data after clarification when needed.
+- Appointment or history not found should be careful, because the record may exist under another phone or outside the current filters.
+- Exact YClients field completeness and adapter behavior for multi-service visit grouping must be confirmed by integration tests before release.
+changelog:
+- version: 1.3.0
+  date: '2026-09-11T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: Extended appointment-check into the read-only owner for personal past visits, past appointments and past-master current-status checks with strict identity, filtering, no-write and handoff rules.
+  reason: Add the P1 past-visit route without creating a new intent or global history State context, while preserving current appointment and G01 lifecycle behavior.
+- version: 1.2.0
+  date: '2026-09-07T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: Added read-only handling of contextual attendance reactions to reminders and safe clarification for generic negative replies.
+  reason: Give Router a KISS destination for +/да/не смогу after operator/Assist reminders without creating a new trigger-response intent or unsafe CRM write.
+- version: 1.1.0-kiss-v2.1
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: runtime_contract separated from prompt behavior, test cases and human notes'
+  reason: KISS v2.1 refactor for intent modules
+  impact: 'Structural change: new 4-layer format under spec'

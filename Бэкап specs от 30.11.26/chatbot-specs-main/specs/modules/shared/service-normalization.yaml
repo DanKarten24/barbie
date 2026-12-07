@@ -1,0 +1,185 @@
+id: service-normalization
+version: 1.3.0
+type: shared-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Resolve user service wording and requested service components to YClients canonical service selection.
+  source_spec: specs/modules/shared/service-normalization.yaml
+  change_type: multi_component_no_upsell_mvp
+  updated: '2026-07-03T00:00:00Z'
+  notes: Adds canonical service selection for composite and true multi-service client requests without MVP upsell/cross-sell.
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.service_normalization
+  module_version: v1
+  package_name: normalization
+  runtime_function: normalize_service
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Resolve user service wording to YClients service_id using catalog-first matching.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - raw_service_query
+    optional:
+    - raw_client_text
+    - client_request_components
+    - category_hint
+    - service_level_constraint
+    - branch_id
+    - master_id
+    - active_booking_context
+  outputs:
+  - service_id candidates
+  - final_service_id if confident
+  - canonical_service_selection
+  - canonical_selection_type
+  - resolved_service_ids
+  - included_components
+  - duration_impacting_parameters
+  - unresolved_duration_parameters
+  - service_normalization_status
+  - service_clarification_reason
+  - service_composition_signature
+  - state_patch
+  required_tools:
+  - service-catalog-read
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_TENANT_CONFIG
+  - TRUST_POLICY_STATE_RUNTIME
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Search by category and service name first.
+  - Use service description keywords second.
+  - Use tenant synonym config as fallback.
+  - Treat client_request_components as service-like words and not as final service_id values.
+  - First check whether requested components map to one YClients complex service.
+  - If one complex service exists, return canonical_selection_type=single_service_id, final_service_id and included_components.
+  - If no complex service exists and the client explicitly requested several services, return canonical_selection_type=multiple_service_ids and resolved_service_ids.
+  - Detect duration-impacting parameters such as снятие, укрепление, дизайн, длина волос, тип окрашивания, полный or частичный педикюр and ресницы volume.
+  - If required duration-impacting parameter is missing, return need_clarification before slot search.
+  - If multiple matches remain, return need_clarification.
+  - Ask clarification only when required to resolve the client-requested service into the correct YClients service or complex.
+  - Do not infer or add services from operator upsell or cross-sell history in MVP.
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - request_parameters_context.raw_client_service_text
+    - request_parameters_context.client_request_components
+    - request_parameters_context.service
+    - request_parameters_context.service_parameters
+    - request_parameters_context.final_service_id
+    - request_parameters_context.canonical_service_selection
+    - request_parameters_context.canonical_selection_type
+    - request_parameters_context.resolved_service_ids
+    - request_parameters_context.included_components
+    - request_parameters_context.service_normalization_status
+    - request_parameters_context.service_clarification_reason
+    - request_parameters_context.service_composition_signature
+    - request_parameters_context.service_level_constraint
+  blocking_rules:
+  - Block slot-search if final_service_id is missing.
+  - Block slot-search if canonical_service_selection is missing for booking intent.
+  - Block slot-search if canonical_selection_type=multiple_service_ids and resolved_service_ids are missing.
+  - Block slot-search if required duration-impacting parameters are unresolved.
+  - Block adding included components as separate services.
+  - Block level-based master matching without service_id.
+  - Block bot-initiated upsell and cross-sell in MVP.
+  handoff_triggers:
+  - Service absent in catalog and client insists.
+  - Catalog conflict or ambiguous paid/welcome services.
+  - Requested multi-component or multi-service combination cannot be resolved through YClients.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  - Do not split client components into separate service_id values without YClients confirmation.
+  - Do not add included components as separate services.
+  - Do not offer additional services, upgrades or related services by bot initiative in MVP.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - SERVICE_UNRESOLVED
+  - SERVICE_AMBIGUOUS
+  - SERVICE_NOT_FOUND
+  - SERVICE_COMPONENT_AMBIGUOUS
+  - SERVICE_COMBINATION_UNSUPPORTED
+  - COMPLEX_SERVICE_RESOLUTION_FAILED
+  - INCLUDED_COMPONENT_DUPLICATED
+  - BOT_INITIATED_UPSELL_BLOCKED
+  - BOT_INITIATED_CROSS_SELL_BLOCKED
+  - CATALOG_UNAVAILABLE
+  - SERVICE_LEVEL_CONFLICT
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+  - Ask short clarification when normalized result is ambiguous.
+test_cases:
+- id: service_exact
+  input: маникюр с покрытием
+  expected: resolved_single_service_id
+- id: service_ambiguous
+  input: ресницы
+  expected: need_clarification
+- id: service_top_master_no_service
+  input: топ мастер
+  expected: ask service first
+- id: service_manicure_complex
+  input: маникюр со снятием и покрытием
+  expected: canonical_selection_type=single_service_id and included_components contains снятие
+- id: service_brow_complex
+  input: коррекция и окрашивание бровей
+  expected: resolve to one YClients brow complex if catalog has it
+- id: service_true_multi_service
+  input: окрашивание и стрижка
+  expected: canonical_selection_type=multiple_service_ids if no catalog complex exists
+- id: service_upsell_forbidden
+  input: client asks for стрижка; bot proposes уход
+  expected: BOT_INITIATED_UPSELL_BLOCKED
+human_notes:
+- Runtime implementation should live in package normalization.normalize_service.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+changelog:
+- version: 1.3.0
+  date: '2026-07-03T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added canonical service selection for client-requested composite services and true multi-service cases, including included_components and MVP ban on bot-initiated upsell/cross-sell."
+  reason: "Keep service-normalization aligned with service-bundle-interpretation, booking-create and State schema."
+- version: 1.2.0
+  date: '2026-06-29T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added duration-impacting service parameters and slot-search blocking when required service details remain unresolved."
+  reason: "Prevent invalid slots caused by incomplete service normalization, especially for nails, hair, lashes and complex services."
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.

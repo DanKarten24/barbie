@@ -1,0 +1,155 @@
+id: handoff-necessity-check
+version: 1.3.0
+type: shared-module
+status: review
+owner_role: prompt-engineer
+metadata:
+  purpose: Determine whether case requires controlled handoff or immediate handoff.
+  source_spec: specs/modules/shared/handoff-necessity-check.yaml
+  change_type: mvp_consultation_media_handoff
+  updated: '2026-07-02T00:00:00Z'
+  notes: Adds MVP trigger for consultation media that requires human assessment.
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.handoff_necessity_check
+  module_version: v2
+  package_name: safety
+  runtime_function: check_handoff_needed
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Determine whether case requires controlled handoff or immediate handoff.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - risk_context
+    - active_intent
+    - policy_flags
+    optional:
+    - tool_errors
+    - client_sentiment
+    - source_conflicts
+    - write_result_status
+    - handoff_failure_context
+    - human_takeover_status
+    - media_context
+  outputs:
+  - handoff_required
+  - handoff_type
+  - handoff_reason_code
+  - handoff_severity
+  - state_patch
+  required_tools: []
+  trusted_source_policies:
+  - TRUST_POLICY_STATE_RUNTIME
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Evaluate P0 safety policies.
+  - Evaluate source conflicts and tool failures.
+  - Classify failure mode as recoverable, blocking or handoff_required.
+  - Choose controlled_handoff or immediate_handoff.
+  - Return handoff decision and reason code.
+  handoff_trigger_matrix:
+    controlled_handoff:
+      - complaint
+      - redo_or_quality_issue
+      - refund_request
+      - loyalty_conflict
+      - welcome_eligibility_conflict
+      - source_conflict
+      - ambiguous_record
+      - client_requested_human
+      - policy_block
+      - repeated_uncertainty
+      - client_irritation
+      - critical_tool_failure
+      - unknown_write_result
+      - consultation_media_requires_human_assessment_mvp
+    immediate_handoff:
+      - urgent_health
+      - legal_threat
+      - human_takeover
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - handoff_context.handoff_required
+    - handoff_context.handoff_status
+    - handoff_context.handoff_type
+    - handoff_context.handoff_reason_code
+    - handoff_context.handoff_severity
+    - handoff_context.automation_stop_reason
+  blocking_rules:
+  - If handoff_required is true, Orchestrator stops automation.
+  handoff_triggers:
+  - Complaint, medical risk, refund, compensation, legal threat, loyalty dispute, critical tool failure, client human request.
+  - Pre-booking consultation media about desired service result requires controlled handoff in MVP.
+  applied_policy_groups:
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  - POLICY_COMPLAINT_AUTO_RESOLUTION_FORBIDDEN
+  - POLICY_NO_HALLUCINATED_FACTS
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - MODULE_HANDOFF_REQUIRED
+  - IMMEDIATE_HANDOFF_REQUIRED
+  - HANDOFF_REASON_UNRESOLVED
+  - HANDOFF_TRIGGER_MATRIX_MISMATCH
+  - HANDOFF_AUTOMATION_STOP_REQUIRED
+  - HUMAN_TAKEOVER_ACTIVE
+  - FAILURE_MODE_UNRECOVERABLE
+  - CONSULTATION_MEDIA_HANDOFF_REQUIRED
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+  - Prefer safe handoff over uncertain automation.
+test_cases:
+- id: handoff_refund
+  input: верните деньги
+  expected: controlled_handoff
+- id: handoff_health
+  input: ожог
+  expected: immediate_handoff
+- id: handoff_consultation_media_mvp
+  input: client sends reference image and asks if salon can make this result
+  expected: controlled_handoff
+  expected_handoff_reason_code: consultation_media_requires_human_assessment_mvp
+human_notes:
+- Runtime implementation should live in package safety.check_handoff_needed.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+changelog:
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.
+- version: 1.3.0
+  date: '2026-07-02T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: Added consultation_media_requires_human_assessment_mvp trigger.
+  reason: MVP simplifies all desired-result consultation media to controlled handoff.

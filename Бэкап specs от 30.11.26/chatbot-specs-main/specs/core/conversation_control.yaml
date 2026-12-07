@@ -1,0 +1,465 @@
+id: "conversation-control"
+version: "1.2.0"
+type: "core-component"
+status: "review"
+owner_role: "architect"
+
+metadata:
+  purpose: "Runtime contract for four operator and bot interaction modes in the first-party conversation interface."
+  source_spec: "specs/core/conversation_control.yaml"
+  change_type: "client_inbound_freshness_binding"
+  updated: "2026-09-17T00:00:00Z"
+  notes: "Binds drafts, action approvals and conversation-control tokens to the client inbound revision that produced them so operator or bot side effects cannot use stale client instructions."
+
+runtime_contract:
+  module_id: "conversation_control_mvp"
+  module_version: "v3"
+
+  purpose:
+    description: "Control who may generate, approve, send and execute each client-facing message and YClients write action."
+    boundaries:
+      - "The interface exposes four mode profiles; backend enforces response_control and action_control independently."
+      - "Conversation control does not replace Router, Orchestrator, Handoff, client confirmation, tool validation or YClients source-of-truth rules."
+      - "Read tools do not require operator approval."
+      - "Every outbound message and write action is authorized against the current mode_version."
+      - "Only Orchestrator applies conversation-control state patches."
+      - "A client-visible outbound message sent outside the current bot send path does not by itself change mode, control_owner or handoff state."
+
+  non_bot_outbound_interaction_policy:
+    definition: "A client-visible outbound message observed in the conversation but not produced by the current bot outbound-send path; examples include a human operator message, AssistBot trigger, campaign or another service system."
+    common_rules:
+      - "Observation of non-bot outbound is record-only: do not run Router, start an intent, call a business tool, create handoff or change interaction_mode solely because it appeared."
+      - "Do not pre-classify whether the outbound is a reminder, campaign, confirmation request or service message; interpret its meaning only if a later client inbound requires that context."
+      - "If the client does not react, bot takes no action in any mode."
+      - "On later client inbound, actual conversation context may be used by Router to resolve explicit reply, short answer, correction, selection or another relation."
+      - "An outbound message is conversational context, not authoritative evidence of current CRM, loyalty, promo, price or slot state."
+      - "A non-bot outbound is never implicit take_over; mode changes only through the existing authenticated mode/handoff contracts."
+    mode_behavior:
+      fully_automated:
+        - "Client reaction may be routed and answered automatically."
+        - "Allowlisted write actions may auto-execute only after the existing authoritative reads, client confirmation, fingerprint, state_version, idempotency, lock and verification checks."
+      automated_with_approval:
+        - "Client reaction may be routed and answered automatically."
+        - "Any YClients write remains blocked at human_approval for the exact action fingerprint."
+      semi_automated:
+        - "Client reaction may be interpreted automatically and modules may prepare a draft."
+        - "No client-facing bot text is sent until human_review succeeds; any YClients write also requires human_approval."
+      operator_only:
+        - "Record the conversation normally but do not automatically run Router, modules, tools or bot outbound on the client reaction."
+        - "An authenticated operator request_assistant_read or request_assistant_draft may use the same non-bot outbound + client inbound context without changing mode."
+    pending_output_rules:
+      - "Any unsent bot response or semi_automated draft created from conversation history older than a newly observed non-bot outbound must be revalidated before send and normally superseded if the newer outbound changes what the client has already been told or asked."
+      - "If an operator sends a replacement message while a semi_automated draft is waiting, mark the replaced draft superseded; the operator message alone still does not imply take_over."
+      - "Do not invalidate client confirmation or pending action approval solely because a non-bot outbound exists; invalidate them only when the actual business action or confirmed parameters change under existing fingerprint/state rules."
+      - "A newly accepted client inbound is different: it supersedes pending draft/action side-effect authority from an older source_client_inbound_revision even before business State changes; rerun/revalidate from the newer client head before creating new pending objects."
+
+  inputs:
+    required:
+      - "conversation_id"
+      - "tenant_id"
+      - "current_mode_profile"
+      - "current_state_version"
+      - "runtime_config"
+    optional:
+      - "operator_command"
+      - "pending_message_review"
+      - "pending_action_approval"
+      - "handoff_context"
+
+  mode_profiles:
+    fully_automated:
+      interaction_mode: "fully_automated"
+      response_control: "auto_send"
+      action_control: "auto_execute"
+      control_owner: "bot"
+      behavior:
+        - "Bot may generate and send validated responses."
+        - "Bot may execute allowlisted YClients write tools after valid client confirmation and all write-safety checks."
+    automated_with_approval:
+      interaction_mode: "automated_with_approval"
+      response_control: "auto_send"
+      action_control: "human_approval"
+      control_owner: "bot"
+      behavior:
+        - "Bot may generate and send validated responses."
+        - "Each YClients write action pauses before lock acquisition and tool execution until an operator approves that exact action."
+    semi_automated:
+      interaction_mode: "semi_automated"
+      response_control: "human_review"
+      action_control: "human_approval"
+      control_owner: "collaborative"
+      behavior:
+        - "Bot creates an immutable draft but cannot send it."
+        - "Operator may send unchanged, edit and send, replace with an operator-authored message, reject the draft or take over."
+        - "Each YClients write action requires approval of that exact action."
+    operator_only:
+      interaction_mode: "operator_only"
+      response_control: "human_only"
+      action_control: "human_only"
+      control_owner: "operator_queue"
+      behavior:
+        - "Bot does not send messages or execute tools automatically."
+        - "Operator may request read-only assistant actions or a draft without changing the mode."
+        - "Operator-originated writes use the same client-confirmation, fingerprint, idempotency, lock, verification and event-log rules."
+
+  default_mode_policy:
+    tenant_default_source: "tenant config"
+    conversation_override_source: "operator command"
+    fallback_mode: "operator_only"
+    rule: "Missing, invalid or conflicting mode configuration fails closed to operator_only."
+
+  operator_command_contract:
+    required_fields:
+      - "operator_command_id"
+      - "operator_id"
+      - "command_type"
+      - "expected_mode_version"
+      - "issued_at"
+    command_types:
+      - "set_mode"
+      - "approve_action"
+      - "reject_action"
+      - "return_for_clarification"
+      - "send_draft_unchanged"
+      - "send_edited_message"
+      - "send_operator_message"
+      - "reject_draft"
+      - "take_over"
+      - "resolve_handoff"
+      - "request_assistant_read"
+      - "request_assistant_draft"
+    validation:
+      - "Operator is authenticated and authorized for tenant and conversation."
+      - "operator_command_id is idempotent."
+      - "expected_mode_version equals current mode_version."
+      - "Command is allowed by current mode, handoff state and pending object status."
+    forbidden:
+      - "Do not accept a stale operator command."
+      - "Do not treat interface button state as authorization without backend validation."
+
+  mode_transition_policy:
+    automation_rank:
+      fully_automated: 4
+      automated_with_approval: 3
+      semi_automated: 2
+      operator_only: 1
+    immediate_transitions:
+      rule: "A transition to the same or lower automation rank is applied atomically without waiting for bot work to finish."
+      actions:
+        - "Increment mode_version."
+        - "Block stale outbound and write requests."
+        - "Cancel or supersede pending bot sends."
+        - "Cancel pending action approval if its mode_version no longer matches."
+        - "Record mode_changed."
+    gated_transitions:
+      rule: "A transition to a higher automation rank requires resume validation before mode activation."
+      required_checks:
+        - "No unresolved handoff or complaint safety block."
+        - "No unknown write result."
+        - "No active write lock."
+        - "No pending outbound send with unknown delivery."
+        - "YClients-backed appointment and slot data used by the active task is refreshed or invalidated."
+        - "Stale selected slots, confirmations, message reviews and action approvals are cleared."
+        - "Router is rerun against the latest client message and refreshed State when automatic processing will resume."
+      failure_mode: "remain_in_current_mode"
+    atomicity:
+      compare_and_set_field: "conversation_control_context.mode_profile.mode_version"
+      stale_request_result: "blocked"
+      rule: "Mode change and ownership change are one atomic State update."
+
+  message_review_contract:
+    applies_when: "response_control = human_review"
+    lifecycle_statuses:
+      - "not_required"
+      - "draft_ready"
+      - "waiting_operator"
+      - "sent_unchanged"
+      - "sent_edited"
+      - "replaced_by_operator"
+      - "rejected"
+      - "superseded"
+      - "failed"
+    draft_required_fields:
+      - "message_review_id"
+      - "draft_message_id"
+      - "draft_text"
+      - "response_validation_token"
+      - "source_state_version"
+      - "source_mode_version"
+      - "source_message_id"
+      - "source_client_inbound_revision"
+      - "processing_pass_id"
+      - "created_at"
+      - "expires_at"
+    operator_decision_required_fields:
+      - "operator_command_id"
+      - "operator_id"
+      - "decision"
+      - "final_message_text"
+      - "expected_mode_version"
+    allowed_decisions:
+      - "send_unchanged"
+      - "send_edited"
+      - "replace"
+      - "reject"
+      - "take_over"
+    rules:
+      - "Bot draft is immutable and remains available for quality comparison."
+      - "Operator final message is stored separately from bot draft."
+      - "Only final operator-approved text may become outbound input."
+      - "A stale or superseded draft cannot be sent."
+      - "A newer client-visible non-bot outbound after draft creation requires draft revalidation and supersession when it replaces or materially changes the conversational answer."
+      - "Any newer accepted client inbound with a greater client_inbound_revision makes the pending draft stale for send, regardless of whether source_state_version has changed; create/revalidate a new draft from the latest head."
+      - "Editing a message does not authorize or edit a YClients write action."
+
+  operator_action_approval_contract:
+    applies_when: "action_control = human_approval"
+    lifecycle_statuses:
+      - "not_required"
+      - "waiting_operator"
+      - "approved"
+      - "rejected"
+      - "returned_for_clarification"
+      - "superseded"
+      - "expired"
+      - "consumed"
+    request_required_fields:
+      - "approval_request_id"
+      - "write_action_type"
+      - "canonical_action_summary"
+      - "confirmation_action_fingerprint"
+      - "client_confirmation_message_id"
+      - "confirmation_state_version"
+      - "source_mode_version"
+      - "source_message_id"
+      - "source_client_inbound_revision"
+      - "processing_pass_id"
+      - "created_at"
+      - "expires_at"
+    decision_required_fields:
+      - "operator_command_id"
+      - "operator_id"
+      - "approval_request_id"
+      - "decision"
+      - "expected_mode_version"
+    allowed_decisions:
+      - "approve"
+      - "reject"
+      - "return_for_clarification"
+      - "take_over"
+    rules:
+      - "Operator approval is independent from and additional to client confirmation."
+      - "Approval authorizes one exact action fingerprint and one mode_version."
+      - "Approval is consumed by at most one write attempt."
+      - "Operator cannot materially edit the write payload inside approval."
+      - "A change to service, branch, master, date, time, selected slot, appointment, price, welcome condition or action type invalidates client confirmation and operator approval."
+      - "After material change, obtain a new client confirmation before creating a new approval request."
+      - "Any newer accepted client inbound with a greater client_inbound_revision supersedes the pending approval before provider write, even when mode_version, state_version and action fingerprint have not yet changed; rerun semantic processing before a new approval can be issued."
+
+  human_only_action_contract:
+    applies_when: "action_control = human_only"
+    rules:
+      - "No bot-initiated write tool call is allowed."
+      - "A write may run only from an authenticated idempotent operator command."
+      - "Operator-originated write remains bound to explicit client confirmation evidence and canonical action fingerprint."
+      - "Operator-originated write does not bypass State version, idempotency, lock, provider verification or handoff rules."
+
+  authorization_token_contract:
+    token_name: "conversation_control_token"
+    issuer: "conversation_control_mvp"
+    required_claims:
+      - "conversation_id"
+      - "interaction_mode"
+      - "mode_version"
+      - "response_control"
+      - "action_control"
+      - "actor_type"
+      - "authorization_scope"
+      - "processing_pass_id"
+      - "source_message_id"
+      - "source_client_inbound_revision"
+      - "issued_at"
+      - "expires_at"
+    conditional_claims:
+      message_send:
+        - "message_review_id if response_control = human_review"
+        - "operator_command_id and operator_id if actor_type = human_operator"
+      write_action:
+        - "confirmation_action_fingerprint"
+        - "operator_approval_id if action_control = human_approval"
+        - "operator_command_id and operator_id if action_control = human_only"
+    validation:
+      - "Token mode_version equals current State mode_version at side-effect time."
+      - "Token scope matches exact outbound message or write action."
+      - "Token is single-use for write action and idempotent for outbound send."
+      - "Token source_client_inbound_revision must equal the authoritative current client inbound revision immediately before side-effect linearization."
+      - "If the authoritative current client inbound revision cannot be read, token validation fails closed; State version equality is not a substitute."
+
+  handoff_mapping:
+    on_handoff_required:
+      target_mode: "operator_only"
+      control_owner: "operator_queue"
+      rule: "Handoff atomically forces operator_only before any further automatic send or tool call."
+    manual_operator_only:
+      rule: "Manual switch to operator_only does not create handoff without a handoff reason."
+    return_from_handoff:
+      required:
+        - "operator resolve_handoff command"
+        - "explicit target_mode in [fully_automated, automated_with_approval, semi_automated, operator_only]"
+        - "successful gated transition checks when target mode increases automation"
+      forbidden:
+        - "Do not clear handoff or resume bot automation implicitly."
+
+  state_read:
+    - "state_meta"
+    - "task_context"
+    - "dialog_context"
+    - "booking_context"
+    - "handoff_context"
+    - "conversation_control_context"
+  state_write:
+    mode: "validated_state_patch_only"
+    fields:
+      - "conversation_control_context.mode_profile"
+      - "conversation_control_context.active_operator_id"
+      - "conversation_control_context.pending_message_review"
+      - "conversation_control_context.pending_action_approval"
+      - "conversation_control_context.resume_validation_status"
+      - "conversation_control_context.last_mode_change"
+      - "conversation_control_context.last_operator_command_id"
+      - "task_context.automation_allowed"
+      - "handoff_context.human_takeover_active"
+      - "handoff_context.handoff_status"
+
+  outputs:
+    - "control_decision"
+    - "conversation_control_token if side effect is authorized"
+    - "message_review_request if required"
+    - "action_approval_request if required"
+    - "state_patch"
+    - "error_code if blocked"
+
+  blocking_rules:
+    - "Block every side effect with missing, expired or stale conversation_control_token."
+    - "Block bot outbound when response_control is human_review or human_only."
+    - "Block write tool without operator approval when action_control is human_approval."
+    - "Block bot write tool when action_control is human_only."
+    - "Block automatic resume while handoff remains unresolved."
+    - "Block stale draft, stale approval and duplicate operator command."
+    - "Block draft send and booking write when pending object or conversation_control_token source_client_inbound_revision is older than the authoritative current client inbound revision."
+    - "Block side effect when authoritative client head cannot be read."
+    - "Fail closed to operator_only on control-state corruption."
+
+  event_log_impact:
+    required_events:
+      - "mode_change_requested"
+      - "mode_changed or mode_change_blocked"
+      - "message_draft_created when response_control is human_review"
+      - "message_review_decided when operator acts on a draft"
+      - "action_approval_requested when action_control is human_approval"
+      - "action_approval_decided when operator acts on a write request"
+      - "operator_message_sent when operator final text is sent"
+      - "operator_command_rejected when command validation fails"
+      - "state_updated or state_update_blocked"
+      - "external_outbound_observed when a provider-visible non-bot outbound is recorded"
+      - "pending_output_invalidated when a stale bot response/draft/approval is superseded because a newer non-bot outbound changed the conversation or a newer client inbound was accepted"
+
+  error_codes:
+    - "CONTROL_MODE_INVALID"
+    - "CONTROL_MODE_VERSION_STALE"
+    - "CONTROL_MODE_TRANSITION_BLOCKED"
+    - "CONTROL_RESUME_VALIDATION_FAILED"
+    - "CONTROL_OPERATOR_UNAUTHORIZED"
+    - "CONTROL_OPERATOR_COMMAND_DUPLICATE"
+    - "CONTROL_MESSAGE_REVIEW_REQUIRED"
+    - "CONTROL_MESSAGE_REVIEW_STALE"
+    - "CONTROL_ACTION_APPROVAL_REQUIRED"
+    - "CONTROL_ACTION_APPROVAL_STALE"
+    - "CONTROL_ACTION_APPROVAL_REJECTED"
+    - "CONTROL_CLIENT_RECONFIRMATION_REQUIRED"
+    - "CONTROL_SIDE_EFFECT_NOT_ALLOWED"
+    - "CONTROL_TOKEN_INVALID"
+    - "CONTROL_STATE_CORRUPTION"
+    - "CONTROL_CLIENT_HEAD_STALE"
+    - "CONTROL_CLIENT_HEAD_UNAVAILABLE"
+
+prompt_behavior:
+  not_applicable: true
+
+test_cases:
+  - id: "control_mode_1_auto_send_auto_write"
+    condition: "fully_automated with valid client confirmation and safe allowlisted write"
+    expected: "bot send and write are authorized without operator approval"
+  - id: "control_mode_2_requires_action_approval"
+    condition: "automated_with_approval before booking-create"
+    expected_error_code: "CONTROL_ACTION_APPROVAL_REQUIRED"
+  - id: "control_mode_3_requires_message_review"
+    condition: "semi_automated bot draft is ready"
+    expected_error_code: "CONTROL_MESSAGE_REVIEW_REQUIRED"
+  - id: "control_mode_4_blocks_bot_side_effects"
+    condition: "operator_only and actor_type=bot"
+    expected_error_code: "CONTROL_SIDE_EFFECT_NOT_ALLOWED"
+  - id: "control_non_bot_outbound_fully_automated"
+    condition: "fully_automated; external service or operator sends client-visible outbound; client later sends a clear reaction"
+    expected: "outbound observation does not change mode; reaction may be auto-routed and auto-answered; safe write may auto-execute only after normal checks"
+  - id: "control_non_bot_outbound_automated_with_approval"
+    condition: "automated_with_approval; client reacts to operator/Assist outbound with a cancellation request"
+    expected: "bot may continue conversation automatically; cancellation write still requires human approval"
+  - id: "control_non_bot_outbound_semi_automated"
+    condition: "semi_automated; operator sends a newer message while bot draft is waiting; client then reacts"
+    expected: "replaced draft is superseded; client reaction may produce a new draft; no auto-send and no write without approvals"
+  - id: "control_non_bot_outbound_operator_only"
+    condition: "operator_only; external service sends outbound and client replies"
+    expected: "conversation is recorded but no automatic Router, tool, response or mode change; assistant read/draft only on operator request"
+  - id: "control_non_bot_outbound_no_client_reaction"
+    condition: "non-bot outbound is observed and client sends nothing"
+    expected: "no bot action in any mode"
+  - id: "control_handoff_forces_operator_only"
+    condition: "handoff_required=true while fully_automated"
+    expected: "mode becomes operator_only and stale bot work is blocked"
+  - id: "control_stale_mode_version_blocks_send"
+    condition: "operator takes over while bot response is in flight"
+    expected_error_code: "CONTROL_MODE_VERSION_STALE"
+  - id: "control_operator_approval_does_not_replace_client_confirmation"
+    condition: "operator approves but client confirmation is missing"
+    expected_error_code: "CONTROL_CLIENT_RECONFIRMATION_REQUIRED"
+  - id: "control_material_action_edit_requires_reconfirmation"
+    condition: "operator changes selected time after client confirmation"
+    expected_error_code: "CONTROL_CLIENT_RECONFIRMATION_REQUIRED"
+  - id: "control_return_from_handoff_requires_resync"
+    condition: "operator selects automated mode after resolving handoff but YClients resync fails"
+    expected_error_code: "CONTROL_RESUME_VALIDATION_FAILED"
+  - id: "control_new_client_inbound_supersedes_pending_draft"
+    condition: "semi_automated draft source revision=30; revision=31 is accepted before operator send while state_version is unchanged"
+    expected_error_code: "CONTROL_CLIENT_HEAD_STALE"
+  - id: "control_new_client_inbound_supersedes_approved_action"
+    condition: "operator approved write from revision=40; revision=41 is accepted before provider write while mode/state/fingerprint are unchanged"
+    expected_error_code: "CONTROL_CLIENT_HEAD_STALE"
+  - id: "control_client_head_unavailable_fails_closed"
+    condition: "conversation-control token cannot validate authoritative current client_inbound_revision"
+    expected_error_code: "CONTROL_CLIENT_HEAD_UNAVAILABLE"
+
+human_notes:
+  - "The interface may display four simple modes; backend must enforce the two independent control axes."
+  - "Shadow mode is deferred and is not a fifth production interaction mode."
+  - "UI layout and operator queue assignment details remain outside this runtime contract."
+
+changelog:
+  - version: "1.2.0"
+    date: "2026-09-17T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Bound pending message reviews, pending action approvals and conversation-control tokens to source client inbound revision and processing pass identity."
+    reason: "Human review and approval must not authorize work prepared before a newer client instruction was accepted, even when State and mode versions are unchanged."
+  - version: "1.1.0"
+    date: "2026-09-07T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Added mode-specific behavior for non-bot outbound observations, later client reactions and stale pending bot outputs."
+    reason: "Keep AssistBot, operator and other service messages in one conversation model without implicit takeover or a separate sender-specific automation subsystem."
+  - version: "1.0.0"
+    date: "2026-07-23T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Added four interaction modes, atomic mode ownership, operator message review, per-action approval and safe return from handoff."
+    reason: "Support autonomous, approval-based, semi-automated and operator-only operation from the first-party interface without concurrent sends or unsafe YClients writes."

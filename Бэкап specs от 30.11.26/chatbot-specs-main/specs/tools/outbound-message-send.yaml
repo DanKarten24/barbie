@@ -1,0 +1,169 @@
+id: outbound-message-send
+version: 1.2.0
+type: tool
+status: draft
+owner_role: developer
+metadata:
+  created: '2026-05-28T22:30:00Z'
+  updated: '2026-06-18T00:00:00Z'
+  author: prompt-engineer
+  purpose: Отправить уже проверенное клиентское сообщение через Umnico.
+  related_specs:
+  - adapter-spec
+  - conversation-ux-layer-spec
+  - event-schema
+  - handoff
+  change_type: kiss_refactor_v2_1
+runtime_contract:
+  tool_id: umnico.outbound_message_send
+  tool_version: v1
+  operation_type: messaging
+  access_mode: send-only
+  provider:
+    name: Umnico
+    adapter_used: umnico_adapter
+  purpose:
+    description: Отправить уже проверенное клиентское сообщение через Umnico.
+    boundaries:
+    - Sends only validated final_client_message.
+    - Does not render or modify message meaning.
+    - Does not send when human takeover blocks automation.
+    - Does not update conversation State directly.
+  ownership:
+    used_by:
+    - orchestrator
+    - conversation_ux_layer
+    - handoff-service
+    data_authority_role: authoritative for technical send and delivery status returned by Umnico
+    tenant_scope: tenant_id is required and provider configuration is resolved only from tenant config
+  inputs:
+    required:
+      tenant_id: string
+      channel: string
+      recipient_external_id: string
+      final_client_message: string
+      response_validation_token: string
+      idempotency_key: string
+    optional:
+      reply_to_external_message_id: string | null
+      attachments: array | null
+      message_format: string | null
+      handoff_marker: boolean, default false
+    system:
+      conversation_id: string
+      trace_id: string
+      tool_call_id: string
+      requester_module: string
+      request_timestamp: datetime
+  validation:
+    input_rules:
+    - final_client_message is non-empty and channel-compatible.
+    - response_validation_token proves Conversation UX and policy validation passed.
+    - recipient belongs to the active external conversation.
+    - idempotency_key is required.
+    preconditions:
+    - No active human_takeover block.
+    - Final response validation passed.
+  outputs:
+    statuses:
+    - sent
+    - queued
+    - duplicate
+    - unknown_result
+    - failed
+    payload:
+      outbound_message_id: string | null
+      external_message_id: string | null
+      conversation_id: string
+      channel: string
+      sent_at: datetime | null
+      delivery_status: string
+      provider_response_meta: object
+    normalization_rules:
+    - Normalize Umnico response to internal outbound message schema.
+    - Empty provider response is unknown_result, not sent.
+  execution:
+    confirmation_required: false
+    side_effects:
+    - sends_real_message
+    idempotency:
+      required: true
+      key_fields:
+      - idempotency_key
+      rule: same key must not create a duplicate outbound message
+    timeout:
+      target: 3s
+      hard_limit: 7s
+    retry_policy:
+      max_attempts: 0
+      rule: retry only after delivery verification or with provider idempotency guarantee
+    rate_limit_rule: Use provider limits and channel-specific queue backpressure.
+    conflict_handling_rule: Unknown send result must be verified before retry. Critical unknown delivery may create operator
+      task.
+  safety:
+    applied_policy_groups:
+    - POLICY_NO_TECHNICAL_LANGUAGE_TO_CLIENT
+    - POLICY_NO_HALLUCINATED_FACTS
+    - POLICY_CONTROLLED_HANDOFF_REQUIRED
+    forbidden_actions:
+    - Do not send raw module or tool output.
+    - Do not send internal IDs, stack traces or debug data.
+    - Do not send when human_takeover_active is true.
+    - Do not change final_client_message inside the tool.
+    handoff_conditions:
+    - Critical booking, cancellation, reschedule or complaint message has unknown delivery status.
+    - Provider failure prevents required client notification.
+  error_codes:
+    SEND_INPUT_INVALID: fix_payload
+    SEND_VALIDATION_TOKEN_MISSING: return_to_response_validation
+    SEND_HUMAN_TAKEOVER_ACTIVE: block_auto_send
+    SEND_DUPLICATE: return_original_delivery_result
+    SEND_PROVIDER_FAILED: create_error_event_and_operator_task
+    SEND_TIMEOUT_UNKNOWN_RESULT: verify_delivery_before_retry
+  observability:
+    logging_fields:
+    - tenant_id
+    - conversation_id
+    - idempotency_key_hash
+    - outbound_message_id
+    - external_message_id
+    - channel
+    - output_status
+    - delivery_status
+    - latency_ms
+    - error_code
+    correlation_fields:
+    - conversation_id
+    - trace_id
+    - tool_call_id
+    - external_request_id
+    - external_response_id
+    pii_rule: log only masked or hashed personal identifiers
+prompt_behavior:
+  not_applicable: true
+  rule: Tool never forms client-facing text and never receives raw model reasoning.
+test_cases:
+- id: send_success
+  input: validated message and unique key
+  expected: sent
+- id: send_duplicate
+  input: same idempotency_key
+  expected: duplicate without second message
+- id: send_human_takeover
+  input: human_takeover_active
+  expected: SEND_HUMAN_TAKEOVER_ACTIVE
+human_notes:
+- Tool sends final text only after Conversation UX and validation.
+changelog:
+- version: 1.2.0
+  date: '2026-06-18T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'Version bump 1.1.0 → 1.2.0: KISS v2.1 refactor applied.'
+  reason: Align versioning across all tool specs after KISS v2.1 patch.
+- version: 1.1.0
+  date: '2026-06-15T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: short operation contract, unified statuses and errors, separated tests and notes.'
+  reason: Reduce code surface without removing validation, safety, idempotency, logging or replay.

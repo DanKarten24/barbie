@@ -1,0 +1,161 @@
+id: no-slot-fallback-logic
+version: 1.4.0
+type: shared-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Build fallback strategy when no suitable slots are available.
+  source_spec: specs/modules/shared/no-slot-fallback-logic.yaml
+  change_type: excluded_master_fallback_guard
+  updated: '2026-09-28T00:00:00Z'
+  notes: Preserves hard excluded-master constraints across every fallback dimension and requires explicit permission before reintroducing an excluded master.
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.no_slot_fallback_logic
+  module_version: v3
+  package_name: booking
+  runtime_function: build_no_slot_fallback_strategy
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Build fallback strategy when no suitable slots are available.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - slot_search_result
+    - original_constraints
+    - search_coverage_status
+    optional:
+    - search_space_summary
+    - alternative_dates
+    - alternative_branches
+    - alternative_masters
+  outputs:
+  - fallback_strategy
+  - fallback_order
+  - fallback_requires_client_permission
+  - fallback_payload
+  - state_patch
+  required_tools: []
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_TENANT_CONFIG
+  - TRUST_POLICY_STATE_RUNTIME
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Require search_coverage_status=complete before concluding that the original bounded search space has no suitable slots.
+  - Preserve original allowed_branch_ids, excluded_dates, excluded_master_ids and search_alternatives as hard search-space boundaries.
+  - Determine whether to relax date, time, branch, master or master-level constraint.
+  - Relax only one parameter at a time.
+  - Prefer soft time adjustment, then date range expansion, then alternative branch, alternative master, alternative master level.
+  - Require client permission before relaxing any hard constraint.
+  - Treat expanding outside allowed_branch_ids, reintroducing excluded_dates, reintroducing any excluded_master_id or changing the linkage inside search_alternatives as hard-constraint relaxation requiring explicit client permission and rebuilt slot_search_constraints.
+  - alternative_master and alternative_master_level may search only masters outside excluded_master_ids; do not present an excluded-master slot as matching the original request.
+  - If complete coverage shows no permitted candidate but slots exist only for excluded masters, the original constraint space is still empty; the bot may ask whether to explicitly relax that exclusion, but must rebuild constraints before any such slot is offerable.
+  - Generic wording such as any master does not remove an existing exclusion unless it explicitly authorizes the excluded master.
+  - Offer one safe fallback path.
+  - Do not create fake availability.
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - request_parameters_context.next_best_question
+  blocking_rules:
+  - Do not promise waiting list or future availability unless supported by tools/config.
+  - Do not relax hard date, time, branch, master, excluded-master or master-level constraints without client permission.
+  - Do not offer an irrelevant slot as if it matched the original request.
+  - Do not run no-slot fallback from partial search coverage; unresolved atomic reads are not evidence that the whole client-approved search space is empty.
+  handoff_triggers:
+  - Client insists on unavailable exact slot or is irritated.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  - POLICY_WRITE_ACTION_CONFIRMATION
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - NO_SLOTS_FOUND
+  - NO_FALLBACK_AVAILABLE
+  - FALLBACK_REQUIRES_CLIENT_PERMISSION
+  - FALLBACK_REQUIRES_HANDOFF
+  - SLOT_SEARCH_COVERAGE_INCOMPLETE
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+  - Preserve confirmed booking parameters and ask only for the next blocking field.
+test_cases:
+- id: fallback_date
+  input: no slots today
+  expected: ask another day
+- id: fallback_none
+  input: no alternatives
+  expected: safe handoff or operator
+- id: fallback_partial_coverage_blocked
+  input: "aggregate has no candidates but one atomic request is unresolved"
+  expected: SLOT_SEARCH_COVERAGE_INCOMPLETE
+- id: fallback_preserves_allowed_branch_subset
+  input: "complete no-slots result for allowed_branch_ids=[Sakko,Gogol]"
+  expected: "fallback does not search a third branch without explicit client permission"
+- id: fallback_preserves_excluded_date
+  input: "complete no-slots result with one excluded date"
+  expected: "fallback does not reintroduce excluded date without explicit client permission"
+- id: fallback_preserves_excluded_master
+  input: "complete no-slots result with excluded_master_ids=[Yana]"
+  expected: "alternative-master/date/branch fallback keeps Yana excluded"
+- id: fallback_only_excluded_master_available
+  input: "only Yana has an otherwise matching slot and Yana is excluded"
+  expected: "original search remains no-slots; ask explicit permission before rebuilding constraints, do not offer Yana as a matching fallback"
+- id: fallback_generic_any_does_not_clear_exclusion
+  input: "client says давайте любого after Yana was excluded"
+  expected: "Yana remains excluded until explicit permission includes her"
+human_notes:
+- Runtime implementation should live in package booking.build_no_slot_fallback_strategy.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+changelog:
+- version: 1.4.0
+  date: '2026-09-28T00:00:00Z'
+  author: architect
+  reviewer: developer
+  changes: "Added hard excluded-master preservation to no-slot fallback and explicit permission/rebuild requirement before reintroducing an excluded master."
+  reason: "Prevent fallback from violating a client's explicit personal master boundary."
+- version: 1.3.0
+  date: '2026-09-20T00:00:00Z'
+  author: architect
+  reviewer: developer
+  changes: "Added complete-coverage requirement and bounded-constraint preservation to no-slot fallback."
+  reason: "Prevent fallback from widening an incomplete or explicitly bounded client request without consent."
+- version: 1.2.0
+  date: '2026-06-29T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added one-parameter-at-a-time fallback order and hard-constraint relaxation guard."
+  reason: "Prevent irrelevant slot offers and require client permission before relaxing hard date, time, branch, master or level constraints."
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.

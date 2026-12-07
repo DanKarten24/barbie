@@ -1,0 +1,223 @@
+id: confirmation-step
+version: 1.5.0
+type: shared-module
+status: review
+owner_role: prompt-engineer
+metadata:
+  purpose: Validate explicit client confirmation before any write action.
+  source_spec: specs/modules/shared/confirmation-step.yaml
+  change_type: parent_bound_action_confirmation
+  updated: '2026-09-08T00:00:00Z'
+  notes: Adds explicit parent-bound confirmation contract for immutable Orchestrator-managed multi-write booking plans without weakening atomic write authorization.
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.confirmation_step
+  module_version: v3
+  package_name: booking
+  runtime_function: validate_confirmation
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Validate explicit client confirmation before any write action.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - action_summary
+    - client_response
+    - write_action_type
+    optional:
+    - selected_slot
+    - selected_appointment
+    - attempt_count
+    - canonical_service_selection
+    - service_composition_signature
+    - included_components
+    - parent_action_context
+  outputs:
+  - confirmation_status
+  - confirmation_token
+  - confirmation_token_hash
+  - confirmation_action_type
+  - confirmation_action_fingerprint
+  - confirmation_state_version
+  - confirmation_issued_at
+  - confirmation_expires_at
+  - confirmation_summary
+  - state_patch
+  required_tools: []
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_TENANT_CONFIG
+  - TRUST_POLICY_STATE_RUNTIME
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Present exact action summary.
+  - Classify client response as confirmed, rejected, unclear or changed_parameters.
+  - Classify any client-requested service component addition/removal as changed_parameters.
+  - Build canonical action payload from confirmed write action inputs.
+  - Include canonical_service_selection, service_composition_signature and selected_slot in canonical action payload.
+  - If parent_action_context is present, validate the complete immutable ordered parent plan before confirmation.
+  - Generate confirmation_action_fingerprint from the atomic canonical payload or, for a valid parent_action_context, from the complete parent action payload.
+  - For a parent-bound confirmation, do not mint or guess atomic component fingerprints; Orchestrator derives them later from the confirmed parent fingerprint and exact atomic component payload.
+  - Return confirmation_token only on explicit confirmation.
+  - Store only confirmation_token_hash in State.
+  - Set confirmation_expires_at according to write_action_type.
+  confirmation_contract:
+    explicit_confirmation_required: true
+    accepted_confirmation_examples:
+      - "Да, записывайте"
+      - "Да, переносите"
+      - "Да, отменяйте"
+      - "Да, записывайте на 16:00"
+    rejected_or_ambiguous_examples:
+      - "Наверное"
+      - "Можно"
+      - "Ок"
+      - "Давайте"
+      - "Подойдет"
+      - "Если получится"
+      - "Давайте другое время"
+    ambiguity_rule: "If one slot was offered, short consent may be treated as slot confirmation only when expected_answer_for=slot_confirmation. If multiple slots were offered, short consent is ambiguous and must ask which slot."
+    expiry_minutes:
+      booking-create: 30
+      booking-reschedule: 30
+      booking-cancel: 30
+    fingerprint_rule: "Any change in service, service components, included components, canonical_service_selection, branch, master, slot, appointment, price-impacting condition, action type or any confirmed parent-plan component invalidates confirmation."
+    parent_bound_action_contract:
+      purpose: "Allow one explicit client confirmation to cover an exact immutable Orchestrator-managed booking plan while keeping every provider write atomic."
+      allowed_action_scopes:
+        - "sequential_package"
+        - "existing_appointment_mutation_plan"
+      required_parent_context:
+        - "action_scope"
+        - "component_count"
+        - "ordered_components"
+      required_per_component_material:
+        - "component_index"
+        - "write_action_type"
+        - "write_tool_id"
+        - "canonical_atomic_action_material"
+      rules:
+        - "ordered_components must contain every planned provider write in deterministic execution order; component indexes are contiguous and unique."
+        - "The parent confirmation_action_fingerprint is computed over the complete parent action payload, including component count, order and exact atomic action material."
+        - "The client confirmation_token is bound to the parent confirmation_action_fingerprint and parent confirmation_state_version."
+        - "A parent confirmation never authorizes an undeclared component, a changed component payload or a different component order."
+        - "Atomic component confirmation_action_fingerprint values are derived by Orchestrator only after parent confirmation and must be deterministically bound to the parent fingerprint."
+        - "Operator approval and conversation_control_token remain atomic-component scoped; parent confirmation does not create package-level operator approval."
+        - "If any parent component becomes stale or changes before execution, invalidate the parent confirmation and require a new exact client confirmation."
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - booking_context.confirmation_status
+    - booking_context.confirmation_token_hash
+    - booking_context.confirmation_action_type
+    - booking_context.confirmation_action_fingerprint
+    - booking_context.confirmation_state_version
+    - booking_context.confirmation_issued_at
+    - booking_context.confirmation_expires_at
+    - dialog_context.expected_answer_for
+  blocking_rules:
+  - Block write action without confirmation_token.
+  - Block if client changes parameters.
+  - Block if client changes requested service composition after confirmation.
+  - Block if service_composition_signature differs from confirmed action payload.
+  - Block if parent_action_context is present but its component count, order or atomic material is incomplete, ambiguous or mutable.
+  - Block if response is ambiguous.
+  handoff_triggers:
+  - Repeated confirmation ambiguity or client irritation.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  - POLICY_WRITE_ACTION_CONFIRMATION
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - CONFIRMATION_REQUIRED
+  - CONFIRMATION_AMBIGUOUS
+  - CONFIRMATION_REJECTED
+  - PARAMETERS_CHANGED
+  - SERVICE_COMPOSITION_CHANGED
+  - MAX_CONFIRMATION_ATTEMPTS
+  - CONFIRMATION_EXPIRED
+  - CONFIRMATION_FINGERPRINT_MISMATCH
+  - CONFIRMATION_STATE_VERSION_MISMATCH
+  - CONFIRMATION_TOKEN_HASH_REQUIRED
+  - PARENT_ACTION_CONTEXT_INVALID
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+  - Preserve confirmed booking parameters and ask only for the next blocking field.
+test_cases:
+- id: confirm_yes
+  input: Да, записывайте
+  expected: confirmed
+- id: confirm_unclear
+  input: ну можно
+  expected: CONFIRMATION_AMBIGUOUS
+- id: confirm_changed
+  input: да, но на другое время
+  expected: PARAMETERS_CHANGED
+- id: confirm_service_composition_changed
+  input: да, записывайте. И укрепление тоже нужно
+  expected: SERVICE_COMPOSITION_CHANGED
+- id: confirm_included_component_changed
+  input: да, записывайте. И снятие у меня есть
+  expected: PARAMETERS_CHANGED if removal changes canonical_service_selection, otherwise keep confirmation only after validation confirms no service composition change
+- id: confirm_parent_bound_plan
+  input: explicit confirmation of an immutable two-component Orchestrator-managed booking plan
+  expected: one parent confirmation token and parent fingerprint; no atomic component fingerprint is minted by confirmation-step
+- id: confirm_parent_bound_plan_rejects_changed_component
+  input: client confirms parent plan, then one component service or slot changes
+  expected: PARENT_ACTION_CONTEXT_INVALID or PARAMETERS_CHANGED and reconfirmation
+human_notes:
+- Runtime implementation should live in package booking.validate_confirmation.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+changelog:
+- version: 1.5.0
+  date: '2026-09-08T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added parent-bound confirmation for immutable Orchestrator-managed multi-write booking plans with deterministic downstream component authorization."
+  reason: "Remove fingerprint mismatch between one client-confirmed parent plan and atomic provider writes without weakening confirmation or operator-approval safety."
+- version: 1.4.0
+  date: '2026-07-03T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added service composition fingerprinting and confirmation invalidation for client-requested component changes after confirmation."
+  reason: "Prevent old confirmations from being reused after service composition, duration, price or slot eligibility changes."
+- version: 1.3.0
+  date: '2026-06-29T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added ambiguity handling for short confirmations such as ok, let's do it and suitable, including one-slot versus multi-slot rule."
+  reason: "Prevent ambiguous client replies from triggering unsafe write actions."
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.

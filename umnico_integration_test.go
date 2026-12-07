@@ -1,0 +1,208 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+)
+
+func TestHistorySourceProofScope(t *testing.T) {
+	key := []byte("test signing key")
+	dialog := dialogKey{"umnico", "12", "34"}
+	proof := historySourceProof(key, 1, dialog, "token", "9")
+	for _, other := range []string{
+		historySourceProof(key, 2, dialog, "token", "9"),
+		historySourceProof(key, 1, dialogKey{"umnico", "13", "34"}, "token", "9"),
+		historySourceProof(key, 1, dialogKey{"umnico", "12", "35"}, "token", "9"),
+		historySourceProof(key, 1, dialog, "rotated token", "9"),
+		historySourceProof(key, 1, dialog, "token", "10"),
+	} {
+		if proof == other {
+			t.Fatal("proof is reusable outside its original scope")
+		}
+	}
+}
+
+func TestUmnicoWebhookAndHistoryPostgres(t *testing.T) {
+	dsn := os.Getenv("BARBIE_TEST_POSTGRES")
+	if dsn == "" {
+		t.Skip("BARBIE_TEST_POSTGRES is required for the PostgreSQL integration test")
+	}
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	admin := stdlib.OpenDB(*config)
+	defer admin.Close()
+	schema := pgx.Identifier{fmt.Sprintf("barbie_test_%d", time.Now().UnixNano())}.Sanitize()
+	if _, err := admin.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer admin.ExecContext(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
+	config.RuntimeParams["search_path"] = schema
+	db := stdlib.OpenDB(*config)
+	defer db.Close()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var tenantID int64
+	if err := db.QueryRowContext(ctx, "INSERT INTO tenants (slug, name) VALUES ('audit', 'Audit') RETURNING id").Scan(&tenantID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO messaging_webhooks VALUES ($1, 'umnico', '12')", tenantID); err != nil {
+		t.Fatal(err)
+	}
+
+	key := []byte("audit key")
+	newMux := func() *http.ServeMux {
+		mux := http.NewServeMux()
+		mux.Handle("POST /webhooks/{provider}/{secret}", incomingWebhook(db, "example.test", key,
+			map[string]incomingDecoder{"umnico": decodeUmnicoIncoming}))
+		return mux
+	}
+	deliver := func(mux *http.ServeMux, secret, id, deliveryID string, timestamp int64) int {
+		body := fmt.Sprintf(`{"type":"message.incoming","accountId":12,"leadId":34,
+			"webhookId":%q,"message":{"messageId":%q,"sa":9,"datetime":%d,
+			"sender":{"login":"alice"},"message":{"text":"Да"}}}`, deliveryID, id, timestamp)
+		req := httptest.NewRequest(http.MethodPost, "https://audit.example.test/webhooks/umnico/"+secret, strings.NewReader(body))
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, req)
+		return res.Code
+	}
+	secret := webhookToken(key, tenantID, "umnico", "12")
+	first := newMux()
+	const stamp = 1760000000000
+	if status := deliver(first, strings.Repeat("x", 43), "initial", "initial-delivery", stamp); status != http.StatusNotFound {
+		t.Fatalf("invalid secret returned %d", status)
+	}
+	if status := deliver(first, secret, "initial", "initial-delivery", stamp); status != http.StatusOK {
+		t.Fatalf("initial webhook returned %d", status)
+	}
+	dialog := dialogKey{"umnico", "12", "34"}
+	list, _, _, _, err := loadDialogs(ctx, db, tenantID, dialog, 0, dialogPageSize)
+	if err != nil || len(list) != 1 || !list[0].Selected {
+		t.Fatalf("new dialog list = %+v, %v", list, err)
+	}
+	latest, err := loadDialogMessages(ctx, db, tenantID, dialog, 0, 0)
+	if err != nil || len(latest) != 1 || latest[0].Sender != "alice" {
+		t.Fatalf("initial history = %+v, %v", latest, err)
+	}
+
+	restarted := newMux()
+	statuses := make(chan int, 25)
+	for i := range 23 {
+		go func() {
+			statuses <- deliver(restarted, secret, fmt.Sprint(i), fmt.Sprintf("delivery-%d", i), stamp-int64(i+1))
+		}()
+	}
+	go func() { statuses <- deliver(restarted, secret, "initial", "initial-delivery", stamp) }()
+	go func() { statuses <- deliver(restarted, secret, "initial", "another-delivery", stamp) }()
+	for range 25 {
+		if status := <-statuses; status != http.StatusOK {
+			t.Fatalf("webhook returned %d", status)
+		}
+	}
+	var after, before int64
+	if _, err := fmt.Sscan(latest[0].Local, &after); err != nil {
+		t.Fatal(err)
+	}
+	delta, err := loadDialogMessages(ctx, db, tenantID, dialog, 0, after)
+	if err != nil || len(delta) != 20 {
+		t.Fatalf("first delta has %d messages, %v", len(delta), err)
+	}
+	if _, err := fmt.Sscan(delta[19].Local, &after); err != nil {
+		t.Fatal(err)
+	}
+	delta, err = loadDialogMessages(ctx, db, tenantID, dialog, 0, after)
+	if err != nil || len(delta) != 3 {
+		t.Fatalf("second delta has %d messages, %v", len(delta), err)
+	}
+	latest, err = loadDialogMessages(ctx, db, tenantID, dialog, 0, 0)
+	if err != nil || len(latest) != 20 || latest[19].ID != "initial" {
+		t.Fatalf("latest history = %+v, %v", latest, err)
+	}
+	if _, err := fmt.Sscan(latest[0].Local, &before); err != nil {
+		t.Fatal(err)
+	}
+	older, err := loadDialogMessages(ctx, db, tenantID, dialog, before, 0)
+	if err != nil || len(older) != 4 || older[0].ID != "22" {
+		t.Fatalf("older page = %+v, %v", older, err)
+	}
+
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO messages (tenant_id, provider, account_id, conversation_id, channel_id, message_id, sender, body, has_attachments, sent_at)
+		SELECT $1, 'umnico', '12', n::text, '9', 'first', 'alice', 'hello', false, now()
+		FROM generate_series(100, 213) AS n
+	`, tenantID); err != nil {
+		t.Fatal(err)
+	}
+
+	list, selected, cursor, more, err := loadDialogs(ctx, db, tenantID, dialog, 0, dialogPageSize)
+	if err != nil || len(list) != 50 || selected == nil || !selected.Selected || cursor == 0 || !more {
+		t.Fatalf("first page has %d dialogs, cursor %d, more %t, %v", len(list), cursor, more, err)
+	}
+	firstDialog := list[0].dialogKey
+	if err := saveIncomingMessage(ctx, db, tenantID, "umnico", incomingMessage{
+		AccountID: "12", ConversationID: "new", ChannelID: "9", MessageID: "1",
+		SentAt: time.Now().Add(time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	list, _, cursor, more, err = loadDialogs(ctx, db, tenantID, dialog, cursor, 0)
+	if err != nil || len(list) != 51 || list[1].dialogKey != firstDialog || !more {
+		t.Fatalf("refresh has %d dialogs, more %t, %v", len(list), more, err)
+	}
+	list, _, cursor, more, err = loadDialogs(ctx, db, tenantID, dialog, cursor, dialogPageSize)
+	if err != nil || len(list) != 101 || !more {
+		t.Fatalf("second page has %d dialogs, more %t, %v", len(list), more, err)
+	}
+	list, _, _, more, err = loadDialogs(ctx, db, tenantID, dialog, cursor, dialogPageSize)
+	if err != nil || len(list) != 116 || !list[115].Selected || more {
+		t.Fatalf("last page has %d dialogs, more %t, %v", len(list), more, err)
+	}
+
+	panel := showDialogs(db, credentialStore{})
+	for _, view := range []struct {
+		query, contains string
+	}{
+		{"", "alice"},
+		{"?list", ""},
+		{"?history=local", ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/dialogs/umnico/12/34"+view.query, nil)
+		req.SetPathValue("provider", "umnico")
+		req.SetPathValue("account", "12")
+		req.SetPathValue("conversation", "34")
+		response := httptest.NewRecorder()
+		panel(response, req, tenant{ID: tenantID}, account{})
+		if response.Code != http.StatusOK {
+			t.Fatalf("panel %q returned %d", view.query, response.Code)
+		}
+		switch view.query {
+		case "?history=local":
+			var page historyPage
+			if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || len(page.Messages) != 20 || page.Next == "" {
+				t.Fatalf("history endpoint: %+v, %v", page, err)
+			}
+		case "?list":
+			if body := response.Body.String(); strings.Count(body, "class=\"dialog-link\"") != 50 || strings.Contains(body, "chat-history") || !strings.Contains(body, "Загрузить старее") {
+				t.Fatal("dialog list response did not contain the first 50 links and the load more button")
+			}
+		default:
+			if body := response.Body.String(); !strings.Contains(body, "<small>"+view.contains+"</small>") {
+				t.Fatal("initial dialog UI is missing the sender")
+			}
+		}
+	}
+}

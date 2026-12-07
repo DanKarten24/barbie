@@ -1,0 +1,164 @@
+id: branch-directory-read
+version: 1.2.0
+type: tool
+status: draft
+owner_role: developer
+metadata:
+  created: '2026-05-28T22:30:00Z'
+  updated: '2026-06-18T00:00:00Z'
+  author: prompt-engineer
+  purpose: Получить из YClients справочник филиалов и доступные операционные параметры.
+  related_specs:
+  - adapter-spec
+  - branch-normalization
+  - data-source-spec
+  change_type: kiss_refactor_v2_1
+runtime_contract:
+  tool_id: yclients.branch_directory_read
+  tool_version: v1
+  operation_type: read
+  access_mode: read-only
+  provider:
+    name: YClients
+    adapter_used: yclients_adapter
+  purpose:
+    description: Получить из YClients справочник филиалов и доступные операционные параметры.
+    boundaries:
+    - Read-only operation.
+    - Does not make business decisions.
+    - Does not form client-facing text.
+    - Does not update State directly.
+  ownership:
+    used_by:
+    - shared.branch_normalization
+    - intent_branch_hours
+    - shared.slot_search_request_builder
+    - orchestrator
+    data_authority_role: authoritative for branch list, addresses and provider-backed branch fields
+    tenant_scope: tenant_id is required and provider configuration is resolved only from tenant config
+  inputs:
+    required:
+      tenant_id: string
+    optional:
+      branch_id: string | null
+      include_inactive: boolean, default false
+      include_contacts: boolean, default true
+      include_working_hours: boolean, default true
+      include_coordinates: boolean, default false
+    system:
+      conversation_id: string
+      trace_id: string
+      tool_call_id: string
+      requester_module: string
+      request_timestamp: datetime
+  validation:
+    input_rules:
+    - tenant_id exists in tenant config.
+    - Optional IDs use canonical format.
+    - raw client text is not a provider filter.
+    preconditions:
+    - YClients adapter and credentials are available for tenant.
+  outputs:
+    statuses:
+    - success
+    - partial_success
+    - empty_result
+    - failed
+    payload:
+      provider: string
+      tenant_id: string
+      fetched_at: datetime
+      directory_version: string | null
+      branches: array<internal_branch>
+      raw_response_ref: string | null
+    normalization_rules:
+    - Normalize to branch_id, provider_branch_id, name, aliases, address, timezone, contacts, coordinates, active and bookable
+      flags.
+    - Missing fields return null and are never inferred.
+    - Empty result is not proof that a branch does not exist until filters and cache are checked.
+  execution:
+    confirmation_required: false
+    side_effects: []
+    idempotency:
+      required: false
+      dedupe_key: tenant_id + tool_id + request_hash + request_minute
+    timeout:
+      target: 5s
+      hard_limit: 10s
+    retry_policy:
+      max_attempts: 1
+      retry_on:
+      - timeout
+      - provider_5xx
+      - temporary_unavailable
+      no_retry_on:
+      - input_invalid
+      - auth_failed
+      - empty_result
+    rate_limit_rule: Use per-tenant throttling and reuse fresh identical results inside one conversation step.
+    conflict_handling_rule: Fresh provider result overrides stale State; conflicts are returned to the calling module.
+  safety:
+    applied_policy_groups:
+    - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+    - POLICY_NO_HALLUCINATED_FACTS
+    forbidden_actions:
+    - Do not change branch data.
+    - Do not invent holiday hours.
+    - Do not search slots or create bookings.
+    handoff_conditions:
+    - Branch data conflict blocks booking or exact address answer.
+    - Required branch data is unavailable and no fresh cache exists.
+  error_codes:
+    TOOL_INPUT_INVALID: fix_input
+    TOOL_TENANT_NOT_CONFIGURED: check_tenant_config
+    TOOL_AUTH_FAILED: check_adapter_credentials
+    TOOL_TIMEOUT: retry_once_or_handoff
+    TOOL_RATE_LIMITED: backoff
+    TOOL_PROVIDER_UNAVAILABLE: use_fresh_cache_or_handoff
+    TOOL_CONTRACT_MISMATCH: block_and_alert
+    BRANCH_DIRECTORY_EMPTY: check_filters_and_cache
+  observability:
+    logging_fields:
+    - tenant_id
+    - requester_module
+    - request_hash
+    - output_status
+    - result_count
+    - cache_used
+    - latency_ms
+    - error_code
+    correlation_fields:
+    - conversation_id
+    - trace_id
+    - tool_call_id
+    - external_request_id
+    - external_response_id
+    pii_rule: log only masked or hashed personal identifiers
+prompt_behavior:
+  not_applicable: true
+  rule: Tool never forms client-facing text and never receives raw model reasoning.
+test_cases:
+- id: branch_all
+  input: tenant only
+  expected: success with normalized branches
+- id: branch_one
+  input: valid branch_id
+  expected: success with one branch
+- id: branch_empty
+  input: unknown filter
+  expected: empty_result without claiming branch does not exist
+human_notes:
+- Holiday exceptions may come from tenant config and must not be invented by this tool.
+changelog:
+- version: 1.2.0
+  date: '2026-06-18T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'Version bump 1.1.0 → 1.2.0: KISS v2.1 refactor applied.'
+  reason: Align versioning across all tool specs after KISS v2.1 patch.
+- version: 1.1.0
+  date: '2026-06-15T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: short operation contract, unified statuses and errors, separated tests and notes.'
+  reason: Reduce code surface without removing validation, safety, idempotency, logging or replay.

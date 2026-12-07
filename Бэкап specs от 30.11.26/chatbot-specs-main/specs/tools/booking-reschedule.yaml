@@ -1,0 +1,275 @@
+id: booking-reschedule
+version: 1.5.0
+type: tool
+status: review
+owner_role: developer
+metadata:
+  created: '2026-05-28T22:30:00Z'
+  updated: '2026-09-08T00:00:00Z'
+  author: prompt-engineer
+  purpose: Перенести или безопасно изменить один существующий appointment в YClients после подтверждения и provider capability validation.
+  related_specs:
+  - adapter-spec
+  - record-disambiguation
+  - confirmation-step
+  - slot-search
+  - appointment-lookup
+  change_type: service_change_capability_gate
+runtime_contract:
+  tool_id: yclients.booking_reschedule
+  tool_version: v4
+  operation_type: write
+  access_mode: write
+  provider:
+    name: YClients
+    adapter_used: yclients_adapter
+  purpose:
+    description: Перенести или безопасно изменить один существующий appointment в YClients на новый подтвержденный state.
+    boundaries:
+    - Changes one existing appointment only.
+    - Does not choose the source appointment or new slot.
+    - Does not implement reschedule as cancel plus create unless adapter strategy is approved.
+    - Service replacement on an existing appointment is allowed only when an approved upstream flow selected it and yclients_adapter explicitly declares the required operation capability as supported.
+    - Does not update State directly.
+  ownership:
+    used_by:
+    - intent_booking_reschedule
+    - shared.confirmation_step
+    - orchestrator
+    data_authority_role: YClients response is authoritative for the new appointment state
+    tenant_scope: tenant_id is required and provider configuration is resolved only from tenant config
+  inputs:
+    required:
+      tenant_id: string
+      appointment_id: string
+      client_phone: string
+      expected_current_state_hash: string
+      new_final_service_id: string
+      new_branch_id: string
+      new_master_id: string
+      new_datetime_start: datetime
+      new_selected_slot_id: string
+      confirmation_token: string
+      confirmation_action_fingerprint: string
+      confirmation_state_version: string
+      idempotency_key: string
+      idempotency_scope: string
+    optional:
+      client_id_yclients: string | null
+      current_final_service_id: string | null
+      reschedule_reason: string | null
+      comment: string | null
+    system:
+      conversation_id: string
+      trace_id: string
+      tool_call_id: string
+      requester_module: string
+      request_timestamp: datetime
+  adapter_boundary:
+    adapter_id: yclients_adapter
+    adapter_method: yclients.reschedule_booking
+    request_mapping_owner: adapter
+    response_mapping_owner: adapter
+    tool_validation_owner: tool
+    normalized_payload: internal_booking_reschedule_result
+    required_operation_capabilities:
+      booking_service_replacement_on_existing_appointment:
+        required_when: "new_final_service_id differs from the trusted current appointment service_id"
+        source: "adapter-spec.provider_operation_capability_contract"
+        allowed_status: "supported"
+        fail_closed_statuses:
+          - "unsupported"
+          - "unknown"
+        failure_error_code: "RESCHEDULE_SERVICE_CHANGE_UNSUPPORTED"
+    required_correlation_fields:
+    - tenant_id
+    - conversation_id
+    - trace_id
+    - tool_call_id
+    - external_request_id
+    - external_response_id
+    - raw_response_ref
+  validation:
+    input_rules:
+    - appointment_id comes from appointment-lookup and record disambiguation.
+    - expected_current_state_hash matches the latest known state.
+    - current_final_service_id, when supplied, comes from the same trusted appointment-lookup snapshot as expected_current_state_hash.
+    - Before provider write, the tool wrapper must resolve the trusted current appointment service_id from current_final_service_id or the validated appointment snapshot associated with expected_current_state_hash; raw model inference is forbidden.
+    - service_change_requested is true only when new_final_service_id differs from that trusted current service_id.
+    - If trusted current service_id cannot be resolved for a requested service replacement, block before provider write.
+    - If service_change_requested=true, yclients_adapter capability booking_service_replacement_on_existing_appointment must equal supported; unsupported or unknown must fail closed before provider side effect.
+    - new_selected_slot_id comes from fresh slot-search for the final requested service, master, branch and datetime.
+    - confirmation_token covers old and new summaries.
+    - confirmation_action_fingerprint covers appointment_id, expected_current_state_hash and new slot payload.
+    - confirmation_state_version equals current state_version.
+    - idempotency_key is required.
+    - idempotency_scope matches tenant_id + appointment_id + booking-reschedule + confirmation_action_fingerprint.
+    preconditions:
+    - Current appointment is uniquely identified and active.
+    - New slot is valid and confirmed for new_final_service_id.
+    - If service_change_requested=true, approved upstream service-change flow and supported adapter capability are both present.
+    - No payment, refund, complaint or unsupported provider operation is active.
+  outputs:
+    statuses:
+    - success
+    - conflict
+    - unknown_result
+    - failed
+    payload:
+      appointment_id: string | null
+      appointment_status: string | null
+      old_state: internal_appointment | null
+      new_state: internal_appointment | null
+      provider_response_meta: object
+      raw_response_ref: string | null
+    normalization_rules:
+    - Return both old and new normalized appointment state.
+    - Empty or incomplete response is unknown_result.
+  execution:
+    confirmation_required: true
+    side_effects:
+    - changes_real_appointment
+    idempotency:
+      required: true
+      key_fields:
+      - idempotency_key
+      rule: same key must not apply the reschedule twice
+    timeout:
+      target: 10s
+      hard_limit: 20s
+    retry_policy:
+      max_attempts: 0
+      rule: verify current appointment state before any retry
+    rate_limit_rule: Use per-tenant throttling and a lock by appointment_id.
+    conflict_handling_rule: On timeout or unknown result, run appointment-lookup. Reconfirm if current state changed.
+    write_safety:
+      lock_key_fields:
+      - tenant_id
+      - appointment_id
+      idempotency_scope_fields:
+      - tenant_id
+      - conversation_id
+      - write_action_type
+      - appointment_id
+      - expected_current_state_hash
+      - confirmation_action_fingerprint
+      unknown_result_verification:
+        required: true
+        tool: appointment-lookup
+        success_condition: "appointment_id exists with target new state"
+        failure_error_code: WRITE_UNKNOWN_RESULT
+        failure_path: controlled_handoff
+  safety:
+    applied_policy_groups:
+    - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+    - POLICY_WRITE_ACTION_CONFIRMATION
+    - POLICY_WRITE_ACTION_IDEMPOTENCY
+    - POLICY_WRITE_ACTION_VERIFY_UNKNOWN_RESULT
+    - POLICY_CONTROLLED_HANDOFF_REQUIRED
+    forbidden_actions:
+    - Do not reschedule an ambiguous appointment.
+    - Do not reschedule to an unverified slot.
+    - Do not change service composition without approved upstream flow and confirmation.
+    - Do not treat new_final_service_id as proof that the real adapter can replace service_id on an existing appointment.
+    - Do not call provider write when service replacement capability is unsupported, unknown or cannot be verified.
+    - Do not retry blindly.
+    handoff_conditions:
+    - Unknown result after verification.
+    - Current appointment changed since confirmation.
+    - Payment, prepayment, complaint or provider conflict is detected.
+    - Approved upstream flow requests service replacement but adapter capability is unsupported or unknown.
+  error_codes:
+    WRITE_INPUT_INVALID: fix_input
+    WRITE_PRECONDITION_FAILED: return_to_validation
+    WRITE_CONFIRMATION_REQUIRED: return_to_confirmation_step
+    WRITE_IDEMPOTENCY_REQUIRED: generate_idempotency_key
+    WRITE_PROVIDER_FAILED: verify_state_or_handoff
+    WRITE_TIMEOUT_UNKNOWN_RESULT: verify_with_appointment_lookup
+    WRITE_CONTRACT_MISMATCH: block_and_alert
+    WRITE_CONFIRMATION_FINGERPRINT_MISMATCH: return_to_confirmation_step
+    WRITE_CONFIRMATION_EXPIRED: return_to_confirmation_step
+    WRITE_IDEMPOTENCY_SCOPE_INVALID: block_and_alert
+    WRITE_UNKNOWN_RESULT: verify_with_appointment_lookup_or_handoff
+    RESCHEDULE_APPOINTMENT_NOT_FOUND: return_to_appointment_lookup
+    RESCHEDULE_SLOT_UNAVAILABLE: return_to_slot_search
+    RESCHEDULE_STALE_APPOINTMENT: refresh_appointment_and_reconfirm
+    RESCHEDULE_SERVICE_CHANGE_UNSUPPORTED: controlled_handoff_before_provider_write
+    RESCHEDULE_CURRENT_SERVICE_UNKNOWN: refresh_appointment_or_controlled_handoff
+  event_log_impact:
+    required_events:
+    - write_action_validation_passed
+    - write_action_started
+    - tool_call_completed
+    - tool_call_failed
+    - write_result_verified
+    - handoff_created
+    - state_updated
+    rules:
+    - tool_call_completed is emitted only after provider response is mapped to terminal tool result.
+    - tool_call_failed is emitted on provider error, timeout, adapter error or contract mismatch.
+    - write_result_verified is emitted after unknown_result verification through appointment-lookup.
+    - handoff_created is emitted when write result cannot be safely verified.
+    - state_updated is emitted only after verified success or verified idempotent success.
+  observability:
+    logging_fields:
+    - tenant_id
+    - appointment_id
+    - expected_current_state_hash_ref
+    - idempotency_key_hash
+    - new_selected_slot_id
+    - confirmation_token_hash
+    - output_status
+    - latency_ms
+    - error_code
+    correlation_fields:
+    - conversation_id
+    - trace_id
+    - tool_call_id
+    - external_request_id
+    - external_response_id
+    pii_rule: log only masked or hashed personal identifiers
+prompt_behavior:
+  not_applicable: true
+  rule: Tool never forms client-facing text and never receives raw model reasoning.
+test_cases:
+- id: reschedule_success
+  input: unique appointment and confirmed fresh slot
+  expected: success with old_state and new_state
+- id: reschedule_stale
+  input: state hash differs
+  expected: RESCHEDULE_STALE_APPOINTMENT
+- id: reschedule_timeout
+  input: provider timeout
+  expected: unknown_result and appointment verification
+- id: reschedule_service_change_supported
+  input: trusted current service=A, new_final_service_id=B, fresh slot for B, adapter capability=supported
+  expected: normal confirmed booking-reschedule flow
+- id: reschedule_service_change_unknown_capability
+  input: trusted current service=A, new_final_service_id=B, adapter capability=unknown
+  expected: RESCHEDULE_SERVICE_CHANGE_UNSUPPORTED before provider write and controlled handoff
+- id: reschedule_service_change_missing_current_service
+  input: upstream requests service replacement but trusted current service_id cannot be resolved
+  expected: RESCHEDULE_CURRENT_SERVICE_UNKNOWN before provider write
+human_notes:
+- Service replacement capability must be implemented as adapter/config truth, not guessed from this schema; until explicitly supported, service-changing reschedule fails closed.
+- Idempotency is required even if provider API lacks native support; backend wrapper must enforce it.
+- Write tool must remain Orchestrator-level.
+changelog:
+- version: 1.5.0
+  date: '2026-09-08T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added fail-closed adapter capability gate for changing service_id/final_service_id on an existing appointment."
+  reason: "Prevent planned appointment-mutation flows from assuming unsupported YClients adapter behavior and executing an unsafe provider write."
+- version: 1.2.0
+  date: '2026-06-18T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'Version bump 1.1.0 → 1.2.0: KISS v2.1 refactor applied.'
+  reason: Align versioning across all tool specs after KISS v2.1 patch.
+- version: 1.1.0
+  date: '2026-06-15T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: short operation contract, unified statuses and errors, separated tests and notes.'
+  reason: Reduce code surface without removing validation, safety, idempotency, logging or replay.

@@ -1,0 +1,243 @@
+id: slot-search-request-builder
+version: 1.6.0
+type: shared-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Build validated slot-search tool input from canonical service selection and confirmed booking constraints.
+  source_spec: specs/modules/shared/slot-search-request-builder.yaml
+  change_type: excluded_master_atomic_propagation
+  updated: '2026-09-28T00:00:00Z'
+  notes: Propagates the canonical hard excluded-master set unchanged into every N03 atomic slot-search request and persisted one-atomic request.
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.slot_search_request_builder
+  module_version: v3
+  package_name: booking
+  runtime_function: build_slot_search_request
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Build validated slot-search tool input from confirmed booking constraints.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - canonical_service_selection
+    - date_search_scope
+    optional:
+    - canonical_selection_type
+    - final_service_id
+    - resolved_service_ids
+    - included_components
+    - branch_id
+    - master_id
+    - time_preference
+    - service_bundle
+    - staff_requirement
+    - service_order_constraint
+    - sequential_waiting_policy
+    - slot_search_constraints
+    - tenant_slot_selection_config
+  outputs:
+  - slot_search_request
+  - slot_search_plan
+  - search_plan_status
+  - request_status
+  - state_patch
+  required_tools: []
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_TENANT_CONFIG
+  - TRUST_POLICY_STATE_RUNTIME
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Read confirmed constraints.
+  - Validate canonical_service_selection and date_search_scope; when slot_search_constraints is present, validate its current constraint_set_hash before using bounded fields.
+  - If canonical_selection_type=single_service_id, build request with final_service_id.
+  - If canonical_selection_type=multiple_service_ids and visit_mode=single_day_sequential, build a sequential package request with resolved_service_ids, staff_requirement, date/time constraints and service_order_constraint.
+  - When validated service_bundle.staff_group_constraints are present, pass them to slot-search through the existing service_bundle tool input; do not create a new top-level slot-search request field.
+  - Keep persisted request_parameters_context.slot_search_request within the existing State nested-key allowlist; staff_group_constraints remain authoritative in request_parameters_context.service_bundle and slot_search_constraints.sequential_package_constraints.
+  - Preserve hard versus preferred group semantics and do not expand a subgroup requirement to unrelated services.
+  - If staff_requirement=same_staff_required, require a valid same-staff strategy in the request.
+  - If staff_requirement=different_staff_allowed or different_staff_required, allow sequential candidates across different staff without forcing same_staff_required.
+  - If service_order_constraint=flexible, allow valid service order permutations in slot search.
+  - If service_order_constraint=explicit_required, preserve the explicit client order.
+  - Preserve included_components only as metadata and never as separate service_id values.
+  - Convert preferences into slot-search input.
+  - Build a deterministic transient slot_search_plan from the validated base request when slot_search_constraints contains multiple allowed branches or search_alternatives.
+  - Keep each linked search_alternative independent; never create a date/time Cartesian product across alternatives.
+  - When yclients.slot_search requires one branch_id per call, fan out only across branch ids allowed for that alternative/global allowed set; never add a branch outside allowed_branch_ids.
+  - Apply global excluded_dates to every atomic request and omit any atomic date scope that is fully excluded.
+  - Copy the complete canonical excluded_master_ids set unchanged into every atomic request, including every branch/date alternative; never drop exclusions during fan-out, date expansion or fallback rebuild.
+  - Validate that a required master_id is not in excluded_master_ids and that excluded_master_ids is the canonical unique deterministic set covered by the current constraint_set_hash.
+  - Give every atomic request search_plan_id, atomic_request_id, alternative_id when applicable and the current constraint_set_hash.
+  - Deduplicate identical atomic requests before execution.
+  - Enforce the tenant/runtime bounded atomic-request limit; if the plan would exceed it, return need_clarification with SLOT_SEARCH_PLAN_TOO_LARGE rather than truncating, widening or guessing.
+  - The multi-request slot_search_plan is transient backend execution data and must not be persisted as a new State field. For a one-atomic plan, the existing slot_search_request field may hold that exact atomic request.
+  - Block request if bot-initiated upsell or cross-sell changed the service composition in MVP.
+  slot_search_plan_lifecycle:
+    fields: [slot_search_plan, search_plan_status]
+    creator: shared.slot_search_request_builder
+    source: "current canonical service selection plus current request_parameters_context.slot_search_constraints and tenant/runtime plan limit"
+    state_path: "none; transient backend execution plan. Only an exact one-atomic slot_search_request may use the existing State field."
+    readers: [orchestrator, shared.slot_candidate_prioritization]
+    validation: "unique plan/atomic ids, current constraint_set_hash, no constraint widening, exact excluded_master_ids propagation, no cross-alternative Cartesian pairing, atomic count within limit"
+    blocking: "malformed/stale plan or an over-limit expansion blocks tool execution"
+    error_mapping:
+      invalid_constraints: SLOT_CONSTRAINT_SET_INVALID
+      over_limit: SLOT_SEARCH_PLAN_TOO_LARGE
+    tests: [slot_request_linked_alternatives_no_cartesian, slot_request_allowed_branch_subset_fanout, slot_request_plan_too_large]
+    invalidation: "constraint_set_hash, canonical service selection or processing pass change invalidates the transient plan"
+
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - request_parameters_context.slot_search_request
+    rules:
+    - "Persist slot_search_request only when the validated plan contains one exact atomic request; a multi-atomic slot_search_plan remains transient."
+  blocking_rules:
+  - Block request if canonical_service_selection or date_search_scope is missing.
+  - Block request if canonical_selection_type=single_service_id and final_service_id is missing.
+  - Block request if canonical_selection_type=multiple_service_ids and resolved_service_ids are missing.
+  - Block request if canonical_selection_type=multiple_service_ids and visit_mode is missing or unsupported.
+  - Block request if canonical_selection_type=multiple_service_ids and staff_requirement is missing.
+  - Block request if staff_group_constraints contain unknown service_ids, duplicate group membership, unresolved required master_id or invalid different_from_group_ids references.
+  - Block request if explicit client service order is missing from slot_search_constraints.
+  - Block welcome slot search if welcome_service_id is required but missing.
+  - Block adding included components as standalone service_id values.
+  - Block request when slot_search_constraints is malformed, its hash is stale or an atomic request would widen allowed_branch_ids/excluded_dates/excluded_master_ids/search_alternatives.
+  - Block request when a required master is also excluded or any atomic request omits/changes the canonical excluded_master_ids set.
+  - Block and clarify instead of emitting a truncated plan when the bounded atomic-request limit is exceeded.
+  handoff_triggers:
+  - Conflicting constraints cannot be resolved.
+  - Multi-person booking request detected.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  - POLICY_WRITE_ACTION_CONFIRMATION
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - SLOT_SEARCH_INCOMPLETE
+  - SERVICE_ID_MISSING
+  - CANONICAL_SERVICE_SELECTION_MISSING
+  - RESOLVED_SERVICE_IDS_MISSING
+  - SAME_STAFF_REQUIREMENT_MISSING
+  - INCLUDED_COMPONENT_DUPLICATED
+  - DATE_SCOPE_MISSING
+  - CONSTRAINT_CONFLICT
+  - STAFF_GROUP_CONSTRAINT_INVALID
+  - WELCOME_SERVICE_REQUIRED
+  - SLOT_CONSTRAINT_SET_INVALID
+  - SLOT_SEARCH_PLAN_TOO_LARGE
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+  - Preserve confirmed booking parameters and ask only for the next blocking field.
+test_cases:
+- id: slot_request_ok
+  input: service_id and date present
+  expected: slot_search_request
+- id: slot_request_single_complex
+  input: canonical_selection_type=single_service_id with final_service_id and date
+  expected: slot_search_request with final_service_id
+- id: slot_request_multiple_same_master
+  input: canonical_selection_type=multiple_service_ids with resolved_service_ids and same_staff_required
+  expected: slot_search_request with service_ids array and same_staff_required
+- id: slot_request_multiple_sequential_multi_staff
+  input: canonical_selection_type=multiple_service_ids with visit_mode=single_day_sequential and staff_requirement=different_staff_allowed
+  expected: sequential package request without forcing same_staff_required
+- id: slot_request_multiple_flexible_order
+  input: service_order_constraint=flexible
+  expected: slot_search_request allows valid service order permutations
+- id: slot_request_mixed_staff_groups
+  input: "resolved services A,B,C; staff_requirement=different_staff_allowed; group A+B same_staff_required; C unrestricted"
+  expected: "tool request keeps global envelope and carries A+B group in service_bundle.staff_group_constraints"
+- id: slot_request_invalid_staff_group
+  input: "staff_group_constraints references service_id outside resolved_service_ids"
+  expected: STAFF_GROUP_CONSTRAINT_INVALID
+- id: slot_request_no_service
+  input: date only
+  expected: CANONICAL_SERVICE_SELECTION_MISSING
+- id: slot_request_linked_alternatives_no_cartesian
+  input: "today after 18:30 OR tomorrow after 16:00"
+  expected: "two atomic date/time alternatives and no cross-paired times"
+- id: slot_request_allowed_branch_subset_fanout
+  input: "allowed_branch_ids=[Sakko,Gogol] with one linked alternative"
+  expected: "atomic requests target only Sakko and Gogol; no any-branch request"
+- id: slot_request_excluded_date_preserved
+  input: "date range includes Saturday but excluded_dates contains that Saturday"
+  expected: "no atomic request can return or authorize the excluded date"
+- id: slot_request_plan_too_large
+  input: "valid bounded constraints expand above configured/runtime atomic plan limit"
+  expected: SLOT_SEARCH_PLAN_TOO_LARGE
+- id: slot_request_excluded_master_every_atomic
+  input: "allowed_branch_ids=[Sakko,Gogol], two linked date alternatives, excluded_master_ids=[Yana]"
+  expected: "every generated atomic request carries exactly excluded_master_ids=[Yana] with the same current constraint_set_hash"
+- id: slot_request_required_master_is_excluded
+  input: "master_id=Yana and excluded_master_ids=[Yana]"
+  expected: SLOT_CONSTRAINT_SET_INVALID
+human_notes:
+- Runtime implementation should live in package booking.build_slot_search_request.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+changelog:
+- version: 1.6.0
+  date: '2026-09-28T00:00:00Z'
+  author: architect
+  reviewer: developer
+  changes: "Propagated canonical excluded_master_ids into every bounded atomic request and blocked positive/negative master conflicts or exclusion loss during fan-out."
+  reason: "Ensure N04 hard master exclusions survive the N03 multi-call search plan unchanged."
+- version: 1.5.0
+  date: '2026-09-20T00:00:00Z'
+  author: architect
+  reviewer: developer
+  changes: "Added bounded transient atomic slot-search plan generation with correlation ids, exclusion propagation and no-Cartesian linked alternatives."
+  reason: "Execute complex but bounded client availability requests through the existing single-request slot-search tool without widening their meaning."
+- version: 1.4.0
+  date: '2026-09-04T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added subgroup staff-constraint passthrough and validation using the existing service_bundle tool input."
+  reason: "Let slot search enforce same-master or specific-master requirements on only the intended subset of services without expanding State schema."
+- version: 1.3.0
+  date: '2026-07-08T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added sequential multi-service slot request support with same or different staff and flexible service order."
+  reason: "Prevent all 2+ true service bookings from being forced into same_staff_required while keeping search constraints explicit and replayable."
+- version: 1.2.0
+  date: '2026-07-03T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added slot-search request support for canonical_service_selection, including one complex service or multiple client-requested service_id values with same_staff_required."
+  reason: "Align slot-search request building with multi-component service normalization and booking-create flow."
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.

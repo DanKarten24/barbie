@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Тестовый диалог</title><link rel="stylesheet" href="/assets/panel.css"></head>
+<body>
+<main class="integration-settings">
+<nav><a href="/settings">Настройки</a> · <a href="/pilot">Новый диалог</a></nav>
+<h1>Тестовый диалог</h1>
+{{range .Turns}}
+<article class="integration-form">
+<p><strong>Вы</strong> {{.Message}}</p>
+{{if .DraftFailed}}<p role="status">Модель не сформировала черновик. Повторите сообщение.</p>{{else}}<p><strong>Бот</strong> {{.Reply}}</p>{{end}}
+<p>Намерение {{.Intent}} · Шаг {{.State.Step}} · Версия {{.State.Version}}</p>
+<details><summary>Состояние и проверки</summary>
+<p>Trace ID <code>{{.TraceID}}</code> · Specs {{.State.SpecsVersion}} · Режим {{.State.Mode}}</p>
+<dl><dt>Филиал</dt><dd>{{.State.Branch.Name}}</dd><dt>Услуга</dt><dd>{{.State.Service.Name}}</dd><dt>Мастер</dt><dd>{{.State.Master.Name}}</dd><dt>Дата</dt><dd>{{.State.Date}}</dd><dt>Ожидание</dt><dd>{{range .State.Pending}}{{.}} {{end}}</dd><dt>Подтверждённое предложение</dt><dd>{{.State.ConfirmedOfferID}}</dd></dl>
+{{with .State.Handoff}}<p>{{.Reason}}. {{.Summary}}</p>{{end}}
+{{with .Usage}}{{if or .InputTokens .OutputTokens .Cost}}<p>Токены {{.InputTokens}} на входе, {{.OutputTokens}} на выходе{{with .Cost}} · стоимость {{.}} ₽{{end}}</p>{{end}}{{end}}
+<ul>{{range .Events}}<li>{{.Component}} · {{.Result}} · {{.Reason}} · {{.DurationMS}} мс</li>{{end}}</ul>
+</details>
+</article>
+{{end}}
+<form class="integration-form" method="post" action="/pilot">
+<input type="hidden" name="id" value="{{.ID}}">
+<input type="hidden" name="request" value="{{.RequestID}}">
+<input type="hidden" name="version" value="{{.Version}}">
+{{if .Version}}<p>Источник данных {{if eq .Source "fixture"}}тестовый каталог{{else}}YCLIENTS{{end}}</p>{{else}}
+<label>Источник данных <select name="source"><option value="fixture">Тестовый каталог</option><option value="yclients">YCLIENTS</option></select></label>{{end}}
+<label>Сообщение <textarea name="message" rows="3" maxlength="1600" required></textarea></label>
+<button type="submit">Получить черновик ответа</button>
+</form>
+</main>
+</body></html>
+

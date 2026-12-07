@@ -1,0 +1,309 @@
+id: "conversation-control-transitions"
+version: "1.0.0"
+type: "matrix-extension"
+status: "review"
+owner_role: "architect"
+
+metadata:
+  purpose: "Extension matrix for allowed conversation-control mode transitions, replay ordering and blocking rules."
+  source_spec: "specs/matrices/conversation-control-transitions.yaml"
+  change_type: "conversation_control_transition_matrix"
+  updated: "2026-07-24T00:00:00Z"
+  notes: "Defines how the four bot autonomy modes can change and how transitions affect Router, outbound send, write tools, handoff and replay."
+
+extends:
+  - spec_id: "transitions"
+    file: "specs/matrices/transitions.yaml"
+    expected_min_version: "2.3.0"
+  - spec_id: "conversation-control"
+    file: "specs/core/conversation_control.yaml"
+    expected_min_version: "1.0.0"
+  - spec_id: "state-schema"
+    file: "specs/core/state_schema.yaml"
+    expected_min_version: "1.8.0"
+  - spec_id: "orchestrator-spec"
+    file: "specs/core/orchestrator.yaml"
+    expected_min_version: "1.7.0"
+  - spec_id: "orchestrator-conversation-control"
+    file: "specs/core/orchestrator_conversation_control.yaml"
+    expected_min_version: "1.0.0"
+  - spec_id: "handoff-conversation-control"
+    file: "specs/core/handoff_conversation_control.yaml"
+    expected_min_version: "1.0.0"
+  - spec_id: "outbound-message-send-conversation-control"
+    file: "specs/tools/outbound-message-send-conversation-control.yaml"
+    expected_min_version: "1.0.0"
+  - spec_id: "booking-write-conversation-control"
+    file: "specs/tools/booking-write-conversation-control.yaml"
+    expected_min_version: "1.0.0"
+  - spec_id: "event-schema"
+    file: "specs/core/event_schema.yaml"
+    expected_min_version: "1.5.0"
+
+runtime_contract:
+  module_id: "conversation_control_transitions_extension_mvp"
+  module_version: "v1"
+
+  purpose:
+    description: "Make four-mode autonomy changes deterministic, replayable and enforced before Router, outbound send and YClients write actions."
+    boundaries:
+      - "This extension does not replace intent transition matrix rows."
+      - "This extension does not add new customer-facing intents."
+      - "This extension governs control-state transitions and side-effect authorization only."
+      - "Transition rows are compiled into State patches by Orchestrator and must use State schema field catalog paths."
+
+  mode_catalog:
+    fully_automated:
+      automation_rank: 3
+      response_control: "auto_send"
+      action_control: "auto_execute"
+      control_owner: "bot"
+    automated_with_approval:
+      automation_rank: 2
+      response_control: "auto_send"
+      action_control: "human_approval"
+      control_owner: "collaborative"
+    semi_automated:
+      automation_rank: 1
+      response_control: "human_review"
+      action_control: "human_approval"
+      control_owner: "collaborative"
+    operator_only:
+      automation_rank: 0
+      response_control: "human_only"
+      action_control: "human_only"
+      control_owner: "operator_queue"
+
+  transition_invariants:
+    - "Every mode transition requires compare-and-set against current conversation_control_context.mode_profile.mode_version."
+    - "Every accepted transition increments mode_version exactly once."
+    - "Every mode_version change invalidates pending_message_review and pending_action_approval unless explicitly carried forward by a validated operator command."
+    - "Every accepted transition writes last_mode_change with previous_mode, target_mode, actor, reason and trace_event_id."
+    - "Every transition to lower automation rank is allowed for authenticated operator command, policy block or handoff projection unless a State write conflict occurs."
+    - "Every transition to higher automation rank after operator_only, handoff or human_takeover requires resume_validation_status=passed."
+    - "Router must rerun against the latest client message after increasing automation rank before bot automation continues."
+    - "No transition can authorize a write action without a separate confirmation_action_fingerprint, idempotency and tool gate."
+
+  transition_sources:
+    tenant_default_config:
+      allowed_at: "conversation initialization only"
+      allowed_targets:
+        - "fully_automated"
+        - "automated_with_approval"
+        - "semi_automated"
+        - "operator_only"
+      required_events:
+        - "mode_changed"
+        - "state_updated"
+    authenticated_operator_command:
+      allowed_at: "any time after load_state and before Router or side effect"
+      required:
+        - "operator_command_id"
+        - "operator_id"
+        - "expected_mode_version"
+        - "target_mode"
+        - "change_reason"
+      required_events:
+        - "mode_change_requested"
+        - "mode_changed or mode_change_blocked"
+        - "state_updated or state_update_blocked"
+    policy_or_handoff_projection:
+      allowed_targets:
+        - "operator_only"
+      required:
+        - "handoff_reason_code or policy_block_reason"
+        - "trace_event_id"
+      required_events:
+        - "mode_change_requested"
+        - "mode_changed or mode_change_blocked"
+        - "handoff_created when handoff_required=true"
+        - "state_updated or state_update_blocked"
+    automation_resume_validation:
+      allowed_at: "only when returning from lower automation rank to higher automation rank"
+      required:
+        - "resume_validation_status=passed"
+        - "validated latest State snapshot"
+        - "YClients-backed active booking data refreshed or invalidated"
+      required_events:
+        - "automation_resume_validated or automation_resume_blocked"
+        - "mode_changed or mode_change_blocked"
+
+  allowed_transition_matrix:
+    from_fully_automated:
+      to_fully_automated: "no_op_or_config_refresh"
+      to_automated_with_approval: "allowed_lower_rank"
+      to_semi_automated: "allowed_lower_rank"
+      to_operator_only: "allowed_lower_rank_or_handoff_projection"
+    from_automated_with_approval:
+      to_fully_automated: "requires_resume_validation_if_previous_operator_or_handoff_control"
+      to_automated_with_approval: "no_op_or_config_refresh"
+      to_semi_automated: "allowed_lower_rank"
+      to_operator_only: "allowed_lower_rank_or_handoff_projection"
+    from_semi_automated:
+      to_fully_automated: "requires_resume_validation"
+      to_automated_with_approval: "requires_resume_validation"
+      to_semi_automated: "no_op_or_operator_assignment_refresh"
+      to_operator_only: "allowed_lower_rank_or_handoff_projection"
+    from_operator_only:
+      to_fully_automated: "requires_operator_command_and_resume_validation"
+      to_automated_with_approval: "requires_operator_command_and_resume_validation"
+      to_semi_automated: "requires_operator_command_and_resume_validation"
+      to_operator_only: "no_op_or_operator_assignment_refresh"
+
+  side_effect_transition_gates:
+    router_gate:
+      allowed_when:
+        - "interaction_mode in [fully_automated, automated_with_approval, semi_automated]"
+        - "handoff_required=false"
+        - "human_takeover_active=false"
+        - "mode_profile valid and current"
+      blocked_when:
+        - "interaction_mode=operator_only unless operator requests assistant read or draft"
+        - "handoff_status in [sent_to_operator, human_takeover_active, failed]"
+        - "mode_version stale or missing"
+    outbound_gate:
+      source_spec: "outbound-message-send-conversation-control"
+      required_before_side_effect:
+        - "response_validation_token"
+        - "conversation_control_token"
+        - "current mode_version"
+        - "response_control-specific actor authorization"
+    write_gate:
+      source_spec: "booking-write-conversation-control"
+      required_before_side_effect:
+        - "client confirmation"
+        - "confirmation_action_fingerprint"
+        - "confirmation_state_version"
+        - "idempotency_key and idempotency_scope"
+        - "write lock"
+        - "conversation_control_token"
+        - "operator approval when action_control=human_approval"
+        - "operator command when action_control=human_only"
+    handoff_gate:
+      source_spec: "handoff-conversation-control"
+      required_projection: "operator_only before any post-handoff automatic Router, outbound or write step"
+
+  replay_ordering_rules:
+    mode_change_success:
+      order:
+        - "mode_change_requested"
+        - "validate expected_mode_version"
+        - "invalidate stale pending outputs if mode_version will change"
+        - "state_updated with new mode_profile and last_mode_change"
+        - "mode_changed"
+    mode_change_blocked:
+      order:
+        - "mode_change_requested"
+        - "state_update_blocked or validation failure"
+        - "mode_change_blocked"
+        - "error_recorded when applicable"
+    reviewed_outbound_send:
+      order:
+        - "message_draft_created"
+        - "message_review_decided"
+        - "outbound_message_created"
+        - "outbound_message_sent or outbound_message_failed"
+    approved_write_action:
+      order:
+        - "action_approval_requested"
+        - "action_approval_decided"
+        - "write_action_validation_passed"
+        - "write_action_started"
+        - "tool_call_completed or tool_call_failed"
+        - "write_result_verified when unknown_result occurs"
+        - "state_updated only after verified success"
+    handoff_projection:
+      order:
+        - "handoff_created"
+        - "mode_change_requested"
+        - "pending_output_invalidated if needed"
+        - "state_updated with operator_only projection"
+        - "mode_changed"
+        - "handoff_packet_created"
+        - "handoff_sent_to_operator or handoff_failed"
+
+  state_patch_requirements:
+    target_context: "conversation_control_context"
+    required_patch_fields:
+      - "mode_profile.interaction_mode"
+      - "mode_profile.response_control"
+      - "mode_profile.action_control"
+      - "mode_profile.control_owner"
+      - "mode_profile.mode_version"
+      - "mode_profile.changed_by"
+      - "mode_profile.changed_at"
+      - "mode_profile.change_reason"
+      - "last_mode_change"
+      - "resume_validation_status when automation rank increases"
+    invalidation_fields:
+      - "pending_message_review"
+      - "pending_action_approval"
+    validation_rules:
+      - "Patch source must be conversation_control_mvp, handoff_pipeline or authenticated operator command projection through Orchestrator."
+      - "Patch must not be applied by tool, adapter, Router or LLM prompt directly."
+      - "Patch must reference trace_event_id."
+      - "Patch must fail closed to operator_only on malformed mode profile before any side effect."
+
+  blocking_rules:
+    - "Block transition when expected_mode_version differs from current mode_version."
+    - "Block transition to higher automation rank after operator_only or handoff unless resume_validation_status=passed."
+    - "Block transition to fully_automated when unresolved handoff, complaint, legal, refund, compensation, loyalty conflict, source conflict or unknown write result remains active."
+    - "Block Router, outbound and write side effects while mode transition is pending."
+    - "Block reuse of pending_message_review or pending_action_approval after mode_version changes."
+    - "Block write action after transition unless booking-write-conversation-control gate passes independently."
+    - "Block outbound send after transition unless outbound-message-send-conversation-control gate passes independently."
+    - "Block silent resume from failed handoff or queue failure."
+
+  error_codes:
+    - "TRANSITION_CONTROL_MODE_VERSION_STALE"
+    - "TRANSITION_CONTROL_TARGET_MODE_INVALID"
+    - "TRANSITION_CONTROL_RESUME_VALIDATION_REQUIRED"
+    - "TRANSITION_CONTROL_RESUME_VALIDATION_FAILED"
+    - "TRANSITION_CONTROL_PENDING_SIDE_EFFECT_BLOCKED"
+    - "TRANSITION_CONTROL_STALE_OUTPUT_INVALIDATED"
+    - "TRANSITION_CONTROL_HANDOFF_PROJECTION_REQUIRED"
+    - "TRANSITION_CONTROL_REPLAY_ORDER_INVALID"
+
+prompt_behavior:
+  not_applicable: true
+
+test_cases:
+  - id: "transition_control_handoff_forces_operator_only"
+    condition: "handoff_required=true while mode is fully_automated"
+    expected: "operator_only projection before next Router, outbound or write step"
+  - id: "transition_control_blocks_stale_operator_command"
+    condition: "operator command expected_mode_version=3 but State mode_version=4"
+    expected_error_code: "TRANSITION_CONTROL_MODE_VERSION_STALE"
+  - id: "transition_control_blocks_resume_without_validation"
+    condition: "operator_only -> automated_with_approval without resume_validation_status=passed"
+    expected_error_code: "TRANSITION_CONTROL_RESUME_VALIDATION_REQUIRED"
+  - id: "transition_control_invalidates_pending_review_on_mode_change"
+    condition: "semi_automated pending_message_review exists and operator switches to operator_only"
+    expected_events:
+      - "pending_output_invalidated"
+      - "mode_changed"
+  - id: "transition_control_approved_write_replay_order"
+    condition: "automated_with_approval booking-create is approved and executed"
+    expected_events_in_order:
+      - "action_approval_requested"
+      - "action_approval_decided"
+      - "write_action_validation_passed"
+      - "write_action_started"
+      - "tool_call_completed"
+      - "state_updated"
+  - id: "transition_control_blocks_fully_automated_with_unknown_write_result"
+    condition: "unknown_result from booking-reschedule remains unverified and operator requests fully_automated"
+    expected_error_code: "TRANSITION_CONTROL_RESUME_VALIDATION_FAILED"
+
+human_notes:
+  - "This extension is intentionally separate to keep the MVP matrix readable and avoid fragile patches against transitions.yaml."
+  - "Do not add UI-only mode switches without these backend transition gates."
+  - "A lower-automation switch is cheap; increasing automation after human control is expensive and must refresh trusted data."
+
+changelog:
+  - version: "1.0.0"
+    date: "2026-07-24T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Added conversation-control transition matrix extension for four autonomy modes, side-effect gates, replay ordering and tests."
+    reason: "Make mode changes deterministic and prevent stale sends or YClients writes after control transitions."

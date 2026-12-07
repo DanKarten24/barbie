@@ -1,0 +1,279 @@
+id: booking-create
+version: 1.6.0
+type: tool
+status: review
+owner_role: developer
+metadata:
+  created: '2026-05-28T22:30:00Z'
+  updated: '2026-09-02T00:00:00Z'
+  author: prompt-engineer
+  purpose: Создать новую запись в YClients после явного подтверждения конкретного слота.
+  related_specs:
+  - adapter-spec
+  - confirmation-step
+  - slot-search
+  - appointment-lookup
+  change_type: sequential_multi_staff_autonomous_booking
+runtime_contract:
+  tool_id: yclients.booking_create
+  tool_version: v3
+  operation_type: write
+  access_mode: write
+  provider:
+    name: YClients
+    adapter_used: yclients_adapter
+  purpose:
+    description: Создать новую запись в YClients после явного подтверждения конкретного слота.
+    boundaries:
+    - Creates one appointment only.
+    - May create one validated component of an Orchestrator-managed sequential package.
+    - Does not orchestrate a package or create multiple real appointments in one call.
+    - Does not select service, slot, branch or master.
+    - Does not apply loyalty writes, refunds or manual discounts.
+    - Does not update State directly.
+  ownership:
+    used_by:
+    - intent_booking_create
+    - shared.confirmation_step
+    - orchestrator
+    data_authority_role: YClients response is authoritative for creation success and appointment_id
+    tenant_scope: tenant_id is required and provider configuration is resolved only from tenant config
+  inputs:
+    required:
+      tenant_id: string
+      client_phone: string
+      final_service_id: string
+      branch_id: string
+      master_id: string
+      datetime_start: datetime
+      selected_slot_id: string
+      confirmation_token: string
+      confirmation_action_fingerprint: string
+      confirmation_state_version: string
+      idempotency_key: string
+      idempotency_scope: string
+    optional:
+      client_id_yclients: string | null
+      client_name: string | null
+      service_parameters: object | null
+      welcome_eligibility_status: string | null
+      welcome_service_id: string | null
+      promo_applicability_status: string | null
+      promo_code: string | null
+      comment: string | null
+      package_component_context: object | null
+    system:
+      conversation_id: string
+      trace_id: string
+      tool_call_id: string
+      requester_module: string
+      request_timestamp: datetime
+  adapter_boundary:
+    adapter_id: yclients_adapter
+    adapter_method: yclients.create_booking
+    request_mapping_owner: adapter
+    response_mapping_owner: adapter
+    tool_validation_owner: tool
+    normalized_payload: internal_booking_create_result
+    required_correlation_fields:
+    - tenant_id
+    - conversation_id
+    - trace_id
+    - tool_call_id
+    - external_request_id
+    - external_response_id
+    - raw_response_ref
+  validation:
+    input_rules:
+    - All IDs use internal canonical format.
+    - selected_slot_id comes from a fresh YClients Slot search.
+    - selected_slot_id must represent exactly one bot-bookable appointment or one validated component slot from a confirmed sequential package; a package container is never a selected_slot_id.
+    - Different staff elsewhere in the same sequential package is not a rejection reason for this atomic component call.
+    - For standalone create, confirmation_token matches the current standalone action summary and confirmation_action_fingerprint equals the canonical create payload fingerprint.
+    - For package component create, package_component_context must bind parent_package_fingerprint, component_index, component_count and component slot identity to the one client-confirmed package; confirmation_action_fingerprint must be the deterministic component fingerprint derived from that parent package.
+    - For standalone create, confirmation_state_version equals current state_version.
+    - For package component create, confirmation_state_version equals the validated parent package execution base state_version; Orchestrator must keep package business State unchanged between component writes as required by the sequential-booking-package contract.
+    - idempotency_key is present and unique.
+    - Standalone idempotency_scope matches tenant_id + conversation_id + booking-create + selected_slot_id + confirmation_action_fingerprint.
+    - Package component idempotency_scope additionally binds parent_package_fingerprint + component_index so replay cannot duplicate an already created component.
+    - If welcome applies, final_service_id equals verified welcome_service_id.
+    preconditions:
+    - Booking intent validation passed.
+    - Client identity, service, slot, branch, master and time are confirmed.
+    - Selected slot or package component is currently validated as bot-bookable.
+    - No active handoff or human takeover.
+  outputs:
+    statuses:
+    - success
+    - conflict
+    - unknown_result
+    - failed
+    payload:
+      appointment_id: string | null
+      appointment_status: string | null
+      branch_id: string | null
+      service_id: string | null
+      master_id: string | null
+      datetime_start: datetime | null
+      datetime_end: datetime | null
+      client_id_yclients: string | null
+      provider_response_meta: object
+      raw_response_ref: string | null
+    normalization_rules:
+    - Normalize successful response to internal appointment schema.
+    - Empty or incomplete provider response is unknown_result, never success.
+  execution:
+    confirmation_required: true
+    side_effects:
+    - creates_real_appointment
+    idempotency:
+      required: true
+      key_fields:
+      - idempotency_key
+      rule: same key returns the original result and never creates a duplicate
+    timeout:
+      target: 10s
+      hard_limit: 20s
+    retry_policy:
+      max_attempts: 0
+      rule: never auto-retry after timeout or unknown result before appointment verification
+    rate_limit_rule: Use per-tenant throttling and a write-action concurrency lock.
+    conflict_handling_rule: On timeout or unknown result, run appointment-lookup using the idempotency context. Handoff if
+      state cannot be verified.
+    write_safety:
+      lock_key_fields:
+      - tenant_id
+      - client_phone
+      - selected_slot_id
+      idempotency_scope_fields:
+      - tenant_id
+      - conversation_id
+      - write_action_type
+      - selected_slot_id
+      - confirmation_action_fingerprint
+      - package_component_context.parent_package_fingerprint when present
+      - package_component_context.component_index when present
+      unknown_result_verification:
+        required: true
+        tool: appointment-lookup
+        success_condition: "appointment with same client, service, branch, master, datetime and idempotency context exists"
+        failure_error_code: WRITE_UNKNOWN_RESULT
+        failure_path: controlled_handoff
+  safety:
+    applied_policy_groups:
+    - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+    - POLICY_WRITE_ACTION_CONFIRMATION
+    - POLICY_WRITE_ACTION_IDEMPOTENCY
+    - POLICY_WRITE_ACTION_VERIFY_UNKNOWN_RESULT
+    - POLICY_WELCOME_ELIGIBILITY_REQUIRED
+    - POLICY_CONTROLLED_HANDOFF_REQUIRED
+    forbidden_actions:
+    - Do not create without explicit confirmation.
+    - Do not create on an unverified or expired slot.
+    - Do not change final_service_id, price, welcome condition or selected slot inside the tool.
+    - Do not send provider output directly to the client.
+    handoff_conditions:
+    - Unknown result after verification.
+    - Provider conflict cannot be resolved safely.
+    - Welcome or promo data conflicts with verified inputs.
+  error_codes:
+    WRITE_INPUT_INVALID: fix_input
+    WRITE_PRECONDITION_FAILED: return_to_validation
+    WRITE_CONFIRMATION_REQUIRED: return_to_confirmation_step
+    WRITE_IDEMPOTENCY_REQUIRED: generate_idempotency_key
+    WRITE_PROVIDER_FAILED: verify_state_or_handoff
+    WRITE_TIMEOUT_UNKNOWN_RESULT: verify_with_appointment_lookup
+    WRITE_CONTRACT_MISMATCH: block_and_alert
+    WRITE_CONFIRMATION_FINGERPRINT_MISMATCH: return_to_confirmation_step
+    WRITE_CONFIRMATION_EXPIRED: return_to_confirmation_step
+    WRITE_IDEMPOTENCY_SCOPE_INVALID: block_and_alert
+    WRITE_UNKNOWN_RESULT: verify_with_appointment_lookup_or_handoff
+    BOOKING_SLOT_UNAVAILABLE: return_to_slot_search
+    BOOKING_ALREADY_CREATED: return_existing_appointment_as_success
+    BOOKING_PACKAGE_UNSUPPORTED: controlled_handoff
+  event_log_impact:
+    required_events:
+    - write_action_validation_passed
+    - write_action_started
+    - tool_call_completed
+    - tool_call_failed
+    - write_result_verified
+    - handoff_created
+    - state_updated
+    rules:
+    - tool_call_completed is emitted only after provider response is mapped to terminal tool result.
+    - tool_call_failed is emitted on provider error, timeout, adapter error or contract mismatch.
+    - write_result_verified is emitted after unknown_result verification through appointment-lookup.
+    - handoff_created is emitted when write result cannot be safely verified.
+    - state_updated is emitted only after verified success or verified idempotent success.
+    - For an in-flight sequential package component, Orchestrator may defer State projection until package terminal status so parent confirmation_state_version remains stable; component result remains replayable through tool and verification events.
+  observability:
+    logging_fields:
+    - tenant_id
+    - requester_module
+    - idempotency_key_hash
+    - selected_slot_id
+    - service_id
+    - branch_id
+    - master_id
+    - confirmation_token_hash
+    - output_status
+    - appointment_id
+    - latency_ms
+    - error_code
+    - parent_package_fingerprint_hash when package component
+    - package_component_index when package component
+    correlation_fields:
+    - conversation_id
+    - trace_id
+    - tool_call_id
+    - external_request_id
+    - external_response_id
+    pii_rule: log only masked or hashed personal identifiers
+prompt_behavior:
+  not_applicable: true
+  rule: Tool never forms client-facing text and never receives raw model reasoning.
+test_cases:
+- id: create_success
+  input: confirmed fresh slot and unique key
+  expected: success with appointment_id
+- id: create_without_confirmation
+  input: missing confirmation_token
+  expected: WRITE_CONFIRMATION_REQUIRED
+- id: create_timeout
+  input: provider timeout
+  expected: unknown_result and appointment verification, no auto-retry
+- id: create_accepts_validated_package_component
+  input: one fresh component slot with valid package_component_context and deterministic component idempotency scope
+  expected: normal single-appointment create flow
+- id: create_rejects_package_container
+  input: whole sequential package passed as one selected_slot_id
+  expected: BOOKING_PACKAGE_UNSUPPORTED
+human_notes:
+- This is a high-risk write tool and must be called only by Orchestrator.
+- Exact provider fields must be aligned with the real YClients API.
+changelog:
+- version: 1.6.0
+  date: '2026-09-02T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Allowed booking-create to execute one validated component of a confirmed sequential package while keeping one call equal to one real appointment."
+  reason: "Support autonomous multi-staff package execution without moving orchestration, fallback or package state decisions into the write tool."
+- version: 1.5.0
+  date: '2026-07-08T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Explicitly blocked operator-assisted sequential packages from booking-create."
+  reason: "Keep booking-create scoped to one appointment while sequential multi-staff packages are handled by controlled handoff in MVP."
+- version: 1.2.0
+  date: '2026-06-18T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'Version bump 1.1.0 → 1.2.0: KISS v2.1 refactor applied.'
+  reason: Align versioning across all tool specs after KISS v2.1 patch.
+- version: 1.1.0
+  date: '2026-06-15T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: short operation contract, unified statuses and errors, separated tests and notes.'
+  reason: Reduce code surface without removing validation, safety, idempotency, logging or replay.

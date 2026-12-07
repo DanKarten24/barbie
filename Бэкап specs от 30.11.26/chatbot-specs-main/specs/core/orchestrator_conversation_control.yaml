@@ -1,0 +1,350 @@
+id: "orchestrator-conversation-control"
+version: "1.2.0"
+type: "core-extension"
+status: "review"
+owner_role: "architect"
+
+metadata:
+  purpose: "Extension contract that binds conversation-control to Orchestrator execution without rewriting the base Orchestrator spec."
+  source_spec: "specs/core/orchestrator_conversation_control.yaml"
+  change_type: "client_inbound_freshness_token_binding"
+  updated: "2026-09-17T00:00:00Z"
+  notes: "Binds Orchestrator conversation-control authorization to processing_pass_id and source client inbound revision and wires final freshness checks before outbound and booking-write side effects."
+
+extends:
+  - spec_id: "orchestrator-spec"
+    file: "specs/core/orchestrator.yaml"
+    expected_min_version: "1.8.0"
+  - spec_id: "conversation-control"
+    file: "specs/core/conversation_control.yaml"
+    expected_min_version: "1.1.0"
+  - spec_id: "state-schema"
+    file: "specs/core/state_schema.yaml"
+    expected_min_version: "1.8.0"
+  - spec_id: "event-schema"
+    file: "specs/core/event_schema.yaml"
+    expected_min_version: "1.6.0"
+
+runtime_contract:
+  module_id: "orchestrator_conversation_control_extension_mvp"
+  module_version: "v3"
+
+  purpose:
+    description: "Add conversation-control gates to the existing Orchestrator pipeline before Router, outbound send and YClients write side effects."
+    boundaries:
+      - "This extension does not replace the base Orchestrator spec."
+      - "This extension does not add intent-specific business logic."
+      - "This extension does not bypass client confirmation, idempotency, locks, tool validation, handoff or Event log."
+      - "Read tools remain callable without operator approval when allowed by the active mode and handoff state."
+      - "Write tools remain blocked unless both client confirmation and conversation-control authorization are valid."
+
+  inputs_extension:
+    optional:
+      - "operator_command"
+      - "ingest_processing_directive"
+      - "recent_conversation_messages"
+      - "conversation_history_cursor"
+      - "processing_pass_context"
+      - "current_client_inbound_revision"
+    operator_command_required_when:
+      - "Operator changes interaction mode."
+      - "Operator approves or rejects a pending message review."
+      - "Operator approves or rejects a pending YClients write action."
+      - "Operator sends an operator-authored message in human_review or human_only response control."
+      - "Operator resolves handoff or requests return to automated operation."
+
+  required_state_read_extension:
+    - "conversation_control_context.mode_profile"
+    - "conversation_control_context.active_operator_id when control_owner is operator_queue or collaborative"
+    - "conversation_control_context.pending_message_review when response_control=human_review"
+    - "conversation_control_context.pending_action_approval when action_control=human_approval"
+    - "conversation_control_context.resume_validation_status when automation rank increases after operator control or handoff"
+
+  allowed_state_patch_sources_extension:
+    - "conversation_control"
+
+  pipeline_extension:
+    insertion_points:
+      - before_step: "load_state"
+        add_step: "stop_record_only_non_bot_outbound_before_automation"
+      - after_step: "load_state"
+        add_step: "validate_conversation_control_context"
+      - before_step: "call_router_if_mode_allows_automation"
+        add_step: "process_operator_command_if_present"
+      - before_step: "call_router_if_mode_allows_automation"
+        add_step: "apply_interaction_mode_gate"
+      - before_step: "call_router_if_mode_allows_automation"
+        add_step: "resolve_explicit_reply_and_recent_outbound_turn"
+      - before_step: "validate_client_head_before_write"
+        add_step: "bind_write_authorization_to_processing_pass"
+      - before_step: "call_tools"
+        add_step: "validate_action_control_before_write"
+      - before_step: "render_response"
+        add_step: "apply_response_control_gate"
+      - before_step: "send_queue_review_or_handoff"
+        add_step: "revalidate_pending_output_against_conversation_head"
+      - before_step: "validate_client_head_before_outbound_side_effect"
+        add_step: "bind_outbound_authorization_to_processing_pass"
+      - before_step: "send_queue_review_or_handoff"
+        add_step: "issue_or_validate_conversation_control_token"
+    ordering_rule: "Record-only outbound handling runs before State-dependent automation; conversation-control validation and client-head binding then run before any automatic Router call, outbound send or YClients write side effect."
+    canonical_step_alignment_rule: "Every before_step/after_step value must exactly match a step name in orchestrator-spec.runtime_contract.pipeline; if the base pipeline renames a step, this extension must be updated in the same change."
+
+  non_bot_outbound_wiring_contract:
+    rules:
+      - "processing_directive=record_only relies on the canonical ingress/event-log observation, prevents duplicate message events and stops before Router, modules, business tools, handoff and mode transition."
+      - "A later client inbound may use provider-supplied explicit reply context or a bounded recent outbound turn regardless of whether the outbound was sent by an operator, AssistBot or another service."
+      - "Resolved outbound context is transient and must not create a new State context or pre-classified service-message memory."
+      - "Pass explicit_reply_context and recent_outbound_turn to Router; pass Router relation-context references to the target module when its contract accepts them."
+      - "Non-bot outbound text is conversational context only; current business facts and write eligibility still come from normal trusted reads and write-safety contracts."
+      - "A non-bot outbound never changes interaction mode by itself."
+      - "Before client-facing send, any bot output created before a newer non-bot outbound must be revalidated against the latest conversation head and invalidated if that outbound superseded the answer."
+      - "Do not invalidate client confirmation or action approval solely from message observation; use existing canonical action fingerprint/state rules."
+
+  client_inbound_freshness_wiring_contract:
+    source: "orchestrator-spec.processing_pass_freshness_contract"
+    rules:
+      - "Every pending_message_review and pending_action_approval created by conversation-control carries source_message_id, source_client_inbound_revision and processing_pass_id from the producing pass."
+      - "A newer accepted client inbound supersedes those pending objects before send/write regardless of unchanged source_state_version or source_mode_version."
+      - "Conversation-control token issuance copies processing_pass_id, source_message_id and source_client_inbound_revision and never invents or refreshes them from State."
+      - "Token validation at a side-effect wrapper compares source_client_inbound_revision to the canonical messaging-store current revision."
+      - "Operator approval or reviewed draft cannot restore authority to a stale processing pass; rerun/revalidate from the current client head first."
+      - "If the authoritative client head is unavailable, no send or write token may authorize a side effect."
+
+  interaction_mode_gate:
+    fully_automated:
+      router_allowed: true
+      bot_module_execution_allowed: true
+      bot_outbound_allowed: true
+      bot_write_allowed_after_client_confirmation: true
+    automated_with_approval:
+      router_allowed: true
+      bot_module_execution_allowed: true
+      bot_outbound_allowed: true
+      bot_write_allowed_after_client_confirmation: false
+      write_requires_operator_approval: true
+    semi_automated:
+      router_allowed: true
+      bot_module_execution_allowed: true
+      bot_outbound_allowed: false
+      bot_draft_allowed: true
+      write_requires_operator_approval: true
+    operator_only:
+      router_allowed: false
+      bot_module_execution_allowed: false
+      bot_outbound_allowed: false
+      bot_write_allowed_after_client_confirmation: false
+      operator_command_required: true
+      allowed_assistant_actions:
+        - "request_assistant_read"
+        - "request_assistant_draft"
+
+  operator_command_policy:
+    required_fields:
+      - "operator_command_id"
+      - "operator_id"
+      - "command_type"
+      - "expected_mode_version"
+      - "issued_at"
+    validation:
+      - "operator_id must be authenticated and authorized for tenant and conversation."
+      - "operator_command_id must be idempotent."
+      - "expected_mode_version must equal conversation_control_context.mode_profile.mode_version."
+      - "command_type must be allowed by the current mode, handoff state and pending object status."
+    stale_command_result: "block_without_state_mutation_or_side_effect"
+    duplicate_command_result: "return_recorded_result_without_repeating_side_effect"
+
+  response_control_policy:
+    auto_send:
+      rule: "Validated bot response may proceed to outbound-message-send after response validation and a current conversation_control_token."
+    human_review:
+      rule: "Bot output becomes pending_message_review bound to source_message_id, source_client_inbound_revision and processing_pass_id; Orchestrator must not send it until operator decision is valid for current mode_version and current client head."
+      allowed_operator_decisions:
+        - "send_unchanged"
+        - "send_edited"
+        - "replace"
+        - "reject"
+        - "take_over"
+    human_only:
+      rule: "Only authenticated operator-authored messages may be sent; bot output may be used only as a draft if explicitly requested by operator."
+
+  action_control_policy:
+    auto_execute:
+      rule: "Write tool may run only after all existing write_action_policy checks and valid conversation_control_token."
+    human_approval:
+      rule: "Write action pauses after client confirmation and canonical action fingerprint; operator approval is required before lock acquisition and tool execution."
+      approval_scope: "one approval_request_id + one confirmation_action_fingerprint + one mode_version + one source_client_inbound_revision + one write attempt"
+      material_change_invalidates_approval:
+        - "service"
+        - "branch"
+        - "master"
+        - "date"
+        - "time"
+        - "selected_slot"
+        - "appointment"
+        - "price"
+        - "welcome condition"
+        - "action type"
+    human_only:
+      rule: "Bot cannot initiate write tools; write tools may run only from authenticated operator command and still require client confirmation, idempotency, lock and verification."
+
+  conversation_control_token_policy:
+    issuer: "orchestrator_conversation_control_extension_mvp"
+    required_for:
+      - "outbound-message-send"
+      - "booking-create"
+      - "booking-reschedule"
+      - "booking-cancel"
+    required_claims:
+      - "conversation_id"
+      - "tenant_id"
+      - "interaction_mode"
+      - "mode_version"
+      - "response_control"
+      - "action_control"
+      - "actor_type"
+      - "authorization_scope"
+      - "processing_pass_id"
+      - "source_message_id"
+      - "source_client_inbound_revision"
+      - "issued_at"
+      - "expires_at"
+    validation:
+      - "Token mode_version must equal current State mode_version at side-effect time."
+      - "Token authorization_scope must match the exact outbound message or write action."
+      - "Write-action token must be single-use."
+      - "Outbound-send token must be bound to the final validated text or operator decision."
+      - "Token source_client_inbound_revision must equal authoritative current client_inbound_revision immediately before the target side-effect wrapper linearizes send/write."
+      - "Head lookup failure blocks token use; state_version is not a substitute for client-head freshness."
+
+  handoff_integration:
+    rules:
+      - "When handoff_required=true, Orchestrator applies operator_only projection before any further automatic send or tool call."
+      - "Manual operator_only switch does not create handoff without a handoff reason."
+      - "Returning from handoff requires explicit operator command and target_mode."
+      - "Increasing automation after operator_only or handoff requires resume validation and fresh YClients-backed data for active booking context."
+      - "Failed resume validation keeps the current mode and blocks automation."
+
+  event_requirements_extension:
+    required_events:
+      - "mode_change_requested"
+      - "mode_changed or mode_change_blocked"
+      - "message_draft_created when response_control=human_review"
+      - "message_review_decided when operator acts on pending_message_review"
+      - "action_approval_requested when action_control=human_approval and write action is ready"
+      - "action_approval_decided when operator acts on pending_action_approval"
+      - "operator_message_sent when final text is operator-authored"
+      - "operator_command_rejected when operator command validation fails"
+      - "external_outbound_observed when provider-visible non-bot outbound is recorded"
+      - "router_decision_created includes relation_context_source and referenced_outbound_message_ids when Router used outbound context"
+      - "pending_output_invalidated when stale draft or stale approval is cleared, including supersession by a newer accepted client inbound"
+      - "automation_resume_validated or automation_resume_blocked when automation rank increases after operator control"
+    fallback_rule: "If the base Event schema has not yet enumerated these event types, runtime must still log an error_recorded event with the corresponding ORCHESTRATOR_CONTROL_* error code and block the side effect."
+
+  blocking_rules:
+    - "Block pipeline when conversation_control_context.mode_profile is missing, malformed or mismatched with conversation-control canonical modes."
+    - "Block Router and automatic module execution when interaction_mode=operator_only."
+    - "Block bot outbound when response_control=human_review or human_only."
+    - "Block write action when action_control=human_approval and valid operator approval is missing."
+    - "Block bot-initiated write when action_control=human_only."
+    - "Block every side effect when expected_mode_version or token mode_version is stale."
+    - "Block action approval reuse after consumption, mode change, TTL expiry or material action fingerprint change."
+    - "Block automatic resume from handoff without explicit operator command and passed resume validation."
+    - "Block Router and business tools for processing_directive=record_only."
+    - "Block an unsent bot response or draft created before a newer non-bot outbound until conversation-head revalidation completes."
+    - "Block explicit reply context that cannot be resolved inside the same tenant conversation; fall back to normal recent-context/clarification handling instead of fabricating the relation."
+    - "Block token issuance/use for draft, outbound or write when source_client_inbound_revision is older than authoritative current client_inbound_revision."
+    - "Block side-effect token use when authoritative current client head cannot be read."
+
+  error_codes:
+    - "ORCHESTRATOR_CONTROL_CONTEXT_INVALID"
+    - "ORCHESTRATOR_CONTROL_MODE_VERSION_STALE"
+    - "ORCHESTRATOR_CONTROL_OPERATOR_COMMAND_INVALID"
+    - "ORCHESTRATOR_CONTROL_OPERATOR_UNAUTHORIZED"
+    - "ORCHESTRATOR_CONTROL_OPERATOR_ONLY_BLOCK"
+    - "ORCHESTRATOR_CONTROL_MESSAGE_REVIEW_REQUIRED"
+    - "ORCHESTRATOR_CONTROL_ACTION_APPROVAL_REQUIRED"
+    - "ORCHESTRATOR_CONTROL_ACTION_APPROVAL_STALE"
+    - "ORCHESTRATOR_CONTROL_TOKEN_INVALID"
+    - "ORCHESTRATOR_CONTROL_RESUME_VALIDATION_FAILED"
+    - "ORCHESTRATOR_CONTROL_EVENT_LOG_REQUIRED"
+    - "ORCHESTRATOR_CONTROL_CLIENT_HEAD_STALE"
+    - "ORCHESTRATOR_CONTROL_CLIENT_HEAD_UNAVAILABLE"
+
+prompt_behavior:
+  not_applicable: true
+
+test_cases:
+  - id: "orchestrator_control_blocks_operator_only_router"
+    condition: "interaction_mode=operator_only and inbound client message arrives"
+    expected_error_code: "ORCHESTRATOR_CONTROL_OPERATOR_ONLY_BLOCK"
+  - id: "orchestrator_control_semi_automated_drafts_only"
+    condition: "response_control=human_review and bot has a validated response"
+    expected: "pending_message_review is created and no outbound_message_sent occurs"
+  - id: "orchestrator_control_human_approval_blocks_write"
+    condition: "action_control=human_approval and booking-create is ready without approved pending_action_approval"
+    expected_error_code: "ORCHESTRATOR_CONTROL_ACTION_APPROVAL_REQUIRED"
+  - id: "orchestrator_control_stale_mode_blocks_send"
+    condition: "operator changes mode while bot outbound is in flight"
+    expected_error_code: "ORCHESTRATOR_CONTROL_MODE_VERSION_STALE"
+  - id: "orchestrator_control_resume_requires_validation"
+    condition: "operator_only changes to automated_with_approval without resume validation"
+    expected_error_code: "ORCHESTRATOR_CONTROL_RESUME_VALIDATION_FAILED"
+  - id: "orchestrator_control_operator_approval_does_not_replace_client_confirmation"
+    condition: "operator approves booking-create but client confirmation is missing or stale"
+    expected_error_code: "ORCHESTRATOR_WRITE_PRECONDITION_FAILED"
+  - id: "orchestrator_control_record_only_outbound_skips_automation"
+    condition: "provider-visible operator/Assist/service outbound is ingested with processing_directive=record_only"
+    expected: "observation exists exactly once; no Router, modules, tool, handoff or mode transition"
+  - id: "orchestrator_control_client_reply_uses_non_bot_outbound_context"
+    condition: "client later replies to a non-bot outbound in fully_automated or automated_with_approval mode"
+    expected: "relation context is resolved and passed to Router; normal mode response/action gates remain unchanged"
+  - id: "orchestrator_control_semi_auto_stale_draft_revalidated"
+    condition: "semi_automated draft exists and operator sends a newer client-visible message before draft send"
+    expected: "draft cannot be sent stale; it is revalidated and superseded when the operator message changed the conversational answer"
+  - id: "orchestrator_control_operator_only_records_without_router"
+    condition: "operator_only; non-bot outbound then client inbound"
+    expected: "messages remain replayable; no automatic Router/modules unless authenticated operator assistant command requests it"
+  - id: "orchestrator_control_extension_uses_canonical_base_step_names"
+    condition: "pipeline_extension insertion points are validated against orchestrator-spec.runtime_contract.pipeline"
+    expected: "all before_step and after_step references resolve exactly to canonical base pipeline step names"
+  - id: "orchestrator_control_token_binds_client_head"
+    condition: "token is issued for a pass processing client inbound revision=70"
+    expected: "token contains processing_pass_id, source_message_id and source_client_inbound_revision=70"
+  - id: "orchestrator_control_operator_approval_stale_on_new_inbound"
+    condition: "approved pending action source revision=80; revision=81 accepted before write while mode/state/fingerprint unchanged"
+    expected_error_code: "ORCHESTRATOR_CONTROL_CLIENT_HEAD_STALE"
+  - id: "orchestrator_control_head_unavailable_blocks_side_effect_token"
+    condition: "canonical messaging store client head cannot be read before send/write"
+    expected_error_code: "ORCHESTRATOR_CONTROL_CLIENT_HEAD_UNAVAILABLE"
+
+human_notes:
+  - "This extension remains as the conversation-control binding; canonical pipeline execution and non-bot outbound wiring are already defined in orchestrator.yaml."
+  - "Keep insertion-point names synchronized exactly with orchestrator-spec.runtime_contract.pipeline."
+  - "Do not implement four modes only as UI switches; every side effect must be blocked or authorized server-side."
+
+changelog:
+  - version: "1.2.0"
+    date: "2026-09-17T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Wired processing-pass client-head identity into conversation-control pending objects and tokens and aligned final freshness gates with canonical Orchestrator steps."
+    reason: "Conversation-control authorization must expire when a newer client inbound is accepted, independently from mode_version or business State changes."
+  - version: "1.1.1"
+    date: "2026-09-07T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Aligned extension insertion-point names with canonical Orchestrator pipeline steps and removed stale notes about future inlining."
+    reason: "Prevent cross-spec drift where the extension references call_router/send_or_handoff while the base pipeline uses call_router_if_mode_allows_automation/send_queue_review_or_handoff."
+  - version: "1.1.0"
+    date: "2026-09-07T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Added Orchestrator extension wiring for record-only non-bot outbound, later reply-context resolution and stale pending-output revalidation."
+    reason: "Keep four-mode control authoritative while making operator/Assist/service messages usable as later conversation context without implicit takeover or duplicate sender-specific logic."
+  - version: "1.0.0"
+    date: "2026-07-24T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Added Orchestrator extension contract for conversation-control gates, operator commands, control tokens, event requirements and tests."
+    reason: "Integrate the accepted conversation-control and State context contracts without patching existing files that differ in the developer working tree."

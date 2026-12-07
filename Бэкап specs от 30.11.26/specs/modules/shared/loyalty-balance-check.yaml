@@ -1,0 +1,115 @@
+id: loyalty-balance-check
+version: 1.1.0
+type: shared-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Read loyalty balance from Samosale and return safe balance context.
+  source_spec: specs/modules/shared/loyalty-balance-check.yaml
+  change_type: kiss_refactor_candidate_v2_1
+  updated: '2026-06-10T00:00:00Z'
+  notes: 4-layer KISS structure with package_name and runtime_function.
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.loyalty_balance_check
+  module_version: v1
+  package_name: promo_loyalty
+  runtime_function: check_loyalty_balance
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Read loyalty balance from Samosale and return safe balance context.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - client_id_yclients or phone
+    optional:
+    - booking_context
+  outputs:
+  - loyalty_balance_summary
+  - balance_status
+  - state_patch
+  required_tools:
+  - client-lookup-by-phone
+  - loyalty-balance-read
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_SAMOSALE_LOYALTY
+  - TRUST_POLICY_TENANT_CONFIG
+  - TRUST_POLICY_STATE_RUNTIME
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Identify client if needed.
+  - Call loyalty-balance-read.
+  - Return read-only balance summary.
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - loyalty_context.loyalty_balance_summary
+    - client_context.client_id_yclients
+  blocking_rules:
+  - Block answer if Samosale balance is unavailable.
+  - Block any accrual, spend or correction action.
+  handoff_triggers:
+  - Balance dispute.
+  - Samosale unavailable and client insists.
+  - Client requests manual operation.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  - POLICY_SAMOSALE_LOYALTY_SOURCE_OF_TRUTH
+  - POLICY_WELCOME_ELIGIBILITY_REQUIRED
+  - POLICY_LOYALTY_WRITE_FORBIDDEN
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - PHONE_REQUIRED
+  - CLIENT_LOOKUP_FAILED
+  - LOYALTY_BALANCE_UNAVAILABLE
+  - LOYALTY_WRITE_FORBIDDEN
+  - LOYALTY_DISPUTE_REQUIRES_HANDOFF
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+  - Use preliminary wording when eligibility or applicability is not verified.
+test_cases:
+- id: balance_ok
+  input: сколько бонусов
+  expected: balance from Samosale
+- id: balance_write
+  input: спишите бонусы
+  expected: LOYALTY_WRITE_FORBIDDEN
+human_notes:
+- Runtime implementation should live in package promo_loyalty.check_loyalty_balance.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+changelog:
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.

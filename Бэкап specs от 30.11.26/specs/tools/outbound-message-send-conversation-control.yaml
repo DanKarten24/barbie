@@ -1,0 +1,272 @@
+id: "outbound-message-send-conversation-control"
+version: "1.1.0"
+type: "tool-extension"
+status: "review"
+owner_role: "architect"
+
+metadata:
+  purpose: "Extension contract that gates every client outbound send by conversation-control mode, current mode_version and a scoped send token."
+  source_spec: "specs/tools/outbound-message-send-conversation-control.yaml"
+  change_type: "client_inbound_freshness_send_gate"
+  updated: "2026-09-17T00:00:00Z"
+  notes: "Adds final canonical client-head freshness validation to the existing outbound authorization gate so replies prepared before a newer client inbound cannot be physically sent."
+
+extends:
+  - spec_id: "outbound-message-send"
+    file: "specs/tools/outbound-message-send.yaml"
+    expected_min_version: "1.2.0"
+  - spec_id: "conversation-control"
+    file: "specs/core/conversation_control.yaml"
+    expected_min_version: "1.0.0"
+  - spec_id: "state-schema"
+    file: "specs/core/state_schema.yaml"
+    expected_min_version: "1.8.0"
+  - spec_id: "orchestrator-conversation-control"
+    file: "specs/core/orchestrator_conversation_control.yaml"
+    expected_min_version: "1.0.0"
+  - spec_id: "handoff-conversation-control"
+    file: "specs/core/handoff_conversation_control.yaml"
+    expected_min_version: "1.0.0"
+  - spec_id: "event-schema"
+    file: "specs/core/event_schema.yaml"
+    expected_min_version: "1.5.0"
+
+runtime_contract:
+  module_id: "outbound_message_send_conversation_control_extension_mvp"
+  module_version: "v2"
+
+  purpose:
+    description: "Add final runtime authorization before outbound-message-send calls Umnico and creates a real client-visible side effect."
+    boundaries:
+      - "This extension does not render, rewrite or approve message text."
+      - "This extension does not replace Conversation UX or response validation."
+      - "This extension does not update State directly."
+      - "This extension only validates whether a final send is authorized by current conversation-control state."
+      - "Umnico send remains idempotent and send-only."
+
+  required_call_context_extension:
+    required:
+      - "conversation_id"
+      - "tenant_id"
+      - "trace_id"
+      - "final_client_message"
+      - "response_validation_token"
+      - "idempotency_key"
+      - "conversation_control_token"
+      - "conversation_control_context.mode_profile.interaction_mode"
+      - "conversation_control_context.mode_profile.response_control"
+      - "conversation_control_context.mode_profile.mode_version"
+      - "actor_type"
+      - "processing_pass_id"
+      - "source_message_id"
+      - "source_client_inbound_revision"
+    required_when_actor_type_human_operator:
+      - "operator_id"
+      - "operator_command_id"
+      - "active_operator_id"
+    required_when_response_control_human_review:
+      - "message_review_id"
+      - "message_review_decision"
+      - "draft_message_id"
+    required_when_handoff_notification:
+      - "handoff_reason_code"
+      - "handoff_status"
+      - "handoff_notification_authorization"
+
+  token_validation:
+    token_source: "orchestrator_conversation_control_extension_mvp"
+    validation_owner: "outbound-message-send tool wrapper before provider call"
+    required_claims:
+      - "conversation_id"
+      - "tenant_id"
+      - "interaction_mode"
+      - "response_control"
+      - "mode_version"
+      - "actor_type"
+      - "authorization_scope"
+      - "message_fingerprint"
+      - "processing_pass_id"
+      - "source_message_id"
+      - "source_client_inbound_revision"
+      - "issued_at"
+      - "expires_at"
+    validation_rules:
+      - "Token conversation_id and tenant_id must match the tool call."
+      - "Token mode_version must equal current conversation_control_context.mode_profile.mode_version at send time."
+      - "Token response_control must equal current conversation_control_context.mode_profile.response_control."
+      - "authorization_scope must equal outbound-message-send."
+      - "message_fingerprint must match the final_client_message after response validation or operator decision."
+      - "Expired token blocks send and cannot be refreshed inside the tool."
+      - "Token does not replace response_validation_token; both must be valid."
+      - "Immediately before provider dispatch, read authoritative current client_inbound_revision from the canonical messaging store and require equality with token source_client_inbound_revision."
+      - "A greater current revision blocks the send as stale even when State, mode and message fingerprint are unchanged."
+      - "If authoritative client head cannot be read, fail closed and do not dispatch to Umnico."
+
+  client_inbound_freshness_send_gate:
+    authority: "canonical messaging store client_inbound_revision"
+    timing: "after normal response/conversation-control authorization and immediately before provider dispatch"
+    required_evidence:
+      - "processing_pass_id"
+      - "source_message_id"
+      - "source_client_inbound_revision"
+      - "current_client_inbound_revision"
+    outcomes:
+      fresh: "authorize dispatch linearization"
+      stale: "do not call provider; supersede pending output/review, emit replay evidence and rerun from current client head when automation mode allows"
+      unavailable: "do not call provider; fail closed and retry infrastructure or hand off if persistent/critical"
+    linearization_rule: "The final fresh check and transition to provider dispatch must be atomically ordered against acceptance of a new client inbound. Inbound accepted before dispatch linearization blocks this send; inbound accepted after linearization is a later turn and does not retract the already-started send."
+    state_rule: "dialog_context.last_user_message_id and state_version are not authoritative substitutes for this message-store check."
+
+  response_control_send_rules:
+    auto_send:
+      allowed_actor_types:
+        - "bot"
+        - "system_handoff_notification"
+      required:
+        - "valid response_validation_token"
+        - "current conversation_control_token"
+        - "interaction_mode in [fully_automated, automated_with_approval]"
+        - "handoff_status not in [sent_to_operator, human_takeover_active, failed] unless scope=handoff_notification"
+      forbidden:
+        - "Do not send if mode changed after token issuance."
+        - "Do not send if final text changed after token issuance."
+    human_review:
+      allowed_actor_types:
+        - "human_operator"
+        - "system_handoff_notification"
+      required:
+        - "current pending_message_review or valid message_review_decision for current mode_version"
+        - "message_review_decision in [send_unchanged, send_edited, replace]"
+        - "operator decision bound to final_client_message fingerprint"
+        - "current conversation_control_token after decision"
+      forbidden:
+        - "Do not send raw bot draft without operator decision."
+        - "Do not send if message_review_decision=reject or take_over."
+        - "Do not reuse a decision after mode_version, state_version or final text changed."
+    human_only:
+      allowed_actor_types:
+        - "human_operator"
+        - "system_handoff_notification"
+      required:
+        - "human_operator messages require authenticated operator_id and active_operator_id match."
+        - "system_handoff_notification requires handoff projection to operator_only and handoff notification authorization."
+        - "current conversation_control_token bound to the final message and actor_type."
+      forbidden:
+        - "Bot-authored final_client_message must not be sent."
+        - "Assistant draft may be shown to operator but not sent as bot-authored output."
+
+  interaction_mode_send_rules:
+    fully_automated: "Bot outbound may send only when response_control=auto_send and all validation tokens are current."
+    automated_with_approval: "Bot outbound may send only when response_control=auto_send; write approval requirement does not block read-only answer sends."
+    semi_automated: "Bot output may create a draft but physical send requires human_review decision and human_operator actor."
+    operator_only: "Only human_operator or authorized system_handoff_notification actor may send."
+
+  idempotency_extension:
+    key_scope_additions:
+      - "conversation_control_context.mode_profile.mode_version"
+      - "message_fingerprint"
+      - "actor_type"
+      - "message_review_id when present"
+      - "operator_command_id when present"
+      - "source_client_inbound_revision"
+      - "processing_pass_id"
+    duplicate_rule: "Duplicate send with same idempotency key returns original delivery result only if mode_version, message_fingerprint and actor_type match."
+    mismatch_rule: "Same idempotency key with different mode_version or message_fingerprint is blocked as contract mismatch."
+
+  event_requirements_extension:
+    required_events:
+      - "outbound_message_created before send authorization is evaluated"
+      - "outbound_message_sent only after provider confirms sent or queued"
+      - "outbound_message_failed when provider fails after authorization"
+      - "operator_message_sent when actor_type=human_operator"
+      - "message_review_decided before sending a reviewed draft"
+      - "pending_output_invalidated when a stale draft or reviewed message is blocked"
+      - "error_recorded when conversation-control validation blocks send"
+    logging_fields:
+      - "conversation_control_mode_version"
+      - "interaction_mode"
+      - "response_control"
+      - "actor_type"
+      - "message_fingerprint_hash"
+      - "message_review_id when present"
+      - "operator_command_id when present"
+      - "handoff_notification_authorization when present"
+
+  blocking_rules:
+    - "Block outbound-message-send when conversation_control_token is missing, expired or mismatched."
+    - "Block outbound-message-send when token mode_version differs from current State mode_version."
+    - "Block outbound-message-send when message_fingerprint differs from final_client_message."
+    - "Block bot-authored send when response_control=human_review."
+    - "Block bot-authored send when response_control=human_only."
+    - "Block send in operator_only unless actor_type is human_operator or authorized system_handoff_notification."
+    - "Block stale operator message when operator_command_id or active_operator_id does not match current control state."
+    - "Block duplicate idempotency key reuse if message_fingerprint or mode_version differs from the recorded send."
+    - "Block outbound-message-send if source_client_inbound_revision is older than the authoritative current accepted client inbound revision."
+    - "Block outbound-message-send if authoritative current client_inbound_revision cannot be read."
+
+  error_codes:
+    - "SEND_CONTROL_TOKEN_MISSING"
+    - "SEND_CONTROL_TOKEN_INVALID"
+    - "SEND_CONTROL_MODE_VERSION_STALE"
+    - "SEND_CONTROL_RESPONSE_REVIEW_REQUIRED"
+    - "SEND_CONTROL_HUMAN_ONLY_BLOCK"
+    - "SEND_CONTROL_OPERATOR_UNAUTHORIZED"
+    - "SEND_CONTROL_MESSAGE_FINGERPRINT_MISMATCH"
+    - "SEND_CONTROL_IDEMPOTENCY_SCOPE_MISMATCH"
+    - "SEND_CONTROL_HANDOFF_NOTIFICATION_BLOCKED"
+    - "SEND_CONTROL_CLIENT_HEAD_STALE"
+    - "SEND_CONTROL_CLIENT_HEAD_UNAVAILABLE"
+
+prompt_behavior:
+  not_applicable: true
+
+test_cases:
+  - id: "send_control_blocks_bot_send_in_human_review"
+    condition: "response_control=human_review and bot tries outbound-message-send without operator decision"
+    expected_error_code: "SEND_CONTROL_RESPONSE_REVIEW_REQUIRED"
+  - id: "send_control_blocks_stale_mode_token"
+    condition: "operator changes mode after token issuance but before Umnico send"
+    expected_error_code: "SEND_CONTROL_MODE_VERSION_STALE"
+  - id: "send_control_allows_reviewed_operator_message"
+    condition: "semi_automated draft is approved with send_edited and final text fingerprint matches token"
+    expected: "outbound_message_sent with actor_type=human_operator"
+  - id: "send_control_blocks_bot_in_operator_only"
+    condition: "interaction_mode=operator_only and actor_type=bot"
+    expected_error_code: "SEND_CONTROL_HUMAN_ONLY_BLOCK"
+  - id: "send_control_allows_handoff_notification"
+    condition: "handoff projection to operator_only succeeded and handoff notification is authorized"
+    expected: "outbound_message_sent with actor_type=system_handoff_notification"
+  - id: "send_control_blocks_idempotency_scope_mismatch"
+    condition: "same idempotency_key is reused with a different message_fingerprint"
+    expected_error_code: "SEND_CONTROL_IDEMPOTENCY_SCOPE_MISMATCH"
+  - id: "send_control_blocks_new_client_inbound_before_dispatch"
+    condition: "response source revision=7; revision=8 is accepted before provider dispatch while mode/state/text are unchanged"
+    expected_error_code: "SEND_CONTROL_CLIENT_HEAD_STALE"
+  - id: "send_control_blocks_reviewed_draft_after_new_inbound"
+    condition: "operator approved draft from revision=12 but revision=13 is accepted before dispatch"
+    expected_error_code: "SEND_CONTROL_CLIENT_HEAD_STALE"
+  - id: "send_control_new_inbound_after_dispatch_is_next_turn"
+    condition: "final fresh check passed and provider dispatch linearized before revision advances"
+    expected: "do not retract or duplicate the send; process newer inbound as the next turn"
+  - id: "send_control_head_unavailable_fails_closed"
+    condition: "canonical messaging store cannot return current client_inbound_revision"
+    expected_error_code: "SEND_CONTROL_CLIENT_HEAD_UNAVAILABLE"
+
+human_notes:
+  - "This extension is intentionally separate to avoid fragile patches against outbound-message-send.yaml while the developer branch may differ from GitHub main."
+  - "Do not implement this only in UI. The send tool wrapper must enforce it before the provider call."
+  - "A handoff notification is a narrow system-scoped send and must not reopen bot automation."
+
+changelog:
+  - version: "1.1.0"
+    date: "2026-09-17T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Added final server-side client-inbound freshness validation and outbound dispatch linearization to the conversation-control send gate."
+    reason: "A newer client message can be accepted while State and mode remain unchanged; stale replies must be blocked immediately before the real Umnico side effect."
+  - version: "1.0.0"
+    date: "2026-07-24T00:00:00Z"
+    author: "architect"
+    reviewer: "developer"
+    changes: "Added conversation-control send gate for outbound-message-send with scoped token, human review handling, human-only blocking and replay tests."
+    reason: "Prevent real Umnico sends when the active mode requires operator review or operator-only handling."

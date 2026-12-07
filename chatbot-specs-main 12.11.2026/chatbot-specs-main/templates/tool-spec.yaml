@@ -1,0 +1,83 @@
+# KISS v2.1 Tool Spec Template
+# Runtime получает: runtime_contract, prompt_behavior
+# Runtime НЕ получает: test_cases, human_notes, changelog
+
+id: "example-tool"
+version: "1.0.0"
+type: "tool"
+status: "draft"
+owner_role: "developer"
+
+metadata:
+  purpose: "Execute specific backend operation"
+  source_spec: "specs/tools/example-tool.yaml"
+  change_type: "kiss_refactor_candidate_v2_1"
+  notes: ""
+
+runtime_contract:
+  module_id: "example_tool"
+
+  purpose:
+    description: "What this tool does"
+    boundaries:
+      - "Tool does not contain intent logic."
+      - "Tool does not form client text."
+      - "Tool does not write State directly."
+
+  operation_type: "read"  # read | write | query | messaging
+
+  inputs:
+    required:
+      - name: "param_name"
+        type: "string"
+        validation:
+          - "non-empty"
+    optional:
+      - name: "optional_param"
+        type: "string"
+
+  outputs:
+    success:
+      type: "object"
+      fields:
+        result: "string"
+    errors:
+      - code: "TOOL_ERROR"
+        message: "Error description"
+
+  execution:
+    adapter_id: "provider_adapter"
+    method: "GET /api/endpoint"
+    timeout: "30s"
+    retry_policy:
+      max_attempts: 2
+      backoff: "exponential"
+    idempotency:
+      required: false  # true для write tools
+      key_fields: []
+    confirmation_required: false  # true для write tools
+
+  validation:
+    input_validation:
+      - "Parameter format check"
+
+  error_codes:
+    - "TOOL_ERROR"
+
+  state_write:
+    mode: "none"  # none | proposed_state_patch_only
+
+  event_log_impact:
+    required_events:
+      - "tool_call_completed"
+
+prompt_behavior:
+  rules:
+    - "Tool returns raw data only."
+
+test_cases:
+  - id: "example_test"
+    expected: "expected behavior"
+
+human_notes:
+  - "Note for human maintainers only."

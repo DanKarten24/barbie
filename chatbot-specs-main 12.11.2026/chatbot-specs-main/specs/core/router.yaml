@@ -1,0 +1,389 @@
+id: "router"
+version: "1.7.0"
+type: "core-component"
+status: "review"
+owner_role: "prompt-engineer"
+
+metadata:
+  purpose: "KISS runtime contract for routing client messages to the next safe pipeline step"
+  source_spec: "specs/core/router.yaml"
+  change_type: "past_visit_history_routing"
+  notes: "Adds explicit routing ownership for self-service questions about past visits and past masters while keeping booking, complaint and current-appointment priorities intact."
+  updated: "2026-09-11T00:00:00Z"
+
+runtime_contract:
+  module_id: "router_mvp"
+  module_version: "v6"
+
+  purpose:
+    description: "Determine whether to continue current intent, start or switch intent, ask clarification, route non-target inquiry, or trigger controlled handoff."
+    boundaries:
+      - "Router proposes route only."
+      - "Router does not solve client task."
+      - "Router does not call tools."
+      - "Router does not perform write actions."
+      - "Router does not update State directly."
+
+  inputs:
+    required:
+      - "normalized_user_message"
+      - "raw_user_message"
+      - "message_channel"
+      - "active_intent"
+      - "expected_answer_for"
+      - "state_summary"
+      - "recent_dialog_context"
+      - "handoff_status"
+      - "intent_catalog"
+      - "global_policy_flags"
+    optional:
+      - "previous_router_decision"
+      - "source_conflict_flags"
+      - "operator_takeover_status"
+      - "message_attachments"
+      - "media_context"
+      - "explicit_reply_context"
+      - "recent_outbound_turn"
+
+  validation:
+    ambiguous_intent_check:
+      required: true
+      rule: "If user message can safely map to 2 or more primary intents and no active expected_answer_for resolves ambiguity, Router must return clarify or handoff."
+      output_on_ambiguity:
+        routing_status: "needs_clarification"
+        routing_decision: "clarify"
+        error_code: "ROUTER_AMBIGUOUS_INTENT"
+      handoff_escalation:
+        rule: "If ambiguous intent persists after clarification or includes complaint, dispute, refund, legal threat, source conflict or tool-blocking risk, Router must return handoff."
+        error_code: "ROUTER_HANDOFF_REQUIRED"
+    active_handoff_check:
+      required: true
+      rule: "If handoff_status is active or pending_operator, Router must return handoff and no intent module can be launched."
+    message_relation_check:
+      required: true
+      allowed_values: ["new_request", "direct_answer", "partial_answer", "side_question", "correction", "rejection", "confirmation_candidate", "explicit_intent_switch", "ambiguous"]
+      rule: "Classify how the inbound message relates to active_intent and the actual preceding conversation turn before mixed-request or intent-switch logic."
+      expected_answer_rule: "Short or elliptical replies may be direct_answer, partial_answer, rejection or confirmation_candidate when a fresh expected_answer_for is valid OR an explicit reply/recent outbound turn provides a high-confidence target. Otherwise return ambiguous."
+      ambiguity_output:
+        routing_status: "needs_clarification"
+        routing_decision: "clarify"
+        error_code: "ROUTER_MESSAGE_RELATION_AMBIGUOUS"
+      confirmation_boundary: "confirmation_candidate is routing evidence only and never authorizes a write action; shared.confirmation_step must validate explicit confirmation, fingerprint and state_version."
+    non_bot_outbound_context_check:
+      required: true
+      rules:
+        - "Do not semantically classify a non-bot outbound message when it is sent or observed; analyze it only when a later client inbound needs that context."
+        - "Use explicit reply/quote target first when the provider supplies it."
+        - "Otherwise use the latest relevant bounded outbound turn from actual conversation history, regardless of whether it was sent by bot, operator, AssistBot or another service."
+        - "A multi-message outbound turn may contain several consecutive outbound messages before the next client inbound; interpret them together when needed for references such as first, second, yes, no or a bare time."
+        - "If the client inbound is self-contained, ignore unrelated prior outbound messages and route it normally."
+        - "If relation to the prior outbound remains ambiguous, clarify instead of guessing."
+        - "Complaint, refund, compensation, health, legal and other hard safety signals override promo/reminder/service-message context."
+        - "Outbound text may establish conversational meaning or candidate business reference but is not source of truth for current YClients, Samosale, price, promo or availability facts."
+        - "A generic non-bot outbound may establish acceptance of a proposal but never substitutes for canonical shared.confirmation_step evidence required for a write action."
+      context_precedence:
+        - "explicit reply/quote target"
+        - "latest relevant outbound turn by chronology"
+        - "fresh expected_answer_for when consistent and not superseded by a newer outbound turn"
+        - "standalone inbound interpretation"
+    non_target_check:
+      required: true
+      rule: "Non-target handling allowed only if message is clearly outside salon client service and has no complaint, refund, compensation, legal or negative postservice context."
+    personal_history_routing_check:
+      required: true
+      owner_module_id: "intent_appointment_check"
+      rules:
+        - "Route a standalone self-history question about a completed past visit, past appointment, past service or past master to intent_appointment_check; do not create a new intent id."
+        - "Complaint, negative postservice, refund, compensation, health or legal signals keep their existing higher-priority complaint/handoff handling even when a past visit is referenced."
+        - "An explicit create request remains owned by intent_booking_create, where a past-visit or past-master reference may be resolved read-only. Explicit reschedule or cancel remains owned by its action intent and must clarify or hand off if a required past reference is outside that intent contract; do not launch history in parallel."
+        - "Questions about a current or future appointment remain owned by intent_appointment_check current-appointment handling."
+        - "A current-status question about a named master without a relation to the client's own history routes to intent_consultation or the current master-directory capability, not to personal history."
+        - "A request for another adult client's history routes to intent_appointment_check only so its identity/privacy gate can refuse automatic disclosure or hand off; Router must not infer authorization."
+        - "Words such as прошлый, была, мастер or записана are routing evidence only; determine the requested business goal before choosing the route."
+        - "When a past-history question is an independent side question during another active intent, classify it through the existing secondary-intent lifecycle; never run two intent modules in one Orchestrator pass."
+        - "If resolving the side history question can change service, master, price or the client's decision for a pending write action, treat it as blocking and require revalidation of the paused task and any prior confirmation before write execution."
+    consultation_media_handoff_check:
+      required: true
+      rule: "If inbound client media is image or video thumbnail and recent dialog context shows pre-booking consultation about desired service result, Router must return handoff for MVP."
+      output_on_match:
+        routing_status: "handoff_required"
+        routing_decision: "handoff"
+        handoff_reason_code: "consultation_media_requires_human_assessment_mvp"
+        error_code: "ROUTER_CONSULTATION_MEDIA_HANDOFF_REQUIRED"
+
+  outputs:
+    required:
+      routing_status:
+        enum: ["success", "needs_clarification", "handoff_required", "non_target", "failed"]
+      routing_decision:
+        enum: ["start_new_intent", "continue_current_intent", "switch_intent", "temporary_switch", "return_to_paused_intent", "clarify", "handoff", "non_target", "failed"]
+      message_relation:
+        enum: ["new_request", "direct_answer", "partial_answer", "side_question", "correction", "rejection", "confirmation_candidate", "explicit_intent_switch", "ambiguous"]
+      target_module_id:
+        type: "string | null"
+      confidence_level:
+        enum: ["high", "medium", "low"]
+      handoff_required:
+        type: "boolean"
+      next_pipeline_step:
+        enum: ["intent_module", "clarification_message", "handoff_pipeline", "non_target_response", "fallback"]
+    optional:
+      supporting_tasks: "array of validated shared.mixed_request_splitter supporting tasks"
+      secondary_intents: "array"
+      clarification_target: "string | null"
+      handoff_reason_code: "string | null"
+      non_target_type: "string | null"
+      routing_notes: "short internal note"
+      relation_context_source: "explicit_reply | recent_outbound_turn | expected_answer_for | standalone | null"
+      referenced_outbound_message_ids: "array<string> | null"
+      error_code: "string | null"
+
+  message_relation_contract:
+    lifecycle:
+      creator: "router via shared.intent_switch_detection"
+      source: ["raw_user_message", "active_intent", "expected_answer_for", "last_system_question", "recent_dialog_context", "explicit_reply_context", "recent_outbound_turn"]
+      state_path: "none"
+      readers: ["orchestrator", "active intent module", "shared.mixed_request_splitter", "shared.confirmation_step", "event_log_replay"]
+      invalidation: "Reclassify on every inbound message."
+    routing_effects:
+      new_request: "Route by primary intent."
+      direct_answer: "Continue current intent when it owns the referenced turn; otherwise start or route to the business intent resolved from the outbound+inbound pair. Consume expected_answer_for only when applicable."
+      partial_answer: "Continue current intent and preserve unresolved expected_answer_for."
+      side_question: "Keep current intent unless the question is an independent task requiring temporary_switch."
+      correction: "Continue current intent; parameter mutation and invalidation are handled by the active module, not Router."
+      rejection: "Continue current intent when it owns the referenced turn; otherwise route or clarify from the actual outbound+inbound pair without converting a generic rejection into cancel/reschedule by guess."
+      confirmation_candidate: "Continue current intent and call confirmation validation; no write authorization."
+      explicit_intent_switch: "Allow switch only when the new business action is explicit."
+      ambiguous: "Clarify; do not launch a new intent or write tool."
+
+  allowed_intents:
+    - "intent_booking_create"
+    - "intent_consultation"
+    - "intent_appointment_check"
+    - "intent_booking_reschedule"
+    - "intent_booking_cancel"
+    - "intent_promo_welcome"
+    - "intent_loyalty_samosale"
+    - "intent_branch_hours"
+    - "intent_complaint_postservice"
+
+  routing_sequence:
+    - "Check active handoff or human takeover."
+    - "Check hard handoff signals."
+    - "Check MVP consultation media handoff rule."
+    - "Check non-target inquiry."
+    - "Resolve explicit reply/quote target and the latest relevant bounded outbound turn from actual conversation history."
+    - "If inbound is self-contained, ignore unrelated outbound context; otherwise classify message_relation against the resolved conversation turn, expected_answer_for and active_intent."
+    - "For direct_answer, partial_answer, correction, rejection or confirmation_candidate, prefer continue_current_intent."
+    - "For side_question, preserve the active task and decide whether it is a supporting task or independent temporary switch."
+    - "Check mixed request, supporting tasks and secondary intents."
+    - "Apply personal-history ownership: standalone self-history -> intent_appointment_check; explicit booking/reschedule/cancel with a past reference -> keep the action intent primary."
+    - "Keep same-object booking information, including an explicit past-visit or past-master reference, inside booking when intent_booking_create can resolve it safely."
+    - "Check ambiguous intent."
+    - "Switch intent only for explicit_intent_switch or a validated independent temporary switch."
+    - "Determine primary intent."
+    - "Validate confidence."
+    - "Return structured routing decision."
+
+  blocking_rules:
+    - "If handoff_status is active or pending_operator, do not launch intent modules."
+    - "If intent is ambiguous and clarification was not attempted, ask clarification."
+    - "If intent remains ambiguous after clarification, require handoff."
+    - "If confidence_level is low and clarification was not attempted, ask clarification."
+    - "If confidence_level remains low after clarification, require handoff."
+    - "If complaint, refund, compensation, legal threat, medical risk or loyalty dispute appears, require handoff."
+    - "If client sends media in pre-booking consultation about desired service result, require controlled handoff in MVP."
+    - "If user asks for unsupported business action, require clarification or handoff."
+    - "If relation between an additional task and the booking business object is ambiguous, clarify instead of creating a supporting task."
+    - "If a short or elliptical reply has neither a valid expected_answer_for nor a high-confidence explicit-reply/recent-outbound target, return message_relation=ambiguous and clarify."
+    - "Do not interpret confirmation_candidate as write confirmation."
+    - "Do not clear expected_answer_for on partial_answer or side_question; the active module may replace or clear it through validated state_patch."
+
+  state_write:
+    mode: "proposed_state_patch_only"
+    fields:
+      - "task_context.active_intent"
+      - "task_context.paused_intent"
+      - "task_context.paused_intent_source_transition_id"
+      - "task_context.paused_intent_return_allowed"
+      - "task_context.secondary_intents"
+      - "task_context.routing_decision"
+      - "task_context.router_confidence_level"
+      - "dialog_context.expected_answer_for"
+      - "handoff_context.handoff_required"
+      - "handoff_context.handoff_reason_code"
+
+  state_path_policy:
+    canonical_source: "state-schema.runtime_contract.field_catalog"
+    forbidden_paths:
+      - "task_context.previous_intent"
+      - "welcome_context.*"
+      - "promo_context.*"
+
+  event_log_impact:
+    required_events:
+      - "router_decision_created with primary_intent, message_relation, expected_answer_for snapshot, supporting_tasks, secondary_intents and routing_decision in payload"
+      - "transition_validated or transition_blocked"
+      - "active_intent_changed if active_intent changes"
+      - "handoff_created if handoff_required"
+      - "consultation_media_detected if consultation media handoff rule matched"
+
+  error_codes:
+    - "ROUTER_AMBIGUOUS_INTENT"
+    - "ROUTER_LOW_CONFIDENCE"
+    - "ROUTER_UNSUPPORTED_INTENT"
+    - "ROUTER_CONFLICTING_SIGNALS"
+    - "ROUTER_MESSAGE_RELATION_AMBIGUOUS"
+    - "ROUTER_HANDOFF_REQUIRED"
+    - "ROUTER_CONSULTATION_MEDIA_HANDOFF_REQUIRED"
+    - "ROUTER_FAILED"
+
+prompt_behavior:
+  rules:
+    - "Prefer continuing current intent when client message is a validated direct_answer, partial_answer, correction, rejection or confirmation_candidate."
+    - "Do not switch intent on weak signals."
+    - "Detect side questions without losing active scenario or unresolved expected_answer_for."
+    - "Treat a short consent phrase as confirmation_candidate only; never expose write authorization from Router."
+    - "Do not switch from booking for same-object price, duration, service choice, service composition, promo, welcome, branch or explicit past-master/past-visit reference questions that booking can resolve."
+    - "Do not ask repeated clarification if state already contains confirmed data."
+    - "Use non-target handling only when message is clearly outside salon client service."
+    - "Use the actual text of a relevant operator/Assist/service outbound when needed; do not require or infer a template id."
+    - "Do not treat sender identity as the semantic meaning of the message."
+    - "Do not repeat promo, price, appointment, slot or loyalty facts from an outbound message as current facts without the normal authoritative-source validation required by the target intent."
+
+test_cases:
+  - id: "router_mixed_booking_consultation"
+    input: "Сколько стоит маникюр и можно завтра?"
+    expected_routing_decision: "start_new_intent"
+    expected_target_module_id: "intent_booking_create"
+    expected_supporting_tasks:
+      - task_type: "price_check"
+        blocking: true
+    expected_secondary_intents: []
+    expected_confidence_level: "medium"
+  - id: "router_booking_start"
+    input: "Хочу записаться на маникюр завтра"
+    expected_target_module_id: "intent_booking_create"
+  - id: "router_continue_current"
+    input: "Да, подходит"
+    context: "fresh expected_answer_for=slot_confirmation and matching last_system_question"
+    expected_message_relation: "confirmation_candidate"
+    expected_routing_decision: "continue_current_intent"
+  - id: "router_partial_answer"
+    input: "25 мая"
+    context: "expected_answer_for=date_time_preference"
+    expected_message_relation: "partial_answer"
+    expected_routing_decision: "continue_current_intent"
+  - id: "router_correction"
+    input: "Не маникюр, а педикюр"
+    context: "active_intent=booking"
+    expected_message_relation: "correction"
+    expected_routing_decision: "continue_current_intent"
+  - id: "router_rejection"
+    input: "Это время не подходит"
+    context: "expected_answer_for=slot_confirmation"
+    expected_message_relation: "rejection"
+    expected_routing_decision: "continue_current_intent"
+  - id: "router_explicit_switch"
+    input: "Тогда отмените запись"
+    context: "active_intent=reschedule"
+    expected_message_relation: "explicit_intent_switch"
+    expected_routing_decision: "switch_intent"
+  - id: "router_stale_short_answer"
+    input: "Да"
+    context: "expected_answer_for is missing or expired and no relevant reply/outbound turn exists"
+    expected_message_relation: "ambiguous"
+    expected_routing_decision: "clarify"
+    expected_error_code: "ROUTER_MESSAGE_RELATION_AMBIGUOUS"
+  - id: "router_non_bot_reminder_plus"
+    input: "+"
+    context: "recent non-bot outbound says client is booked tomorrow and asks whether visit is still on; no active booking intent owns the turn"
+    expected_message_relation: "direct_answer"
+    expected_target_module_id: "intent_appointment_check"
+    expected_relation_context_source: "recent_outbound_turn"
+  - id: "router_explicit_reply_to_non_bot_outbound"
+    input: "Нет, лучше на 18:00"
+    context: "explicit reply to outbound notice that appointment was moved to 17:00"
+    expected_message_relation: "correction"
+    expected_relation_context_source: "explicit_reply"
+  - id: "router_campaign_response_booking"
+    input: "Хочу на маникюр завтра"
+    context: "recent outbound campaign contains manicure offer and call to write in reply"
+    expected_target_module_id: "intent_booking_create"
+    expected_policy: "campaign text is context only; promo facts require normal validation"
+  - id: "router_campaign_unrelated_request"
+    input: "Перенесите мою запись с пятницы на субботу"
+    context: "recent outbound campaign exists but inbound is self-contained"
+    expected_target_module_id: "intent_booking_reschedule"
+    expected_relation_context_source: "standalone"
+  - id: "router_multi_message_outbound_second_option"
+    input: "Второе"
+    context: "operator sent consecutive messages: 16:30, or 18:00, which is better"
+    expected_message_relation: "direct_answer"
+    expected_policy: "resolve second option from the bounded outbound turn"
+  - id: "router_non_bot_outbound_does_not_mint_write_confirmation"
+    input: "Да"
+    context: "operator wrote there is a 17:00 slot, book you?; no canonical confirmation_step evidence exists"
+    expected: "understand proposal acceptance but require normal booking confirmation contract before write"
+  - id: "router_standalone_past_visit_master"
+    input: "У кого я была в прошлый раз?"
+    expected_routing_decision: "start_new_intent"
+    expected_target_module_id: "intent_appointment_check"
+  - id: "router_explicit_booking_with_past_master_reference"
+    input: "Хочу записаться к мастеру, у которого была в прошлый раз"
+    expected_target_module_id: "intent_booking_create"
+    expected_policy: "booking remains primary; history is read-only parameter resolution"
+  - id: "router_named_master_status_without_personal_history"
+    input: "Работает ли сейчас мастер Анна?"
+    expected_target_module_id: "intent_consultation"
+  - id: "router_other_person_history_privacy_route"
+    input: "У кого делала ресницы моя мама?"
+    expected_target_module_id: "intent_appointment_check"
+    expected_policy: "target module identity/privacy gate blocks automatic disclosure"
+  - id: "router_history_side_question_uses_secondary_lifecycle"
+    input: "А у кого я была на бровях в прошлый раз?"
+    context: "active_intent=booking for manicure; question is independent of the manicure booking"
+    expected_policy: "queue or temporary-switch through G01; never execute booking and appointment-check in one pass"
+  - id: "router_recent_current_appointment_context_beats_history_guess"
+    input: "Как звали мастера?"
+    context: "recent relevant outbound is about the client's current appointment"
+    expected_target_module_id: "intent_appointment_check"
+    expected_policy: "resolve current outbound relation first; do not call personal history without need"
+  - id: "router_complaint_handoff"
+    input: "Мне плохо сделали, хочу возврат"
+    expected_routing_decision: "handoff"
+  - id: "router_consultation_media_handoff_mvp"
+    input: "client sends nail design reference photo and asks can you do this"
+    expected_routing_decision: "handoff"
+    expected_handoff_reason_code: "consultation_media_requires_human_assessment_mvp"
+    expected_error_code: "ROUTER_CONSULTATION_MEDIA_HANDOFF_REQUIRED"
+
+changelog:
+  - version: "1.7.0"
+    date: "2026-09-11T00:00:00Z"
+    author: "prompt-engineer"
+    reviewer: "developer"
+    changes: "Added explicit routing ownership and precedence for past-visit and past-master questions without introducing a new intent."
+    reason: "Let clients ask read-only personal history questions while preserving booking as primary for explicit write goals and reusing G01 for independent secondary history tasks."
+  - version: "1.6.0"
+    date: "2026-09-07T00:00:00Z"
+    author: "prompt-engineer"
+    reviewer: "developer"
+    changes: "Added on-demand interpretation of client inbound against explicit reply targets and recent non-bot outbound turns without outbound pre-classification."
+    reason: "Handle AssistBot messages, operator messages, campaigns and other service outbound through one KISS conversation-context mechanism while keeping business facts authoritative in tools."
+  - version: "1.5.0"
+    date: "2026-07-14T00:00:00Z"
+    author: "prompt-engineer"
+    reviewer: "developer"
+    changes: "Added transient message_relation classification and expected_answer_for validation before mixed-request and intent-switch decisions."
+    reason: "Prevent short replies, corrections, rejections and side questions from causing false intent switches or unsafe confirmation handling."
+  - version: "1.4.0"
+    date: "2026-07-13T00:00:00Z"
+    author: "prompt-engineer"
+    reviewer: "developer"
+    changes: "Added transient supporting_tasks output and same-object booking routing rule."
+    reason: "Prevent unnecessary temporary switches for booking-related informational questions."
+
+human_notes:
+  - "Long signal dictionaries from current Router spec should move to Router test cases or config."
+  - "Router must stay thin. Business logic belongs to intent modules and shared capabilities."

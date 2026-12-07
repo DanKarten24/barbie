@@ -1,0 +1,752 @@
+id: "handoff"
+version: "1.0.0"
+type: "core-component"
+status: "draft"
+owner_role: "prompt-engineer"
+
+metadata:
+  created: "2026-05-30T10:51:00Z"
+  updated: "2026-05-30T10:51:00Z"
+  author: "prompt-engineer"
+  purpose: "Механизм передачи клиентского кейса от AI-бота человеку-оператору с полным пакетом контекста"
+  related_specs:
+    - "router"
+    - "global-policy-layer"
+    - "state-schema"
+    - "transition-matrix"
+    - "handoff-necessity-check"
+    - "handoff-packet-builder"
+    - "error-and-uncertainty-handling"
+    - "orchestrator"
+
+spec:
+  module_id: "handoff_mvp"
+
+  purpose:
+    description: "Механизм передачи клиентского кейса от AI-бота человеку, когда автоматическое продолжение сценария становится небезопасным, недостаточно надежным, конфликтным, спорным или выходит за границы MVP"
+    scope: "Используется Router, Global Policy Layer, Intent modules, Shared modules, Tool layer и Orchestrator для безопасной передачи кейса оператору"
+    principle: "Handoff — управляемая передача кейса человеку, а не ошибка системы и не провал бота"
+
+  назначение:
+    - "Защитить клиента от ошибочного автоматического ответа"
+    - "Защитить бизнес от неверной записи, отмены, переноса, скидки, компенсации или бонусного решения"
+    - "Сохранить человекоподобность диалога в сложных местах"
+    - "Не заставлять клиента повторять оператору уже сказанное"
+    - "Дать оператору короткий и полный контекст"
+    - "Обеспечить replay и анализ причин, по которым бот не справился автоматически"
+    - "Разграничить зону автоматизации и зону человеческого решения"
+
+  чем_не_является:
+    - "Handoff — не ошибка системы"
+    - "Handoff — не провал бота"
+    - "Handoff — не отдельный intent"
+    - "Handoff — не просто уведомление оператора"
+    - "Handoff — не замена Router"
+    - "Handoff — не ручной режим для всех непонятных сообщений"
+    - "Handoff — не повод терять state и историю обработки"
+
+  role_in_system:
+    position: "Центральный safety-механизм, координирующий передачу кейса человеку"
+    execution_owner: "Orchestrator"
+    responsibility_split:
+      prompt_engineer: "Правила handoff, reason codes, типы handoff, приоритеты, состав packet, сообщения клиенту"
+      developer: "Handoff queue, packet builder, state updates, интеграция с Umnico, логирование, метрики"
+
+  место_в_архитектуре:
+    - component: "Router"
+      role: "Может принять решение о handoff, если intent не поддерживается или задача явно требует человека"
+      action: "Устанавливает handoff_required = true и handoff_reason_code"
+
+    - component: "Global Policy Layer"
+      role: "Может заблокировать автоматический сценарий и потребовать handoff"
+      action: "Устанавливает policy_status = handoff_required"
+
+    - component: "Intent module"
+      role: "Может вызвать handoff по своим правилам (жалоба, конфликт бонусов, неоднозначная запись)"
+      action: "Устанавливает handoff_required = true и handoff_reason_code"
+
+    - component: "Shared module — Handoff necessity check"
+      role: "Определяет, нужен ли handoff прямо сейчас"
+      action: "Возвращает handoff_decision, handoff_reason, handoff_priority"
+
+    - component: "Shared module — Handoff packet builder"
+      role: "Собирает пакет для оператора"
+      action: "Формирует handoff_packet со всеми необходимыми полями"
+
+    - component: "Tool layer"
+      role: "Может инициировать handoff при ошибке, конфликте или неоднозначном результате"
+      action: "Устанавливает handoff_required = true через результат tool"
+
+    - component: "State"
+      role: "Хранит handoff_required, handoff_reason_code, handoff_packet_summary, human_takeover_active"
+      action: "Блокирует автоматическую обработку при handoff"
+
+    - component: "Orchestrator"
+      role: "Исполняет передачу в handoff queue и управляет lifecycle handoff"
+      action: "Валидирует handoff, вызывает packet builder, отправляет в очередь, обновляет state"
+
+  типы_handoff:
+    - type: "soft_handoff"
+      description: "Система видит риск и рекомендует передачу человеку, но еще может задать одно уточнение"
+      mvp_priority: false
+      note: "В MVP не используется; для пилота может быть включен"
+
+    - type: "controlled_handoff"
+      description: "Система останавливает автоматический сценарий, сообщает клиенту о передаче администратору и отправляет пакет оператору"
+      mvp_priority: true
+      allowed_before_handoff: "Бот может собрать 1–2 недостающих факта, если это не раздражает клиента и не несет риска"
+
+    - type: "immediate_handoff"
+      description: "Система прекращает автоматическую обработку сразу, без дополнительных уточнений"
+      mvp_priority: true
+      allowed_before_handoff: "Бот не задает дополнительных вопросов"
+
+    - type: "human_takeover"
+      description: "Оператор уже перехватил диалог, бот не отвечает клиенту самостоятельно"
+      mvp_priority: true
+      allowed_before_handoff: "Бот молчит; все ответы — только от оператора"
+
+  когда_нужен_controlled_handoff:
+    - "Клиент спорит по бонусам"
+    - "Клиент спрашивает историю движения бонусов как возможную ошибку"
+    - "Есть расхождение между Samosale, YClients, YPlaces или словами клиента"
+    - "Есть конфликт по welcome eligibility: клиент утверждает, что имеет право на welcome-условие, а история визитов, client lookup или mapping услуги не позволяют безопасно подтвердить это автоматически"
+    - "Клиент жалуется на качество услуги"
+    - "Клиент просит компенсацию, возврат, скидку или переделку"
+    - "Запись для переноса или отмены неоднозначна"
+    - "Tool вернул конфликтный результат"
+    - "Tool недоступен, а без него нельзя продолжать безопасно"
+    - "Клиент просит живого администратора"
+    - "Запрос не входит в intent-модули MVP, но относится к бизнесу салона"
+    - "Есть нестандартный кейс, где нужно решение человека"
+
+  когда_нужен_immediate_handoff:
+    - "Клиент сообщает о боли, ожоге, аллергии, воспалении или резком ухудшении состояния"
+    - "Клиент агрессивно требует срочного решения"
+    - "Клиент уже явно недоволен автоматическими ответами"
+    - "Есть риск финансовой ошибки"
+    - "Есть риск неверной отмены или переноса записи"
+    - "Есть персональные данные третьих лиц"
+    - "Бот не может определить intent после уточнения"
+    - "Оператор уже подключился к диалогу"
+
+  handoff_reason_codes:
+    - code: "complaint"
+      description: "Жалоба или постсервисный случай"
+      type: "controlled | immediate"
+
+    - code: "urgent_health"
+      description: "Боль, ожог, аллергия, воспаление, ухудшение состояния"
+      type: "immediate"
+
+    - code: "loyalty_conflict"
+      description: "Спорный бонусный кейс"
+      type: "controlled"
+
+    - code: "welcome_eligibility_conflict"
+      description: "Конфликт по праву клиента на welcome-условие, прошлым визитам, welcome-категории или mapping base_service_group → welcome_service_id"
+      type: "controlled"
+
+    - code: "source_conflict"
+      description: "Конфликт источников данных (Samosale vs YClients vs YPlaces)"
+      type: "controlled"
+
+    - code: "tool_failure"
+      description: "Ошибка или недоступность tool"
+      type: "controlled | immediate"
+
+    - code: "ambiguous_record"
+      description: "Неоднозначная запись клиента"
+      type: "controlled"
+
+    - code: "unsupported_intent"
+      description: "Запрос вне MVP"
+      type: "controlled"
+
+    - code: "client_requested_human"
+      description: "Клиент просит человека"
+      type: "immediate"
+
+    - code: "payment_or_compensation"
+      description: "Деньги, возврат, компенсация, спор по оплате"
+      type: "controlled | immediate"
+
+    - code: "policy_block"
+      description: "Global Policy Layer запретил автоматическое продолжение"
+      type: "controlled | immediate"
+
+    - code: "repeated_uncertainty"
+      description: "Система не смогла уверенно продолжить после уточнения"
+      type: "controlled"
+
+    - code: "human_takeover"
+      description: "Оператор уже перехватил диалог"
+      type: "human_takeover"
+
+  handoff_status_lifecycle:
+    - status: "not_required"
+      description: "Передача человеку не нужна"
+      stage: "pre_handoff"
+
+    - status: "recommended"
+      description: "Передача возможна, но не обязательна"
+      stage: "pre_handoff"
+
+    - status: "required"
+      description: "Передача обязательна"
+      stage: "decision"
+
+    - status: "packet_ready"
+      description: "Пакет для оператора собран"
+      stage: "packing"
+
+    - status: "sent_to_queue"
+      description: "Кейс отправлен в очередь оператора"
+      stage: "dispatch"
+
+    - status: "accepted_by_operator"
+      description: "Оператор взял кейс"
+      stage: "operator"
+
+    - status: "human_takeover_active"
+      description: "Оператор ведет диалог"
+      stage: "operator"
+
+    - status: "resolved_by_human"
+      description: "Оператор решил кейс"
+      stage: "resolution"
+
+    - status: "returned_to_bot"
+      description: "Оператор вернул диалог боту"
+      stage: "resolution"
+      mvp_note: "Кожаный — решить, будет ли в MVP сценарий returned_to_bot, или после handoff бот всегда молчит до конца диалога"
+
+    - status: "closed"
+      description: "Кейс закрыт"
+      stage: "resolution"
+
+  handoff_priority:
+    items:
+      - priority: "urgent"
+        description: "Срочное здоровье, сильный конфликт, критическая ошибка записи"
+        response_sla: "5 минут"
+
+      - priority: "high"
+        description: "Жалоба, деньги, компенсация, отмена или перенос ближайшей записи"
+        response_sla: "15 минут"
+
+      - priority: "normal"
+        description: "Спорные бонусы, сложная консультация, нецелевой бизнес-запрос"
+        response_sla: "30 минут"
+
+      - priority: "low"
+        description: "Вакансии, реклама, сотрудничество, поставщики, несрочные служебные обращения"
+        response_sla: "60 минут"
+
+    mvp_note: "Кожаный — утвердить точные приоритеты для очереди оператора"
+
+  handoff_packet:
+    description: "Структурированный пакет для оператора, который позволяет продолжить диалог без повторного расспроса клиента"
+    mvp_note: "Кожаный — утвердить, включать ли в handoff packet полную историю сообщений или только summary плюс последние сообщения"
+
+    fields:
+      - name: "conversation_id"
+        type: "string"
+        description: "ID переписки"
+        obligation: "required"
+
+      - name: "channel"
+        type: "string"
+        description: "Канал клиента"
+        obligation: "required"
+
+      - name: "tenant_id"
+        type: "string"
+        description: "Салон или клиент системы"
+        obligation: "required"
+
+      - name: "client_name"
+        type: "string | null"
+        description: "Имя клиента, если известно"
+        obligation: "optional"
+
+      - name: "phone"
+        type: "string | null"
+        description: "Номер телефона, если известен"
+        obligation: "optional"
+
+      - name: "active_intent"
+        type: "string"
+        description: "Текущий intent"
+        obligation: "required"
+
+      - name: "user_goal"
+        type: "string"
+        description: "Что хочет клиент"
+        obligation: "required"
+
+      - name: "handoff_reason_code"
+        type: "string"
+        description: "Причина передачи (нормализованная)"
+        obligation: "required"
+
+      - name: "handoff_priority"
+        type: "string"
+        description: "Приоритет"
+        obligation: "required"
+
+      - name: "recent_message_summary"
+        type: "string"
+        description: "Краткая выжимка диалога"
+        obligation: "required"
+
+      - name: "last_client_message"
+        type: "string"
+        description: "Последнее сообщение клиента"
+        obligation: "required"
+
+      - name: "collected_fields"
+        type: "object"
+        description: "Что уже известно (подтвержденные данные)"
+        obligation: "required"
+
+      - name: "missing_fields"
+        type: "array"
+        description: "Чего не хватает"
+        obligation: "required"
+
+      - name: "tool_results_summary"
+        type: "string | null"
+        description: "Что уже проверено через tools"
+        obligation: "recommended"
+
+      - name: "source_conflict_summary"
+        type: "string | null"
+        description: "Где есть конфликт данных"
+        obligation: "conditional"
+        condition: "handoff_reason_code = source_conflict"
+
+      - name: "welcome_conflict_summary"
+        type: "string | null"
+        description: "Что именно конфликтует по welcome: прошлые визиты, категория услуги, право на welcome, welcome_service_id или mapping base_service_group → welcome_service_id"
+        obligation: "conditional"
+        condition: "handoff_reason_code = welcome_eligibility_conflict"
+
+      - name: "recommended_operator_action"
+        type: "string"
+        description: "Что оператору сделать следующим шагом"
+        obligation: "required"
+
+      - name: "client_safe_message_sent"
+        type: "string"
+        description: "Что уже написали клиенту"
+        obligation: "required"
+
+      - name: "state_snapshot_ref"
+        type: "string"
+        description: "Ссылка на state или его версию"
+        obligation: "required"
+
+      - name: "trace_id"
+        type: "string"
+        description: "ID обработки для replay"
+        obligation: "required"
+
+      - name: "created_at"
+        type: "timestamp"
+        description: "Когда создан handoff"
+        obligation: "required"
+
+  сообщение_клиенту_при_handoff:
+    базовая_формула: "Передаю коллеге. Она проверит детали и ответит здесь."
+
+    варианты:
+      - condition: "handoff_reason_code = complaint"
+        message: "Передаю коллеге. Она проверит ситуацию и ответит здесь."
+
+      - condition: "handoff_reason_code = loyalty_conflict"
+        message: "Передаю коллеге. Она проверит начисления и ответит здесь."
+
+      - condition: "handoff_reason_code = tool_failure OR source_conflict"
+        message: "Передаю коллеге, чтобы она проверила данные вручную. Ответим вам здесь."
+
+      - condition: "default"
+        message: "Передаю коллеге. Она проверит детали и ответит здесь."
+
+    запрещенные_формулировки:
+      - "Бот не справился"
+      - "У меня низкая уверенность"
+      - "Модель не может обработать запрос"
+      - "Произошла ошибка маршрутизации"
+      - "Tool не сработал"
+      - "Samosale конфликтует с YClients"
+      - "Я не могу принимать решения"
+
+  inputs:
+    description: "Входные данные для механизма handoff"
+    fields:
+      - name: "state"
+        type: "object"
+        description: "Текущая рабочая память диалога"
+        source: "state"
+
+      - name: "active_intent"
+        type: "string"
+        description: "Текущий intent"
+        source: "state"
+
+      - name: "policy_status"
+        type: "string"
+        description: "Решение Global Policy Layer"
+        source: "global_policy_layer"
+
+      - name: "handoff_required"
+        type: "boolean"
+        description: "Флаг необходимости передачи"
+        source: "router | intent_module | global_policy_layer | tool"
+
+      - name: "handoff_reason_code"
+        type: "string"
+        description: "Причина передачи"
+        source: "router | intent_module | global_policy_layer | tool"
+
+      - name: "last_client_message"
+        type: "string"
+        description: "Последнее сообщение клиента"
+        source: "dialog"
+
+      - name: "recent_message_summary"
+        type: "string"
+        description: "Краткая история диалога"
+        source: "state"
+
+      - name: "tool_results_summary"
+        type: "string | null"
+        description: "Результаты tools"
+        source: "state"
+
+      - name: "source_conflict_detected"
+        type: "boolean"
+        description: "Есть ли конфликт источников"
+        source: "state"
+
+      - name: "missing_required_fields"
+        type: "array"
+        description: "Каких данных не хватает"
+        source: "state"
+
+      - name: "complaint_summary"
+        type: "object | null"
+        description: "Если есть жалоба"
+        source: "state"
+
+      - name: "loyalty_conflict_detected"
+        type: "boolean"
+        description: "Если есть спор по бонусам"
+        source: "state"
+
+  outputs:
+    description: "Выходные данные механизма handoff"
+    fields:
+      - name: "handoff_status"
+        type: "string"
+        description: "Статус передачи"
+        enum:
+          - "not_required"
+          - "recommended"
+          - "required"
+          - "packet_ready"
+          - "sent_to_queue"
+          - "accepted_by_operator"
+          - "human_takeover_active"
+          - "resolved_by_human"
+          - "returned_to_bot"
+          - "closed"
+
+      - name: "handoff_type"
+        type: "string"
+        description: "Тип handoff"
+        enum: ["soft", "controlled", "immediate", "human_takeover"]
+
+      - name: "handoff_reason_code"
+        type: "string"
+        description: "Причина (нормализованная)"
+
+      - name: "handoff_priority"
+        type: "string"
+        description: "Приоритет"
+        enum: ["urgent", "high", "normal", "low"]
+
+      - name: "handoff_packet"
+        type: "object"
+        description: "Пакет оператору"
+
+      - name: "client_message_payload"
+        type: "string"
+        description: "Сообщение клиенту"
+
+      - name: "state_updates"
+        type: "object"
+        description: "Обновления state"
+
+      - name: "next_system_action"
+        type: "string"
+        description: "Следующее действие системы"
+        enum: ["stop_bot", "wait_operator", "notify_operator", "allow_return"]
+
+      - name: "audit_tags"
+        type: "array"
+        description: "Теги для replay и аналитики"
+
+  state_updates_при_handoff:
+    - field: "conversation_status"
+      value: "handoff_pending"
+      condition: "handoff_required = true"
+      stage: "decision"
+
+    - field: "conversation_status"
+      value: "handoff_active"
+      condition: "packet_ready AND sent_to_queue"
+      stage: "dispatch"
+
+    - field: "human_takeover_active"
+      value: "true"
+      condition: "accepted_by_operator OR human_takeover"
+      stage: "operator"
+      mvp_note: "Кожаный — решить, кто ставит human_takeover_active = true: сам факт отправки в очередь или только принятие оператором"
+
+    - field: "handoff_required"
+      value: "true"
+      condition: "всегда при handoff"
+      stage: "decision"
+
+    - field: "handoff_packet_summary"
+      value: "краткая выжимка packet"
+      condition: "packet_ready"
+      stage: "packing"
+
+    - field: "business_handoff_reason"
+      value: "причина передачи"
+      condition: "handoff_required"
+      stage: "decision"
+
+    - field: "policy_status"
+      value: "handoff_required"
+      condition: "handoff_required"
+      stage: "decision"
+
+    - field: "task_status"
+      value: "handoff"
+      condition: "handoff_required"
+      stage: "decision"
+
+    - field: "last_event_id"
+      value: "handoff_created"
+      condition: "packet_ready"
+      stage: "packing"
+
+  правила_исполнения:
+    - rule: "Если handoff_required = true, автоматический сценарий не должен продолжать рискованное действие"
+      enforcement: "Orchestrator блокирует выполнение любых write actions и tool calls"
+
+    - rule: "Если handoff_type = immediate_handoff, бот не задает дополнительных вопросов"
+      enforcement: "Немедленный сбор packet и отправка в очередь"
+
+    - rule: "Если handoff_type = controlled_handoff, бот может собрать 1–2 недостающих факта, если это не раздражает клиента и не несет риска"
+      enforcement: "Оценка через Handoff necessity check"
+
+    - rule: "Если клиент просит человека, система не должна удерживать его в автоматическом сценарии"
+      enforcement: "immediate_handoff с reason_code = client_requested_human"
+
+    - rule: "Если оператор перехватил диалог, бот не отвечает клиенту"
+      enforcement: "human_takeover_active = true блокирует генерацию ответа"
+
+    - rule: "Если handoff packet неполный, он все равно может быть отправлен, но missing_fields должны быть указаны"
+      enforcement: "packet_ready_with_missing_fields статус"
+
+    - rule: "Если tool failure стал причиной handoff, оператору нужно передать, какой именно tool не сработал и что пытались проверить"
+      enforcement: "Включить tool_errors в handoff_packet"
+
+    - rule: "Если source conflict стал причиной handoff, оператору нужно передать конфликтующие источники"
+      enforcement: "Включить source_conflict_summary в handoff_packet"
+
+    - rule: "Если handoff по жалобе, оператору нужно передать суть жалобы и связанные данные визита, если они известны"
+      enforcement: "Включить complaint_summary в handoff_packet"
+
+    - rule: "Если handoff по бонусам, оператору нужно передать результат Samosale и суть расхождения"
+      enforcement: "Включить loyalty_context и loyalty_conflict в handoff_packet"
+
+  что_handoff_должен_логировать:
+    - "Время создания handoff"
+    - "Кто инициировал handoff: Router, Global Policy Layer, intent module, tool, клиент, оператор"
+    - "Причину handoff (reason code)"
+    - "Тип handoff"
+    - "Приоритет"
+    - "Состояние state на момент передачи"
+    - "Последние сообщения клиента"
+    - "Результаты tools"
+    - "Текст, отправленный клиенту"
+    - "Принят ли кейс оператором"
+    - "Сколько времени кейс ждал оператора"
+    - "Чем закончился кейс"
+
+  метрики_handoff:
+    mvp_note: "Кожаный — утвердить метрики handoff для пилота"
+    metrics:
+      - name: "handoff_rate"
+        description: "Доля диалогов, переданных человеку"
+        formula: "handoff_count / total_conversations"
+
+      - name: "handoff_by_reason"
+        description: "Распределение причин handoff"
+        formula: "count by handoff_reason_code"
+
+      - name: "handoff_by_intent"
+        description: "Распределение handoff по intent"
+        formula: "count by active_intent"
+
+      - name: "average_time_to_operator"
+        description: "Среднее время до принятия оператором"
+        formula: "avg(accepted_at - created_at)"
+
+      - name: "unresolved_handoff_rate"
+        description: "Доля зависших handoff"
+        formula: "handoff_status = sent_to_queue AND age > SLA"
+
+      - name: "repeated_handoff_rate"
+        description: "Повторные передачи по одному клиенту или кейсу"
+        formula: "count(client_id) > 1 in period"
+
+      - name: "false_handoff_rate"
+        description: "Случаи, где бот мог решить сам"
+        formula: "handoff_count where operator resolved without action / total_handoff"
+
+      - name: "missed_handoff_rate"
+        description: "Случаи, где бот продолжил автоматизацию, хотя нужен был человек"
+        formula: "escalated_complaints_after_auto_action / total_auto_actions"
+
+      - name: "complaint_handoff_rate"
+        description: "Доля жалоб среди handoff"
+        formula: "handoff_by_reason.complaint / total_handoff"
+
+      - name: "loyalty_conflict_handoff_rate"
+        description: "Доля спорных бонусных кейсов"
+        formula: "handoff_by_reason.loyalty_conflict / total_handoff"
+
+  критерии_качества:
+    - "Оператор понимает кейс без чтения всей переписки"
+    - "Клиент не повторяет одно и то же после передачи"
+    - "Бот не продолжает автоматический сценарий после обязательного handoff"
+    - "Жалобы и спорные бонусы стабильно уходят человеку"
+    - "Сбои tools не превращаются в выдуманные ответы"
+    - "Причина handoff всегда нормализована через reason codes"
+    - "Handoff packet всегда содержит рекомендуемый следующий шаг"
+    - "Все handoff-кейсы доступны для replay"
+    - "Доля missed_handoff стремится к нулю"
+    - "Доля false_handoff постепенно снижается по логам пилота"
+
+  интеграция_с_transition_matrix:
+    description: "Handoff как допустимый тип перехода в Transition Matrix"
+    transition_type: "handoff"
+    allowed_from:
+      - "consultation"
+      - "booking"
+      - "reschedule"
+      - "cancel"
+      - "check_booking"
+      - "promo"
+      - "loyalty"
+      - "complaint"
+      - "address"
+      - "welcome"
+      - "non_target"
+      - "any"
+    guard_conditions:
+      - "handoff_required = true"
+      - "policy_status = handoff_required"
+      - "client_requested_human = true"
+    blocking_conditions:
+      - "human_takeover_active = true (уже в handoff)"
+    state_updates_on_transition:
+      - "conversation_status = handoff_pending"
+      - "task_status = handoff"
+      - "automation_allowed = false"
+    next_pipeline_step: "execute_handoff"
+
+  особенности_MVP:
+    - "Handoff должен быть простым"
+    - "Главная цель — не потерять клиента и не заставить его повторяться"
+    - "Бот должен собрать только минимально нужный контекст"
+    - "Бот не должен затягивать автоматическую часть, если уже понятно, что нужен человек"
+    - "Бот не должен пытаться решить спорный кейс ради повышения процента автоматизации"
+    - "После передачи оператору бот должен замолчать, если human_takeover_active = true"
+    - "Все handoff-кейсы должны попадать в replay и аналитику"
+    - "Причины handoff должны быть нормализованы через reason codes"
+
+  open_questions:
+    - question_id: "OQ-HANDOFF-001"
+      question: "Будет ли в MVP сценарий returned_to_bot, или после handoff бот всегда молчит до конца диалога?"
+      context: "Возврат диалога боту после решения оператора"
+      proposed: "В MVP — бот молчит до конца диалога. returned_to_bot — в пилот."
+      status: "pending_approval"
+      owner: "business_owner"
+
+    - question_id: "OQ-HANDOFF-002"
+      question: "Утвердить точные приоритеты для очереди оператора"
+      context: "urgent, high, normal, low с SLA"
+      proposed:
+        urgent: "5 минут"
+        high: "15 минут"
+        normal: "30 минут"
+        low: "60 минут"
+      status: "pending_approval"
+      owner: "business_owner"
+
+    - question_id: "OQ-HANDOFF-003"
+      question: "Включать ли в handoff packet полную историю сообщений или только summary плюс последние сообщения?"
+      context: "Объем packet vs полнота контекста"
+      proposed: "Только summary + последнее сообщение клиента. Полная история — по ссылке."
+      status: "pending_approval"
+      owner: "prompt_engineer"
+
+    - question_id: "OQ-HANDOFF-004"
+      question: "Кто ставит human_takeover_active = true: сам факт отправки в очередь или только принятие оператором?"
+      context: "Момент блокировки автоматических ответов"
+      proposed: "Только после accepted_by_operator. Отправка в очередь не блокирует бота."
+      status: "pending_approval"
+      owner: "business_owner"
+
+    - question_id: "OQ-HANDOFF-005"
+      question: "Утвердить метрики handoff для пилота"
+      context: "Какие метрики отслеживать в пилоте"
+      proposed:
+        - "handoff_rate"
+        - "handoff_by_reason"
+        - "handoff_by_intent"
+        - "average_time_to_operator"
+        - "unresolved_handoff_rate"
+        - "repeated_handoff_rate"
+        - "false_handoff_rate"
+        - "missed_handoff_rate"
+        - "complaint_handoff_rate"
+        - "loyalty_conflict_handoff_rate"
+      status: "pending_approval"
+      owner: "business_owner"
+
+  короткое_резюме:
+    - "Handoff — это управляемая передача кейса человеку"
+    - "В MVP это один из главных safety-механизмов"
+    - "Его ядро — reason code, priority, status, packet, client message и operator action"
+    - "Handoff не должен быть большим и сложным, но должен быть строго структурирован"
+    - "Главная цель — безопасно остановить автоматизацию там, где человек надежнее"
+
+changelog:
+  - version: "1.0.0"
+    date: "2026-05-30T10:51:00Z"
+    author: "prompt-engineer"
+    changes: "Initial version — полная core-спецификация механизма Handoff"
+    reason: "Необходимость централизованного описания handoff как safety-механизма MVP"
+    impact: "New core component spec; no breaking changes"
+    related_changes:
+      - "Создание specs/core/handoff.yaml"
+      - "Обновление specs/index.yaml"

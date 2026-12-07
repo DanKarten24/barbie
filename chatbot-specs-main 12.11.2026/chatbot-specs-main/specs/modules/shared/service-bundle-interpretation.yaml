@@ -1,0 +1,289 @@
+id: service-bundle-interpretation
+version: 1.6.0
+type: shared-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Interpret client-requested multi-component or multi-service requests without creating booking.
+  source_spec: specs/modules/shared/service-bundle-interpretation.yaml
+  change_type: staff_group_constraints_followup
+  updated: '2026-09-04T00:00:00Z'
+  notes: Adds subgroup-specific staff constraints for mixed same-master and multi-master sequential service packages without changing the global staff_requirement envelope.
+  description: Interpret client-requested multi-component or multi-service requests without creating booking.
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.service_bundle_interpretation
+  module_version: v1
+  package_name: normalization
+  runtime_function: interpret_service_bundle
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Interpret multiple requested services as bundle candidates without creating booking.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - raw_service_bundle
+    optional:
+    - raw_client_text
+    - client_request_components
+    - service_candidates
+    - duration_context
+    - visit_mode_hint
+    - staff_requirement_hint
+  outputs:
+  - bundle_items
+  - canonical_service_selection
+  - canonical_selection_type
+  - resolved_service_ids
+  - included_components
+  - visit_mode
+  - staff_requirement
+  - bundle_slot_constraints
+  - bundle_status
+  - missing_items
+  - state_patch
+  required_tools:
+  - service-catalog-read
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_TENANT_CONFIG
+  - TRUST_POLICY_STATE_RUNTIME
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Read raw_service_bundle and extracted client_request_components.
+  - Treat client_request_components as service-like words, not final service_id values.
+  - First check whether the requested components map to one YClients complex service.
+  - If one complex service exists, return canonical_selection_type=single_service_id and do not create multiple bundle_items.
+  - Count true service units only after complex-service and included-component resolution.
+  - Do not count included components such as removal, coating, strengthening, design, lash volume, brow correction plus coloring or coloring parameters as separate service units unless YClients catalog confirms standalone service_id values.
+  - If no complex service exists and the client explicitly requested several services, normalize them as multiple_service_ids.
+  - For one-client same-day true multiple service requests, set visit_mode=single_day_sequential.
+  - Set staff_requirement=same_staff_required only when the client, catalog or tool validation requires one staff member for all resolved_service_ids.
+  - Set staff_requirement=different_staff_allowed when services may be performed by one or different staff members.
+  - Set staff_requirement=different_staff_required only when catalog or tool validation requires different staff members.
+  - When a staff requirement applies only to a subset of resolved services, represent it in bundle_slot_constraints.staff_group_constraints instead of applying the rule to the whole bundle.
+  - For mixed subgroup rules, keep staff_requirement as the broadest safe package envelope; normally use different_staff_allowed unless an all-package rule requires another value.
+  - Create hard subgroup relations only from explicit client wording, current catalog rules or validated tool results; do not infer them from category similarity.
+  - Treat the order of listed services as flexible unless the client explicitly says first, then, after, before or gives an end-before constraint that makes order a hard constraint.
+  - For self same-day 3+ service requests, use the same single_day_sequential package planning.
+  - Treat before 14:00, after 18:00, morning, evening and similar wording as time constraints, not as parallel-service requests.
+  - "Detect phrases that exclude automation and require handoff: одновременно, в 4 руки, параллельно, разными мастерами одновременно, разные дни, в другой день."
+  - Do not infer additional services from historical operator upsell or cross-sell patterns.
+  - Ask clarification only when required to distinguish complex service versus multiple services versus standalone service.
+  - Mark unresolved items.
+  - Return bundle context for booking package.
+  staff_group_constraint_contract:
+    storage: bundle_slot_constraints.staff_group_constraints and request_parameters_context.service_bundle when State persistence is needed
+    item_schema:
+      required:
+      - group_id
+      - service_ids
+      - same_staff_policy
+      optional:
+      - master_id
+      - master_constraint
+      - different_from_group_ids
+      - source
+    allowed_values:
+      same_staff_policy:
+      - same_staff_required
+      - same_staff_preferred
+      - any_staff
+      master_constraint:
+      - specific_master_required
+      - specific_master_preferred
+      - none
+      source:
+      - client_wording
+      - catalog_validation
+      - tool_validation
+    validation_rules:
+    - service_ids must be a non-empty subset of current resolved_service_ids.
+    - Each service_id may belong to at most one staff group in this MVP contract.
+    - group_id must be deterministic and unique inside the current service bundle.
+    - master_id may be used only when resolved through current master normalization or YClients-backed validation.
+    - different_from_group_ids may reference only existing groups and must not reference the same group.
+    - same_staff_required, specific_master_required and different_from_group_ids are hard constraints and must not be silently relaxed.
+    - same_staff_preferred and specific_master_preferred are soft preferences used for ranking, not hard filtering.
+    - Services outside staff_group_constraints remain governed by the global staff_requirement and their own validated constraints.
+    - If a hard subgroup relation is ambiguous or internally conflicting, return need_clarification before slot search; use existing handoff policy only if the conflict remains unsafe.
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - request_parameters_context.service_parameters
+    - request_parameters_context.missing_required_fields
+    - request_parameters_context.raw_client_service_text
+    - request_parameters_context.client_request_components
+    - request_parameters_context.canonical_service_selection
+    - request_parameters_context.canonical_selection_type
+    - request_parameters_context.resolved_service_ids
+    - request_parameters_context.included_components
+    - request_parameters_context.visit_mode
+    - request_parameters_context.staff_requirement
+    - request_parameters_context.service_bundle
+  blocking_rules:
+  - Block slot search if any required bundle item is unresolved.
+  - Block slot search if canonical_service_selection is missing.
+  - Block adding included components as separate services.
+  - Block same-day sequential flow if client requested simultaneous services, 4 hands, parallel services or different days.
+  - Block same-day sequential flow if any true service unit is unresolved.
+  - Block silent order change when explicit service order or end-before constraint exists.
+  - Block same_staff_required assumption unless client wording, catalog or tool validation confirms it.
+  - Block slot search when staff_group_constraints reference unresolved services, invalid groups or conflicting hard staff relations.
+  - Block this package flow if multiple people or different days are detected.
+  - Block bot-initiated upsell and cross-sell in MVP.
+  handoff_triggers:
+  - Non-standard multi-person or complex combo outside MVP.
+  - Requested service combination cannot be resolved through YClients.
+  - No staff member can perform resolved multiple_service_ids and client insists on one master.
+  - Client explicitly requests parallel services, simultaneous services or 4 hands.
+  - Self same-day sequential service package cannot be resolved through YClients.
+  - Multiple people or different days are detected inside same-day sequential package flow.
+  - Client asks for exception to catalog or service rules.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  - Do not split client components into separate service_id values without YClients confirmation.
+  - Do not add included components as separate services.
+  - Do not offer unrequested services, upgrades or related services by bot initiative in MVP.
+  - Do not convert operator upsell/cross-sell history into runtime behavior.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - BUNDLE_EMPTY
+  - BUNDLE_ITEM_UNRESOLVED
+  - BUNDLE_TOO_COMPLEX
+  - CATALOG_UNAVAILABLE
+  - COMPLEX_SERVICE_RESOLUTION_FAILED
+  - INCLUDED_COMPONENT_DUPLICATED
+  - SAME_STAFF_UNAVAILABLE
+  - VISIT_MODE_MISMATCH
+  - BOT_INITIATED_UPSELL_BLOCKED
+  - BOT_INITIATED_CROSS_SELL_BLOCKED
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+  - Ask short clarification when normalized result is ambiguous.
+test_cases:
+- id: bundle_two
+  input: маникюр и педикюр
+  expected: resolved_multiple_service_ids_or_single_complex_according_to_catalog
+  expected_policy: single_day_sequential_with_staff_requirement_from_catalog_or_constraints
+- id: bundle_two_services_sequential_multi_staff_allowed
+  input: стрижка и маникюр завтра
+  expected: resolved_multiple_service_ids
+  expected_policy: single_day_sequential_different_staff_allowed
+- id: bundle_self_same_day_3plus
+  input: маникюр, педикюр и брови завтра
+  expected: resolved_multiple_service_ids
+  expected_policy: sequential_same_day_package
+- id: bundle_self_same_day_3plus_with_time_limit
+  input: маникюр, педикюр и брови завтра до 14:00
+  expected: resolved_multiple_service_ids
+  expected_policy: time_limit_is_not_parallel_request
+- id: bundle_self_same_day_3plus_parallel
+  input: маникюр, педикюр и брови одновременно
+  expected: handoff_required
+  expected_error_code: VISIT_MODE_MISMATCH
+- id: bundle_self_same_day_3plus_complex_components
+  input: маникюр со снятием, покрытием и дизайном, педикюр и брови
+  expected: resolved_multiple_service_ids
+  expected_policy: included_components_not_counted_as_services
+- id: bundle_manicure_complex
+  input: маникюр со снятием и покрытием
+  expected: resolved_single_service_id_without_standalone_removal
+  expected_policy: included_component_not_duplicated
+- id: bundle_brow_complex
+  input: коррекция и окрашивание бровей
+  expected: resolved_single_service_id_if_catalog_complex_exists
+  expected_policy: complex_service_resolution
+- id: bundle_hair_same_master
+  input: окрашивание и стрижка
+  expected: resolved_multiple_service_ids
+  expected_policy: same_staff_required_if_catalog_or_client_requires_same_staff
+- id: bundle_mixed_staff_group_required
+  input: "Окрашивание и стрижку хочу у одного мастера, потом маникюр у любого"
+  expected: "staff_requirement=different_staff_allowed; bundle_slot_constraints contains one same_staff_required group for coloring+haircut"
+- id: bundle_two_same_staff_groups_different
+  input: "Маникюр и педикюр у одного мастера, брови и ресницы у другого"
+  expected: "two same_staff_required groups; second group different_from_group_ids references first"
+- id: bundle_staff_group_preferred
+  input: "Если получится, маникюр и педикюр лучше у одного мастера, брови у любого"
+  expected: "same_staff_preferred group; do not hard-filter candidates solely for different staff"
+- id: bundle_explicit_order_constraint
+  input: сначала маникюр, потом ресницы
+  expected: resolved_multiple_service_ids
+  expected_policy: explicit_service_order_preserved
+- id: bundle_simultaneous_excluded
+  input: маникюр и педикюр одновременно
+  expected: VISIT_MODE_MISMATCH
+- id: bundle_multi_person_handoff
+  input: запишите меня и маму на маникюр
+  expected: handoff_required
+- id: bundle_unclear
+  input: ногти и что-нибудь с волосами
+  expected: need_clarification
+human_notes:
+- Runtime implementation should live in package normalization.interpret_service_bundle.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+changelog:
+- version: 1.6.0
+  date: '2026-09-04T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added staff_group_constraints inside bundle_slot_constraints for mixed same-master, preferred-same-master and different-group requirements."
+  reason: "Represent operator-style requests where master requirements apply only to selected service subsets without over-applying them to the whole visit."
+- version: 1.5.0
+  date: '2026-07-08T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added one-client same-day sequential multi-service interpretation with flexible service order and same/different staff support."
+  reason: "Allow real 2+ service booking patterns where services are performed sequentially by one or different staff while preserving included-component and handoff boundaries."
+- version: 1.4.0
+  date: '2026-07-07T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added explicit interpretation for self same-day 3+ service packages, sequential-only automation and handoff for parallel or four-hands requests."
+  reason: "Support real client cases where one client requests three or more services in one day while blocking multi-person, multi-day and parallel-service cases from unsafe automation."
+- version: 1.3.0
+  date: '2026-07-03T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added complex service resolution before bundle splitting, same-day same-staff rules for true multiple service_id requests and MVP ban on bot-initiated upsell/cross-sell."
+  reason: "Prevent multi-component client wording from being treated as separate services when YClients has one complex service, while still supporting real client-requested 2-service bookings."
+- version: 1.2.0
+  date: '2026-06-29T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Aligned bundle interpretation with slot-selection policy and blocking of unresolved required bundle items."
+  reason: "Support multi-service slot selection without unsafe assumptions about duration, order or manual coordination."
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.

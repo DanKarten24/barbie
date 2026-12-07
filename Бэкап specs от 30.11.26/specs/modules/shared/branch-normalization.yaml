@@ -1,0 +1,150 @@
+id: branch-normalization
+version: 1.3.0
+type: shared-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Resolve user branch wording to known branch_id from trusted branch directory.
+  source_spec: specs/modules/shared/branch-normalization.yaml
+  change_type: bounded_branch_subset_constraints
+  updated: '2026-09-20T00:00:00Z'
+  notes: Preserves explicit allowed branch subsets and soft branch preferences without widening them to any branch.
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.branch_normalization
+  module_version: v2
+  package_name: normalization
+  runtime_function: normalize_branch
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Resolve user branch wording to known branch_id from trusted branch directory.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - raw_branch_query
+    optional:
+    - city_hint
+    - booking_context
+  outputs:
+  - branch_id candidates
+  - final_branch_id if confident
+  - branch_constraint_type
+  - allowed_branch_ids
+  - preferred_branch_ids
+  - branch_normalization_status
+  - state_patch
+  required_tools:
+  - branch-directory-read
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_TENANT_CONFIG
+  - TRUST_POLICY_STATE_RUNTIME
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Read branch directory.
+  - Match by address, short name or known alias.
+  - Classify branch wording as required, preferred, flexible, unknown or derived.
+  - Treat "только", "строго", exact branch address as required.
+  - Treat "лучше", "желательно", "удобнее" as preferred.
+  - Treat "любой филиал", "где быстрее", "неважно" as flexible and do not set branch_id hard filter.
+  - When the client explicitly enumerates two or more acceptable branches such as "Сакко или Гоголя", resolve every member through branch-directory-read and return allowed_branch_ids as one hard allowed subset; this is not equivalent to any branch.
+  - When wording explicitly makes an enumerated subset a preference rather than a hard limit, return preferred_branch_ids separately and do not convert it into allowed_branch_ids.
+  - If any member of an explicit branch subset is unresolved or ambiguous, preserve resolved members but return need_clarification; do not silently drop the unresolved member or widen the subset.
+  - Pass allowed_branch_ids/preferred_branch_ids to shared.slot_selection_policy as transient normalized output; this module does not create the canonical slot_search_constraints object.
+  - Return final branch or clarification.
+  bounded_branch_output_lifecycle:
+    fields: [allowed_branch_ids, preferred_branch_ids]
+    creator: shared.branch_normalization
+    source: "client branch wording resolved against branch-directory-read"
+    state_path: "none in this module; canonical persistence is request_parameters_context.slot_search_constraints via shared.slot_selection_policy"
+    readers: [shared.slot_selection_policy]
+    validation: "ids are unique trusted current branch ids; an explicit hard subset cannot contain an unresolved member"
+    blocking: "ambiguous/unresolved explicit subset blocks executable slot-search constraints"
+    error_code: BRANCH_SET_INVALID
+    tests: [branch_allowed_subset, branch_allowed_subset_member_ambiguous]
+    invalidation: "new client branch wording supersedes prior transient output and causes slot_selection_policy to rebuild constraint_set_hash"
+
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - request_parameters_context.branch
+  blocking_rules:
+  - Block branch-specific slot search if branch is ambiguous.
+  - Block an explicit allowed branch subset if any named member is unresolved or ambiguous.
+  - Do not replace an explicit allowed branch subset with any-branch search.
+  - Do not offer another branch when branch_constraint_type is required unless client gives permission.
+  handoff_triggers:
+  - Client reports wrong branch data or access conflict.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - BRANCH_UNRESOLVED
+  - BRANCH_AMBIGUOUS
+  - BRANCH_DIRECTORY_UNAVAILABLE
+  - BRANCH_SET_INVALID
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+  - Ask short clarification when normalized result is ambiguous.
+test_cases:
+- id: branch_govorova
+  input: на Говорова
+  expected: branch_id
+- id: branch_all
+  input: любой филиал
+  expected: no branch constraint
+- id: branch_allowed_subset
+  input: на Сакко или Гоголя
+  expected: allowed_branch_ids contains exactly the two resolved branches and is not any-branch
+- id: branch_allowed_subset_member_ambiguous
+  input: на Сакко или на филиале у парка
+  expected: need_clarification and no widening outside the resolved explicit subset
+human_notes:
+- Runtime implementation should live in package normalization.normalize_branch.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+changelog:
+- version: 1.3.0
+  date: '2026-09-20T00:00:00Z'
+  author: architect
+  reviewer: developer
+  changes: "Added explicit allowed/preferred branch subset normalization and ambiguity-safe subset handling."
+  reason: "Preserve client wording such as two acceptable branches without treating the request as any-branch availability."
+- version: 1.2.0
+  date: '2026-06-29T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added branch_constraint_type with required, preferred, flexible, unknown and derived branch handling."
+  reason: "Support real client wording such as only one branch, preferred branch, any branch and fastest branch."
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.

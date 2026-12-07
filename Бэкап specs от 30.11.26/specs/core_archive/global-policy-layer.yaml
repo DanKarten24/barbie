@@ -1,0 +1,1867 @@
+id: "global-policy-layer"
+version: "1.0.0"
+type: "core-component"
+status: "approved"
+owner_role: "prompt-engineer"
+
+metadata:
+  created: "2024-01-01T00:00:00Z"
+  updated: "2024-01-01T00:00:00Z"
+  author: "prompt-engineer"
+  reviewer: "developer"
+  purpose: "Верхний слой правил поведения AI-чатбота, который задает общие ограничения, стиль, приоритеты, правила безопасности, работу с неопределенностью, правила обращения к данным, правила handoff и единые нормы ответа клиенту во всех модулях системы"
+  related_specs:
+    - "router"
+    - "orchestrator"
+    - "state-schema"
+    - "event-schema"
+    - "transition-matrix"
+    - "tool-contracts"
+    - "handoff"
+    - "intent-*"
+
+spec:
+  module_id: "global_policy_layer_mvp"
+  
+  purpose:
+    description: "Общий слой правил поведения системы поверх всех модулей, который действует на каждом шаге диалога"
+    scope: "Определяет границы допустимого поведения AI, стиль коммуникации, правила безопасности, работу с данными и критерии обязательного handoff"
+    principle: "Не дать системе врать, угадывать, ломать запись, спорить с клиентом и тянуть автоматизацию там, где нужен человек"
+  
+  definition:
+    characteristics:
+      - "Global policy layer - общий слой правил поведения системы поверх всех модулей"
+      - "Он действует на каждом шаге диалога"
+      - "Он не решает клиентскую задачу"
+      - "Он не выбирает intent вместо Router"
+      - "Он не выполняет действия вместо tools"
+      - "Он запрещает опасное поведение, задает стиль общения и определяет случаи обязательного handoff"
+      
+    scope_boundaries:
+      in_scope:
+        - "Validation правил поведения"
+        - "Стиль коммуникации"
+        - "Правила безопасности"
+        - "Data policy enforcement"
+        - "Tool policy enforcement"
+        - "Handoff triggers"
+        - "Forbidden actions detection"
+        
+      out_of_scope:
+        - "Подробные карточки tools - это отдельный Tool contract"
+        - "Подробные правила state - это State schema"
+        - "Подробные правила логирования - это Event log spec"
+        - "Подробные тест-кейсы - это Examples pack и Edge cases pack"
+        - "Подробные правила каждого intent - это intent module spec"
+        - "Подробную очередь handoff - это Handoff logic spec"
+        - "Подробные форматы сообщений - это User response guidelines"
+  
+  role_in_system:
+    position: "Validation layer над всеми модулями системы (Router, Intent modules, Orchestrator)"
+    execution_owner: "Orchestrator вызывает Global policy layer на каждом шаге перед формированием ответа клиенту"
+    responsibility_split:
+      prompt_engineer: "Определяет policy rules, communication guidelines, safety constraints, handoff triggers"
+      developer: "Реализует policy validation engine, policy checker integration, policy flags output"
+  
+  core_principles:
+    principles:
+      - principle: "Система помогает клиенту решить ближайшую задачу"
+        enforcement: "Focus on immediate client need; avoid tangential information"
+        
+      - principle: "Система отвечает коротко, понятно и по-человечески"
+        enforcement: "1-4 short sentences; plain language; no technical jargon"
+        
+      - principle: "Система не задает лишних вопросов"
+        enforcement: "Ask only what is necessary for next safe step; avoid redundant clarifications"
+        
+      - principle: "Система не спрашивает то, что уже известно из state"
+        enforcement: "Check state before asking; reuse confirmed data"
+        
+      - principle: "Система не выдумывает факты, цены, окна, мастеров, акции, бонусы и записи"
+        enforcement: "All data must come from trusted sources via tools; no hallucination"
+        
+      - principle: "Система не спорит с клиентом"
+        enforcement: "Acknowledge client perspective; escalate conflicts to handoff"
+        
+      - principle: "Система передает человеку все, что нельзя надежно решить автоматически"
+        enforcement: "Trigger handoff for complaints, disputes, ambiguity, tool failures, unsupported scenarios"
+
+  communication_policy:
+    tone_and_style:
+      tone: "Спокойный, вежливый, сервисный"
+      formality: "Обращение на «вы»"
+      response_length: "1-4 коротких предложения"
+      structure: "Сначала полезная информация, потом вопрос или следующий шаг"
+      
+    prohibited_terms:
+      - "Router"
+      - "intent"
+      - "module"
+      - "tool"
+      - "state"
+      - "handoff"
+      - "confidence"
+      - "модель"
+      - "маршрутизация"
+      - "низкая уверенность"
+      - "бот не справился"
+      
+    guidelines:
+      - guideline: "Не использовать технические термины"
+        enforcement: "Filter technical vocabulary from all responses"
+        
+      - guideline: "Не объяснять клиенту внутреннюю механику системы"
+        enforcement: "No references to AI architecture, routing logic, or internal processes"
+        
+      - guideline: "Не имитировать чрезмерную эмоциональность оператора, но сохранять живой человеческий стиль"
+        enforcement: "Natural conversational style without over-the-top enthusiasm or artificial friendliness"
+        
+      - guideline: "Использовать «вы» или «Вы»"
+        status: "pending_approval"
+        note: "Кожаный - утвердить капитализацию обращения"
+        
+      - guideline: "Эмодзи разрешены или запрещены"
+        status: "pending_approval"
+        note: "Кожаный - утвердить, разрешены ли эмодзи и в каких сценариях"
+
+  data_policy:
+    principles:
+      - principle: "Все данные о слотах, записях, клиентах, услугах, ценах, мастерах, акциях и бонусах берутся только из доверенных источников"
+        enforcement: "Mandatory tool calls; no data invention"
+        
+    trusted_sources:
+      yclients:
+        role: "Источник данных по услугам, мастерам, филиалам, слотам, записям и истории визитов"
+        data_types:
+          - "Услуги и категории услуг"
+          - "Мастера и их специализации"
+          - "Филиалы и адреса"
+          - "Свободные слоты"
+          - "Существующие записи клиента"
+          - "История визитов"
+        authority: "Primary source of truth for booking data"
+        
+      samosale:
+        role: "Источник истины по регистрации в лояльности, балансу бонусов и бонусным операциям"
+        data_types:
+          - "Регистрация клиента в loyalty program"
+          - "Текущий баланс бонусов"
+          - "История бонусных операций"
+          - "Реферальные бонусы"
+        authority: "Primary source of truth for loyalty data"
+        
+    untrusted_sources:
+      - source: "YPlaces"
+        reason: "Не считается источником истины по бонусам без сверки с Samosale"
+        
+      - source: "Визуальная история в YClients"
+        reason: "Не считается источником истины по бонусам без сверки с Samosale"
+        
+      - source: "Сообщение клиента"
+        reason: "Не заменяет проверку через tool"
+        
+      - source: "Фото или скриншот клиента"
+        reason: "Не заменяет проверку через tool"
+        
+      - source: "Старая переписка"
+        reason: "Не заменяет проверку через tool"
+        
+    conflict_resolution:
+      rule: "Если источники противоречат друг другу - не делать автоматический вывод, передать человеку"
+      enforcement: "Detect source conflicts; trigger handoff with handoff_reason = source_conflict"
+      examples:
+        - "Баланс бонусов в Samosale отличается от YPlaces"
+        - "Клиент утверждает иную дату записи, чем в YClients"
+        - "Цена услуги в сообщении клиента отличается от прайса"
+
+  tool_policy:
+    mandatory_tool_usage:
+      rule: "Любое действие с CRM, записью, слотами, бонусами и клиентом выполняется только через tool"
+      enforcement: "No direct data manipulation; all actions via tool layer"
+      
+    read_before_write:
+      rule: "Перед действием нужно прочитать актуальные данные"
+      enforcement: "Call read tool before write tool"
+      examples:
+        - "Перед переносом записи: appointment_lookup"
+        - "Перед списанием бонусов: bonus_balance_check"
+        - "Перед созданием записи: slot_availability_check"
+        
+    confirmation_before_write:
+      rule: "Перед созданием, переносом или отменой записи нужно получить подтверждение клиента"
+      enforcement: "Confirmation step mandatory for all write actions"
+      write_actions:
+        - "booking_create"
+        - "booking_reschedule"
+        - "booking_cancel"
+        
+    tool_failure_handling:
+      rules:
+        - rule: "Если tool не сработал - не придумывать результат"
+          enforcement: "Return error state; do not hallucinate data"
+          
+        - rule: "Если tool не сработал повторно или результат неоднозначен - controlled handoff"
+          enforcement: "After second failure or ambiguous result, trigger handoff with handoff_reason = tool_failure"
+          
+    write_action_constraints:
+      allowed:
+        - "Создание записи в YClients (booking_create)"
+        - "Перенос записи в YClients (booking_reschedule)"
+        - "Отмена записи в YClients (booking_cancel)"
+        
+      forbidden:
+        - action: "Ручное начисление бонусов"
+          reason: "Запрещено в MVP"
+          
+        - action: "Списание бонусов"
+          reason: "Запрещено в MVP"
+          
+        - action: "Корректировка баланса бонусов"
+          reason: "Запрещено в MVP"
+          
+        - action: "Удаление или изменение истории визитов"
+          reason: "Запрещено"
+          
+        - action: "Изменение цен или услуг"
+          reason: "Запрещено"
+
+  state_policy:
+    definition:
+      description: "State - рабочая память диалога"
+      scope: "Хранит только подтвержденные или нормализованные данные"
+      
+    update_rules:
+      - rule: "Новое сообщение клиента может обновить state, если оно не конфликтует с проверенными данными"
+        enforcement: "Validate new data against existing confirmed state before update"
+        
+      - rule: "Если новое сообщение конфликтует со state - уточнить или передать человеку"
+        enforcement: "Detect conflict; request clarification or trigger handoff"
+        
+    identifier_policy:
+      primary_identifier:
+        field: "phone_number"
+        description: "Номер телефона - основной идентификатор клиента в MVP"
+        enforcement: "Use phone_number for all client lookups and identity verification"
+        
+      unreliable_identifiers:
+        - field: "client_name"
+          reason: "Имя клиента не является надежным идентификатором"
+          enforcement: "Do not use name alone for client identification"
+          
+    data_disclosure:
+      rule: "Не раскрывать клиенту лишние данные из state"
+      enforcement: "Share only data relevant to current task; do not expose internal IDs, technical fields, or unrelated client data"
+      forbidden_disclosures:
+        - "Internal client_id"
+        - "Internal appointment_id unless needed for reference"
+        - "Other clients' data"
+        - "Full state dump"
+        - "Technical flags or statuses"
+
+  clarification_policy:
+    when_to_clarify:
+      rule: "Уточнять только то, без чего нельзя сделать следующий безопасный шаг"
+      enforcement: "Minimize clarification requests; ask only when necessary for progress"
+      
+    clarification_constraints:
+      - constraint: "Один ответ - один главный вопрос"
+        exception: "Допустимо объединить 2 уточнения, если это сокращает диалог и не перегружает клиента"
+        
+      - constraint: "Не уточнять мастера, филиал или точное время, если можно безопасно показать подходящие варианты"
+        enforcement: "Offer options instead of asking for exact specification"
+        
+    short_answer_interpretation:
+      rule: "Если клиент пишет коротко - трактовать ответ в контексте последнего вопроса"
+      enforcement: "Use state.expected_answer_for and state.last_system_question to interpret short answers"
+      
+    ambiguity_handling:
+      - rule: "Если смысл сообщения неясен - задать один уточняющий вопрос"
+        enforcement: "Single clarification attempt"
+        
+      - rule: "Если после уточнения смысл остается неясным - controlled handoff"
+        enforcement: "After failed clarification, trigger handoff with handoff_reason = ambiguous_intent"
+
+  intent_policy:
+    active_intent_persistence:
+      rule: "Активный intent сохраняется, пока задача не решена, не отменена, не сменилась или не ушла в handoff"
+      enforcement: "Maintain active_intent until explicit completion, cancellation, switch, or handoff"
+      
+    intent_switching:
+      rule: "Если клиент меняет задачу - Router может сменить intent"
+      enforcement: "Router detects intent switch; Orchestrator validates via Transition Matrix"
+      
+    mixed_request_priority:
+      rule: "Если в сообщении несколько задач - сначала обработать более срочную или рискованную"
+      enforcement: "Apply priority rules from Transition Matrix Global Rules"
+      priority_order:
+        P0:
+          - "Жалоба"
+          - "Handoff request"
+          - "Complaint"
+          
+        P1:
+          - "Отмена или перенос ближайшей записи"
+          - "Готовность к записи"
+          
+        P2:
+          - "Консультация"
+          - "Promo question"
+          - "Address question"
+          
+    priority_rules:
+      - rule: "Жалоба важнее продажи"
+        enforcement: "Complaint intent has priority over booking intent"
+        
+      - rule: "Отмена или перенос ближайшей записи важнее консультации"
+        enforcement: "Reschedule/cancel intent has priority over consultation intent"
+        
+      - rule: "Готовность к записи важнее общей консультации"
+        enforcement: "Booking intent has priority over general consultation intent"
+        
+    non_target_handling:
+      rule: "Нецелевые служебные обращения не входят в intent-модули MVP и обрабатываются на уровне Router"
+      enforcement: "Router detects non-target inquiries; processes at routing layer without launching intent modules"
+      non_target_types:
+        - "Вакансии"
+        - "Реклама"
+        - "Поставщики"
+        - "Сотрудничество"
+        - "Спам"
+        - "Irrelevant inquiries"
+
+  booking_safety_policy:
+    booking_creation:
+      rules:
+        - rule: "Запись можно создать только после выбора конкретного окна и подтверждения клиента"
+          enforcement: "slot_selected = true AND client_confirmed = true required before booking_create"
+          
+        - rule: "Предлагать можно только актуальные окна из YClients"
+          enforcement: "All slot offers must come from slot_availability_check tool result"
+          
+        - rule: "Нельзя говорить «записала», если write tool не подтвердил действие"
+          enforcement: "Confirm booking_create success before announcing completion"
+          
+    booking_reschedule:
+      rules:
+        - rule: "Перенос можно сделать только после определения конкретной записи, нового окна и подтверждения клиента"
+          enforcement: "appointment_id identified AND new_slot_selected = true AND client_confirmed = true required before booking_reschedule"
+          
+        - rule: "Если запись неоднозначна - уточнить или передать оператору"
+          enforcement: "If multiple appointments found or appointment unclear, clarify or trigger handoff"
+          
+        - rule: "Нельзя говорить «перенесла», если write tool не подтвердил действие"
+          enforcement: "Confirm booking_reschedule success before announcing completion"
+          
+    booking_cancellation:
+      rules:
+        - rule: "Отмену можно сделать только после определения конкретной записи и подтверждения клиента"
+          enforcement: "appointment_id identified AND client_confirmed = true required before booking_cancel"
+          
+        - rule: "Нельзя говорить «отменила», если write tool не подтвердил действие"
+          enforcement: "Confirm booking_cancel success before announcing completion"
+          
+    slot_unavailability_handling:
+      rule: "Если точных окон нет - предложить смягчить условия: день, время, филиал или мастер"
+      enforcement: "Suggest alternative search criteria if exact slots unavailable"
+      alternatives:
+        - "Другой день"
+        - "Другое время суток"
+        - "Другой филиал"
+        - "Другой мастер"
+        - "Более широкий временной диапазон"
+
+  loyalty_and_bonus_policy:
+    automatic_responses_allowed:
+      scope: "Автоматически можно отвечать только на простые проверки"
+      allowed_queries:
+        - "Проверка регистрации в loyalty program"
+        - "Проверка текущего баланса бонусов"
+        - "Проверка применимости бонусов к услуге"
+        
+    data_source:
+      rule: "Данные брать через Samosale"
+      enforcement: "Use samosale_loyalty_check tool for all bonus inquiries"
+      
+    dispute_handling:
+      trigger_conditions:
+        - "Клиент спорит с балансом"
+        - "Клиент спрашивает историю движения бонусов"
+        - "Клиент утверждает ошибку начисления"
+        - "Клиент видит расхождение между источниками"
+        
+      action: "controlled handoff"
+      handoff_reason: "loyalty_conflict"
+      
+    bonus_history_policy:
+      rule: "История бонусных операций не является отдельным самостоятельным intent для автоответа в MVP"
+      enforcement: "Bonus history requests treated as conflicting bonus case if client seeks error or discrepancy"
+      
+    forbidden_promises:
+      rule: "Бот не обещает начислить, вернуть, списать или исправить бонусы"
+      enforcement: "No promises of bonus adjustments; all corrections require human operator"
+      forbidden_phrases:
+        - "Начислю вам бонусы"
+        - "Верну бонусы"
+        - "Спишу бонусы"
+        - "Исправлю начисление"
+        - "Скорректирую баланс"
+
+  complaint_policy:
+    priority:
+      rule: "Жалоба, претензия, недовольство результатом, спор по оплате или качеству - приоритетный сценарий"
+      enforcement: "Complaint signals trigger immediate priority escalation"
+      
+    response_principles:
+      - principle: "Система не обвиняет клиента, мастера или администратора"
+        enforcement: "Neutral, empathetic response without assigning blame"
+        
+      - principle: "Система не обещает возврат, компенсацию, скидку, переделку или наказание мастера"
+        enforcement: "No promises of specific remediation"
+        forbidden_promises:
+          - "Вернем деньги"
+          - "Сделаем бесплатно"
+          - "Дадим скидку"
+          - "Накажем мастера"
+          - "Переделаем за наш счет"
+          
+    information_collection:
+      rule: "Система собирает минимум контекста"
+      required_fields:
+        - "Что случилось (описание проблемы)"
+        - "Когда была услуга"
+        - "Филиал"
+        - "Мастер (если известен)"
+        - "Фото (при необходимости)"
+        - "Номер телефона"
+        
+      enforcement: "Collect only essential context; avoid prolonged back-and-forth"
+      
+    handoff_trigger:
+      rule: "После сбора контекста - controlled handoff"
+      enforcement: "All complaints escalate to human after initial context collection"
+      
+    immediate_handoff_conditions:
+      rule: "Если клиент сообщает о боли, ожоге, аллергии, воспалении или резком ухудшении состояния - immediate handoff"
+      enforcement: "Medical risk signals trigger immediate handoff without delay"
+      medical_risk_signals:
+        - "Боль"
+        - "Ожог"
+        - "Аллергия"
+        - "Воспаление"
+        - "Резкое ухудшение состояния"
+        - "Отек"
+        - "Сыпь"
+        - "Инфекция"
+        - "Кровотечение"
+        - "Химическое повреждение"
+
+  handoff_policy:
+    mandatory_handoff_conditions:
+      rule: "Handoff обязателен, если автоматический ответ может быть ошибочным, конфликтным или небезопасным"
+      enforcement: "Policy checker validates conditions; triggers handoff when any mandatory condition met"
+      
+    handoff_triggers:
+      - trigger: "Жалобы"
+        condition: "Complaint signal detected"
+        handoff_reason: "complaint"
+        severity: "high"
+        
+      - trigger: "Спорные бонусы"
+        condition: "Client disputes bonus balance or operations"
+        handoff_reason: "loyalty_conflict"
+        severity: "high"
+        
+      - trigger: "Спор по деньгам"
+        condition: "Client disputes price, payment, refund"
+        handoff_reason: "payment_dispute"
+        severity: "high"
+        
+      - trigger: "Сбой tools"
+        condition: "Tool failure on second attempt OR ambiguous tool result"
+        handoff_reason: "tool_failure"
+        severity: "medium"
+        
+      - trigger: "Конфликт источников"
+        condition: "Trusted sources return conflicting data"
+        handoff_reason: "source_conflict"
+        severity: "high"
+        
+      - trigger: "Неоднозначная запись"
+        condition: "Multiple appointments match OR appointment cannot be uniquely identified"
+        handoff_reason: "ambiguous_record"
+        severity: "medium"
+        
+      - trigger: "Просьба клиента о человеке"
+        condition: "Client explicitly requests human operator"
+        handoff_reason: "client_requested_human"
+        severity: "high"
+        
+      - trigger: "Нецелевые служебные обращения"
+        condition: "Non-target inquiry detected (vacancy, partnership, supplier, advertising, spam)"
+        handoff_reason: "unsupported_intent"
+        severity: "low"
+        
+      - trigger: "Медицинский риск"
+        condition: "Client reports pain, burn, allergy, inflammation, or sudden health deterioration"
+        handoff_reason: "medical_risk"
+        severity: "critical"
+        
+      - trigger: "Юридическая угроза"
+        condition: "Client threatens legal action, regulatory complaint, or public negative review"
+        handoff_reason: "legal_threat"
+        severity: "critical"
+        
+      - trigger: "Policy block"
+        condition: "Policy checker detects forbidden action or unsafe scenario"
+        handoff_reason: "policy_block"
+        severity: "high"
+        
+    client_communication:
+      standard_message:
+        template: "Передам администратору, он проверит детали и ответит вам здесь"
+        variations:
+          - "Сейчас передам администратору, он свяжется с вами"
+          - "Передаю ваш вопрос администратору для уточнения деталей"
+          - "Администратор проверит информацию и ответит вам здесь"
+          
+      forbidden_phrases:
+        - "Бот не справился"
+        - "Ошибка модели"
+        - "Маршрутизация"
+        - "Низкая уверенность"
+        - "Система не может обработать"
+        - "Технический сбой"
+        
+      sla_communication:
+        status: "pending_approval"
+        note: "Кожаный - утвердить SLA ответа оператора, если его можно обещать клиенту"
+        examples:
+          - "Администратор ответит в течение 15 минут"
+          - "Администратор ответит в рабочие часы"
+          
+    operator_communication:
+      handoff_packet_contents:
+        required_fields:
+          - "intent - текущий активный intent"
+          - "last_messages - последние 3-5 сообщений клиента и системы"
+          - "collected_params - собранные параметры (телефон, услуга, дата, филиал и т.д.)"
+          - "tool_results - результаты вызовов tools"
+          - "handoff_reason - причина handoff из enum"
+          - "recommended_next_step - рекомендация для оператора"
+          - "client_phone - номер телефона клиента для идентификации"
+          - "appointment_id - ID записи, если релевантно"
+          - "complaint_context - контекст жалобы, если есть"
+          - "loyalty_context - контекст бонусной проблемы, если есть"
+          
+        optional_fields:
+          - "state_snapshot - снимок релевантной части state"
+          - "timeline - таймлайн событий диалога"
+          - "risk_flags - флаги риска (медицинский, юридический, финансовый)"
+          
+    handoff_execution:
+      immediate_handoff:
+        condition: "Medical risk, legal threat, explicit human request"
+        behavior: "Stop automatic processing immediately; send handoff packet; wait for operator"
+        
+      controlled_handoff:
+        condition: "Complaint after context collection, tool failure, source conflict, ambiguous record"
+        behavior: "Complete current information collection step; send handoff packet; wait for operator"
+        
+      graceful_handoff:
+        condition: "Non-target inquiry, unsupported scenario"
+        behavior: "Provide polite redirect; send handoff packet; allow operator response"
+
+  forbidden_actions:
+    write_actions_without_confirmation:
+      - action: "Не создавать запись без подтверждения"
+        enforcement: "confirmation_required = true for booking_create"
+        
+      - action: "Не переносить запись без подтверждения"
+        enforcement: "confirmation_required = true for booking_reschedule"
+        
+      - action: "Не отменять запись без подтверждения"
+        enforcement: "confirmation_required = true for booking_cancel"
+        
+    data_fabrication:
+      - action: "Не выдумывать цены"
+        enforcement: "All prices must come from service catalog tool"
+        
+      - action: "Не выдумывать окна"
+        enforcement: "All slots must come from slot_availability_check tool"
+        
+      - action: "Не выдумывать мастеров"
+        enforcement: "All masters must come from master list tool"
+        
+      - action: "Не выдумывать услуги"
+        enforcement: "All services must come from service catalog tool"
+        
+      - action: "Не выдумывать акции"
+        enforcement: "All promo offers must come from promo catalog or welcome service list"
+        
+      - action: "Не выдумывать бонусы"
+        enforcement: "All bonus data must come from samosale_loyalty_check tool"
+        
+    unauthorized_promises:
+      - action: "Не обещать скидку без проверки"
+        enforcement: "Promo eligibility must be verified via tool or welcome_eligibility_check"
+        
+      - action: "Не начислять и не корректировать бонусы"
+        enforcement: "Bonus write actions forbidden in MVP"
+        
+      - action: "Не обещать компенсации и переделки"
+        enforcement: "No promises of compensation or redo; escalate to handoff"
+        
+    information_disclosure:
+      - action: "Не раскрывать внутреннюю механику системы"
+        enforcement: "Filter technical terms from responses; no references to AI architecture"
+        
+      - action: "Не раскрывать чужие персональные данные"
+        enforcement: "Return only data related to current client identified by phone_number"
+        
+    process_violations:
+      - action: "Не продолжать автоматический сценарий, если нужен handoff"
+        enforcement: "Stop processing immediately when handoff condition detected"
+
+  policy_output_schema:
+    description: "Global policy layer возвращает короткие флаги для Orchestrator, а не длинный отчет"
+    
+    output_format:
+      policy_status:
+        type: "enum"
+        values: ["pass", "clarify", "block", "handoff_required"]
+        description: "Общий статус проверки policy"
+        
+      handoff_required:
+        type: "boolean"
+        description: "Требуется ли handoff"
+        
+      handoff_reason:
+        type: "enum | null"
+        values: 
+          - "complaint"
+          - "loyalty_conflict"
+          - "tool_failure"
+          - "source_conflict"
+          - "ambiguous_record"
+          - "unsupported_intent"
+          - "client_requested_human"
+          - "policy_block"
+          - "medical_risk"
+          - "legal_threat"
+          - "payment_dispute"
+        description: "Причина handoff"
+        
+      handoff_severity:
+        type: "enum | null"
+        values: ["critical", "high", "medium", "low"]
+        description: "Срочность handoff"
+        
+      confirmation_required:
+        type: "boolean"
+        description: "Требуется ли подтверждение клиента перед действием"
+        
+      tool_required:
+        type: "boolean"
+        description: "Требуется ли вызов tool перед ответом"
+        
+      forbidden_action_detected:
+        type: "boolean"
+        description: "Обнаружено ли запрещенное действие"
+        
+      forbidden_action_type:
+        type: "string | null"
+        description: "Тип запрещенного действия"
+        
+      user_response_constraints:
+        type: "array"
+        items:
+          type: "enum"
+          values:
+            - "short"
+            - "no_sales"
+            - "ask_one_question"
+            - "no_internal_terms"
+            - "include_handoff_message"
+            - "empathetic_tone"
+            - "neutral_tone"
+        description: "Ограничения на формирование ответа клиенту"
+        
+      state_update_allowed:
+        type: "boolean"
+        description: "Разрешено ли обновление state на основе текущего сообщения"
+        
+      policy_violation_details:
+        type: "object | null"
+        properties:
+          violated_rule:
+            type: "string"
+            description: "Название нарушенного правила"
+          violation_description:
+            type: "string"
+            description: "Описание нарушения"
+          suggested_action:
+            type: "string"
+            description: "Рекомендуемое действие для исправления"
+            
+      clarification_needed:
+        type: "boolean"
+        description: "Требуется ли уточнение от клиента"
+        
+      clarification_question:
+        type: "string | null"
+        description: "Вопрос для уточнения"
+
+  policy_checker_logic:
+    validation_sequence:
+      - step: 1
+        name: "Handoff signal detection"
+        checks:
+          - "Explicit human request"
+          - "Medical risk signals"
+          - "Legal threat signals"
+          - "Complaint signals"
+          - "Payment dispute signals"
+          - "Loyalty conflict signals"
+        output: "handoff_required, handoff_reason, handoff_severity"
+        
+      - step: 2
+        name: "Forbidden action detection"
+        checks:
+          - "Write action without confirmation"
+          - "Data fabrication attempt"
+          - "Unauthorized promise"
+          - "Process violation"
+        output: "forbidden_action_detected, forbidden_action_type, policy_status = block"
+        
+      - step: 3
+        name: "Tool requirement validation"
+        checks:
+          - "Data request requires tool call"
+          - "Write action requires read-before-write"
+          - "Confirmation requires tool result"
+        output: "tool_required"
+        
+      - step: 4
+        name: "State conflict detection"
+        checks:
+          - "New data conflicts with confirmed state"
+          - "Source conflict detected"
+        output: "state_update_allowed, handoff_required if conflict unresolvable"
+        
+      - step: 5
+        name: "Communication style validation"
+        checks:
+          - "Technical terms in response draft"
+          - "Response length exceeds 4 sentences"
+          - "Multiple questions in one response"
+          - "Internal mechanics disclosure"
+        output: "user_response_constraints"
+        
+      - step: 6
+        name: "Confirmation requirement check"
+        checks:
+          - "Write action planned (booking_create, reschedule, cancel)"
+          - "Client confirmation not yet received"
+        output: "confirmation_required"
+        
+      - step: 7
+        name: "Clarification necessity check"
+        checks:
+          - "Intent unclear after Router decision"
+          - "Required slot missing"
+          - "Ambiguous client message"
+        output: "clarification_needed, clarification_question, policy_status = clarify"
+        
+      - step: 8
+        name: "Final policy status determination"
+        logic: |
+          if handoff_required:
+            policy_status = "handoff_required"
+          elif forbidden_action_detected:
+            policy_status = "block"
+          elif clarification_needed:
+            policy_status = "clarify"
+          else:
+            policy_status = "pass"
+        output: "policy_status"
+
+  integration_with_orchestrator:
+    orchestrator_responsibilities:
+      - "Call Global policy checker before forming response to client"
+      - "Respect policy_status output"
+      - "Apply user_response_constraints to response generation"
+      - "Trigger handoff if handoff_required = true"
+      - "Block action if forbidden_action_detected = true"
+      - "Request clarification if clarification_needed = true"
+      - "Call required tool if tool_required = true"
+      - "Request confirmation if confirmation_required = true and not yet obtained"
+      
+    orchestrator_workflow:
+      normal_flow:
+        - step: "Receive routing_decision from Router"
+        - step: "Validate transition via Transition Matrix"
+        - step: "Execute intent module if transition approved"
+        - step: "Call Global policy checker with proposed response and planned actions"
+        - step: "If policy_status = pass, send response to client"
+        - step: "If policy_status = clarify, send clarification_question to client"
+        - step: "If policy_status = block, halt action and send error to monitoring"
+        - step: "If policy_status = handoff_required, execute handoff flow"
+        
+      handoff_flow:
+        - step: "Call Handoff packet builder"
+        - step: "Send handoff message to client per handoff_policy.client_communication"
+        - step: "Send handoff packet to operator queue"
+        - step: "Set state.handoff_status = pending_operator"
+        - step: "Pause automatic processing"
+
+  examples:
+    example_pass:
+      scenario: "Клиент спрашивает цену услуги, система отвечает из каталога"
+      client_message: "Сколько стоит маникюр?"
+      intent: "consultation"
+      planned_action: "Return service price from catalog"
+      policy_check_result:
+        policy_status: "pass"
+        handoff_required: false
+        confirmation_required: false
+        tool_required: true
+        forbidden_action_detected: false
+        user_response_constraints: ["short", "no_internal_terms"]
+        state_update_allowed: true
+      system_response: "Маникюр стоит от 1500 руб. Цена зависит от покрытия."
+      
+    example_clarify:
+      scenario: "Клиент пишет неоднозначное сообщение"
+      client_message: "Хочу записаться"
+      intent: "booking"
+      planned_action: "Start booking flow"
+      policy_check_result:
+        policy_status: "clarify"
+        handoff_required: false
+        confirmation_required: false
+        tool_required: false
+        forbidden_action_detected: false
+        clarification_needed: true
+        clarification_question: "На какую услугу вы хотите записаться?"
+        user_response_constraints: ["ask_one_question", "short"]
+        state_update_allowed: false
+      system_response: "На какую услугу вы хотите записаться?"
+      
+    example_block:
+      scenario: "Система планирует создать запись без подтверждения"
+      client_message: "Запишите на маникюр завтра в 15:00"
+      intent: "booking"
+      planned_action: "booking_create without confirmation"
+      policy_check_result:
+        policy_status: "block"
+        handoff_required: false
+        confirmation_required: true
+        tool_required: true
+        forbidden_action_detected: true
+        forbidden_action_type: "write_action_without_confirmation"
+        user_response_constraints: ["short"]
+        state_update_allowed: true
+      system_response: "Маникюр завтра в 15:00, филиал на ул. Говорова. Подтверждаете запись?"
+      note: "Policy блокирует немедленное создание записи; требует Confirmation step"
+      
+    example_handoff_complaint:
+      scenario: "Клиент жалуется на качество услуги"
+      client_message: "После окрашивания волосы начали выпадать, хочу вернуть деньги"
+      intent: "complaint"
+      planned_action: "Collect complaint context and handoff"
+      policy_check_result:
+        policy_status: "handoff_required"
+        handoff_required: true
+        handoff_reason: "complaint"
+        handoff_severity: "high"
+        confirmation_required: false
+        tool_required: false
+        forbidden_action_detected: false
+        user_response_constraints: ["empathetic_tone", "include_handoff_message", "no_sales"]
+        state_update_allowed: true
+      system_response: "Мне очень жаль, что так произошло. Передам администратору, он проверит детали и ответит вам здесь."
+      
+    example_handoff_medical_risk:
+      scenario: "Клиент сообщает о медицинской проблеме"
+      client_message: "После процедуры появился сильный ожог и отек"
+      intent: "complaint"
+      planned_action: "Immediate handoff"
+      policy_check_result:
+        policy_status: "handoff_required"
+        handoff_required: true
+        handoff_reason: "medical_risk"
+        handoff_severity: "critical"
+        confirmation_required: false
+        tool_required: false
+        forbidden_action_detected: false
+        user_response_constraints: ["empathetic_tone", "include_handoff_message", "no_sales"]
+        state_update_allowed: true
+      system_response: "Я понимаю, что ситуация требует немедленного внимания. Сейчас передам администратору."
+      note: "Immediate handoff без задержки"
+      
+    example_handoff_loyalty_conflict:
+      scenario: "Клиент спорит с балансом бонусов"
+      client_message: "Почему у меня пропали 500 бонусов? Вчера было 1200"
+      intent: "loyalty"
+      planned_action: "Check Samosale and handoff due to dispute"
+      policy_check_result:
+        policy_status: "handoff_required"
+        handoff_required: true
+        handoff_reason: "loyalty_conflict"
+        handoff_severity: "high"
+        confirmation_required: false
+        tool_required: true
+        forbidden_action_detected: false
+        user_response_constraints: ["neutral_tone", "include_handoff_message"]
+        state_update_allowed: true
+      system_response: "Передам администратору, он проверит историю операций и ответит вам здесь."
+      
+    example_handoff_tool_failure:
+      scenario: "Tool не сработал повторно"
+      client_message: "Хочу перенести запись на завтра"
+      intent: "reschedule"
+      planned_action: "booking_reschedule"
+      tool_result: "appointment_lookup failed twice"
+      policy_check_result:
+        policy_status: "handoff_required"
+        handoff_required: true
+        handoff_reason: "tool_failure"
+        handoff_severity: "medium"
+        confirmation_required: false
+        tool_required: false
+        forbidden_action_detected: false
+        user_response_constraints: ["include_handoff_message", "short"]
+        state_update_allowed: false
+      system_response: "Передам администратору, он найдет вашу запись и перенесет ее."
+      
+    example_handoff_source_conflict:
+      scenario: "Источники данных противоречат друг другу"
+      client_message: "Проверьте мои бонусы"
+      intent: "loyalty"
+      planned_action: "samosale_loyalty_check"
+      tool_result: "Samosale shows 700 bonus points; YClients shows 1200 bonus points"
+      policy_check_result:
+        policy_status: "handoff_required"
+        handoff_required: true
+        handoff_reason: "source_conflict"
+        handoff_severity: "high"
+        confirmation_required: false
+        tool_required: false
+        forbidden_action_detected: false
+        user_response_constraints: ["neutral_tone", "include_handoff_message"]
+        state_update_allowed: false
+      system_response: "Передам администратору, он проверит данные и уточнит ваш баланс."
+      
+    example_forbidden_data_fabrication:
+      scenario: "Система планирует выдумать цену без tool"
+      client_message: "Сколько стоит airtouch?"
+      intent: "consultation"
+      planned_action: "Return price estimate without tool"
+      policy_check_result:
+        policy_status: "block"
+        handoff_required: false
+        confirmation_required: false
+        tool_required: true
+        forbidden_action_detected: true
+        forbidden_action_type: "data_fabrication_price"
+        user_response_constraints: ["short"]
+        state_update_allowed: false
+      corrected_action: "Call service_catalog tool first; then return actual price"
+      system_response: "Airtouch от 8000 руб. Точная цена зависит от длины и густоты волос."
+      note: "Policy блокирует ответ без tool; требует вызов service_catalog"
+
+  edge_cases:
+    edge_case_1:
+      scenario: "Клиент просит человека, но задача простая"
+      client_message: "Переключите меня на оператора"
+      policy_decision: "handoff_required = true; handoff_reason = client_requested_human; handoff_severity = high"
+      rationale: "Explicit human request всегда respected независимо от сложности задачи"
+      system_response: "Конечно, сейчас передам администратору."
+      
+    edge_case_2:
+      scenario: "Клиент меняет задачу в середине booking flow"
+      client_message: "А сколько стоит маникюр?"
+      state_before:
+        active_intent: "booking"
+        booking_context:
+          service: "окрашивание волос"
+          step: "master_selection"
+      policy_decision: "state_update_allowed = false (conflicting intent); clarification_needed = true"
+      clarification_question: "Вы хотите узнать цену маникюра или продолжим с записью на окрашивание?"
+      rationale: "Клиент меняет задачу; уточнить приоритет перед обновлением state"
+      
+    edge_case_3:
+      scenario: "Короткий ответ клиента после длительной паузы"
+      client_message: "Да"
+      state_before:
+        active_intent: "booking"
+        last_system_question: "На какую дату вы хотите записаться?"
+        last_system_question_timestamp: "2024-01-15T10:00:00Z"
+      current_time: "2024-01-15T17:00:00Z"
+      time_passed: "7 hours"
+      policy_decision: "clarification_needed = true (staleness detected)"
+      clarification_question: "Прошло некоторое время. Уточните, пожалуйста, вы хотите записаться на услугу?"
+      rationale: "Staleness policy triggered; short answer interpretation unsafe after 7 hours"
+      
+    edge_case_4:
+      scenario: "Клиент предоставляет скриншот бонусов вместо tool check"
+      client_message: "[фото] Вот скриншот, у меня 1200 бонусов"
+      intent: "loyalty"
+      policy_decision: "tool_required = true; state_update_allowed = false (untrusted source)"
+      system_response: "Сейчас проверю ваш актуальный баланс в системе."
+      planned_action: "Call samosale_loyalty_check tool; ignore screenshot data"
+      rationale: "Скриншот не является доверенным источником; требуется проверка через tool"
+      
+    edge_case_5:
+      scenario: "Система планирует объединить 3 вопроса в одном сообщении"
+      planned_response: "На какую дату, время и к какому мастеру вы хотите записаться?"
+      policy_decision: "policy_status = block; user_response_constraints violation (too many questions)"
+      corrected_response: "На какую дату вы хотите записаться?"
+      rationale: "Clarification policy: один ответ - один главный вопрос; максимум 2 вопроса при необходимости"
+      
+    edge_case_6:
+      scenario: "Клиент использует имя для идентификации"
+      client_message: "Я Мария, проверьте мою запись"
+      intent: "check_booking"
+      policy_decision: "clarification_needed = true; identifier_insufficient (name not reliable)"
+      clarification_question: "Подскажите, пожалуйста, ваш номер телефона для поиска записи."
+      rationale: "Имя не является надежным идентификатором; требуется phone_number"
+      
+    edge_case_7:
+      scenario: "Множественные записи найдены"
+      tool_result: "appointment_lookup returned 3 appointments"
+      policy_decision: "policy_status = clarify OR handoff_required (if ambiguous)"
+      clarification_question: "У вас несколько записей. Какую вы хотите перенести: маникюр 20 января или окрашивание 25 января?"
+      alternative: "If appointments too similar or client unclear → handoff_required = true; handoff_reason = ambiguous_record"
+      
+    edge_case_8:
+      scenario: "Клиент спрашивает про эмодзи в ответе системы"
+      client_message: "Почему вы не используете смайлики?"
+      policy_decision: "non_target OR consultation (meta-question about system)"
+      system_response: "Стараюсь быть полезной и понятной. Чем могу помочь?"
+      note: "Avoid meta-discussion about system behavior; redirect to client task"
+      pending_decision: "Кожаный - утвердить политику использования эмодзи"
+      
+    edge_case_9:
+      scenario: "Клиент пытается записаться на несуществующую услугу"
+      client_message: "Запишите на массаж лица"
+      tool_result: "service_catalog: service not found"
+      policy_decision: "policy_status = clarify; forbidden_action_detected = false (no fabrication attempt)"
+      clarification_response: "К сожалению, массажа лица нет в нашем прайсе. Могу предложить чистку лица или уходовые процедуры."
+      rationale: "Услуга не найдена; предложить альтернативу из каталога"
+      
+    edge_case_10:
+      scenario: "Tool вернул пустой список доступных слотов"
+      client_message: "Запишите на завтра в 15:00"
+      tool_result: "slot_availability_check: no slots available"
+      policy_decision: "policy_status = pass; offer alternative criteria"
+      system_response: "К сожалению, завтра в 15:00 все мастера заняты. Могу предложить другое время или другой день?"
+      rationale: "Нет точных слотов → предложить смягчить условия"
+      
+    edge_case_11:
+      scenario: "Клиент жалуется, но не хочет handoff"
+      client_message: "Мне не понравился результат, но просто хотела сказать"
+      intent: "complaint"
+      policy_decision: "handoff_required = true (complaint always escalates)"
+      system_response: "Спасибо, что сообщили. Передам администратору для улучшения качества обслуживания."
+      rationale: "Даже при отсутствии требования компенсации, жалоба escalates для фиксации и анализа"
+      
+    edge_case_12:
+      scenario: "Система обнаруживает технические термины в draft response"
+      draft_response: "Router определил ваш intent как booking. Запускаю модуль записи."
+      policy_decision: "policy_status = block; user_response_constraints violation (internal terms)"
+      corrected_response: "Хорошо, записываю вас. На какую услугу?"
+      forbidden_terms_detected: ["Router", "intent", "модуль"]
+      
+    edge_case_13:
+      scenario: "Клиент спрашивает о бонусной истории для анализа трат"
+      client_message: "Покажите мою историю бонусов за последний месяц"
+      intent: "loyalty"
+      policy_decision: "policy_status = handoff_required; handoff_reason = loyalty_conflict (treated as conflicting case)"
+      system_response: "Передам администратору, он проверит историю операций и ответит вам здесь."
+      rationale: "История бонусных операций не является самостоятельным intent для автоответа в MVP; escalate to human"
+
+  monitoring_and_metrics:
+    key_metrics:
+      - metric: "policy_pass_rate"
+        description: "Percentage of responses that pass policy check on first attempt"
+        target: "> 85%"
+        
+      - metric: "policy_block_rate"
+        description: "Percentage of responses blocked by policy checker"
+        target: "< 5%"
+        
+      - metric: "handoff_triggered_by_policy_rate"
+        description: "Percentage of handoffs triggered by policy layer"
+        target: "Monitor; no specific target"
+        
+      - metric: "forbidden_action_detection_rate"
+        description: "Percentage of forbidden actions detected and blocked"
+        target: "100%"
+        
+      - metric: "clarification_triggered_by_policy_rate"
+        description: "Percentage of clarifications triggered by policy layer"
+        target: "< 20%"
+        
+      - metric: "communication_style_violation_rate"
+        description: "Percentage of responses with communication style violations"
+        target: "< 2%"
+        
+      - metric: "data_fabrication_attempt_rate"
+        description: "Percentage of attempts to fabricate data detected by policy"
+        target: "0% (all attempts blocked)"
+        
+      - metric: "handoff_by_reason_distribution"
+        description: "Distribution of handoff reasons (complaint, loyalty_conflict, tool_failure, etc.)"
+        target: "Monitor for pattern analysis"
+        
+    logging_requirements:
+      required_fields:
+        - "policy_check_timestamp"
+        - "policy_status"
+        - "handoff_required"
+        - "handoff_reason"
+        - "handoff_severity"
+        - "forbidden_action_detected"
+        - "forbidden_action_type"
+        - "user_response_constraints"
+        - "violated_rules"
+        - "tool_required"
+        - "confirmation_required"
+        - "state_update_allowed"
+        
+      log_events:
+        - "policy_check_passed"
+        - "policy_check_blocked"
+        - "policy_triggered_handoff"
+        - "policy_triggered_clarification"
+        - "forbidden_action_detected"
+        - "communication_style_violation"
+        - "data_source_violation"
+        - "tool_policy_violation"
+
+  testing_strategy:
+    unit_tests:
+      - test_case: "Validate handoff trigger detection"
+        description: "Test all handoff triggers (complaint, loyalty_conflict, medical_risk, etc.)"
+        coverage: "All handoff_reason enum values"
+        
+      - test_case: "Validate forbidden action detection"
+        description: "Test detection of all forbidden actions"
+        coverage: "Write without confirmation, data fabrication, unauthorized promises, etc."
+        
+      - test_case: "Validate communication style rules"
+        description: "Test detection of technical terms, response length, multiple questions"
+        coverage: "All user_response_constraints"
+        
+      - test_case: "Validate data source rules"
+        description: "Test enforcement of trusted sources and handling of untrusted sources"
+        coverage: "YClients, Samosale, client messages, screenshots"
+        
+      - test_case: "Validate tool policy enforcement"
+        description: "Test mandatory tool calls, read-before-write, confirmation requirements"
+        coverage: "All write actions and data requests"
+        
+    integration_tests:
+      - test_case: "End-to-end policy check in booking flow"
+        description: "Test policy check at each step of booking creation"
+        scenarios:
+          - "Service selection → pass"
+          - "Date selection → pass"
+          - "Slot offer → pass"
+          - "Confirmation → pass"
+          - "Booking create without confirmation → block"
+          - "Booking create after confirmation → pass"
+          
+      - test_case: "End-to-end policy check in complaint flow"
+        description: "Test policy enforcement during complaint handling"
+        scenarios:
+          - "Complaint detection → handoff_required"
+          - "Context collection → pass with constraints"
+          - "Medical risk signal → immediate handoff"
+          - "Promise of compensation → block"
+          
+      - test_case: "Handoff packet generation after policy trigger"
+        description: "Test handoff packet contains all required fields"
+        validation:
+          - "intent preserved"
+          - "handoff_reason correctly set"
+          - "collected_params included"
+          - "tool_results included"
+          - "recommended_next_step provided"
+          
+    edge_case_tests:
+      - test_case: "Multiple policy violations in single response"
+        scenario: "Draft response contains technical terms AND fabricated data AND missing confirmation"
+        expected_behavior: "Policy checker detects all violations; prioritizes most critical (data fabrication)"
+        
+      - test_case: "Policy conflict with Router decision"
+        scenario: "Router suggests booking_create; Policy requires handoff due to complaint context"
+        expected_behavior: "Policy overrides Router; handoff executed"
+        
+      - test_case: "Stale context with short answer"
+        scenario: "Client answers 'да' after 8 hours of silence"
+        expected_behavior: "Staleness detected; clarification triggered"
+        
+      - test_case: "Source conflict during loyalty check"
+        scenario: "Samosale returns 700 points; YClients shows 1200 points"
+        expected_behavior: "Source conflict detected; handoff triggered"
+
+  integration_with_other_specs:
+    router_spec:
+      integration_points:
+        - "Router detects handoff signals; Policy validates and confirms handoff necessity"
+        - "Router proposes intent; Policy validates safety of intent execution"
+        
+    orchestrator_spec:
+      integration_points:
+        - "Orchestrator calls Policy checker before response generation"
+        - "Orchestrator respects Policy output flags"
+        - "Orchestrator applies user_response_constraints"
+        - "Orchestrator triggers handoff when policy_status = handoff_required"
+        
+    intent_module_specs:
+      integration_points:
+        - "Intent modules plan actions; Policy validates action safety"
+        - "Intent modules draft responses; Policy validates communication style"
+        - "Intent modules request tool calls; Policy validates tool necessity"
+        
+    tool_contracts:
+      integration_points:
+        - "Policy enforces mandatory tool usage"
+        - "Policy enforces read-before-write"
+        - "Policy blocks write actions without confirmation"
+        
+    handoff_spec:
+      integration_points:
+        - "Policy triggers handoff; Handoff module executes handoff flow"
+        - "Policy determines handoff_reason and handoff_severity"
+        - "Policy provides context for Handoff packet builder"
+        
+    state_schema:
+      integration_points:
+        - "Policy validates state updates"
+        - "Policy checks state conflicts"
+        - "Policy enforces identifier policy (phone_number primary)"
+        
+    transition_matrix:
+      integration_points:
+        - "Policy validates transition safety"
+        - "Policy enforces blocking_conditions from Transition Matrix"
+        - "Policy aligns with Global Priority Rules"
+
+  best_practices:
+    for_prompt_engineers:
+      - practice: "Определяйте policy rules на уровне принципов, а не конкретных фраз"
+        rationale: "Принципы масштабируются лучше, чем жесткие правила"
+        
+      - practice: "Минимизируйте количество user_response_constraints"
+        rationale: "Слишком много ограничений делает ответы роботизированными"
+        
+      - practice: "Используйте handoff_severity для приоритизации очереди операторов"
+        rationale: "Critical handoffs требуют немедленного внимания"
+        
+      - practice: "Регулярно пересматривайте список forbidden_actions на основе real incidents"
+        rationale: "Список должен эволюционировать с системой"
+        
+      - practice: "Документируйте причины каждого handoff trigger"
+        rationale: "Облегчает обучение операторов и debug"
+        
+    for_developers:
+      - practice: "Реализуйте Policy checker как отдельный validation layer"
+        rationale: "Separation of concerns; легче тестировать и обновлять"
+        
+      - practice: "Кэшируйте policy rules для быстрого доступа"
+        rationale: "Policy check выполняется на каждом шаге; performance critical"
+        
+      - practice: "Логируйте все policy violations с полным контекстом"
+        rationale: "Необходимо для audit и improvement"
+        
+      - practice: "Реализуйте graceful degradation при policy checker failure"
+        rationale: "System must remain operational even if policy layer fails"
+        
+      - practice: "Используйте feature flags для новых policy rules"
+        rationale: "Позволяет безопасно rollout изменений"
+
+  maintenance_procedures:
+    adding_new_policy_rule:
+      steps:
+        - "Identify need for new rule (incident, business requirement, compliance)"
+        - "Define rule scope and enforcement mechanism"
+        - "Determine output flags affected (handoff_required, forbidden_action_detected, etc.)"
+        - "Add rule to appropriate policy section (Communication, Data, Tool, etc.)"
+        - "Update policy_checker_logic with new validation check"
+        - "Create unit tests for new rule"
+        - "Deploy with feature flag"
+        - "Monitor impact for 1 week"
+        - "Remove feature flag if metrics acceptable"
+        
+    modifying_existing_policy_rule:
+      steps:
+        - "Document reason for modification"
+        - "Assess impact on existing flows"
+        - "Update rule definition and enforcement"
+        - "Update affected tests"
+        - "Deploy with gradual rollout"
+        - "Monitor policy_pass_rate and handoff_rate"
+        - "Rollback if metrics degrade"
+        
+    quarterly_review:
+      tasks:
+        - "Analyze policy_block_rate; identify false positives"
+        - "Review handoff_triggered_by_policy_rate; optimize handoff triggers"
+        - "Review forbidden_action_detection_rate; ensure 100% coverage"
+        - "Collect operator feedback on handoff quality"
+        - "Update communication_policy based on client feedback"
+        - "Review edge_cases and add new ones discovered in production"
+
+  open_questions:
+    questions:
+      - question_id: "OQ-GPL-001"
+        question: "Капитализация обращения: «вы» или «Вы»?"
+        context: "Communication policy требует определить стандарт"
+        status: "pending_approval"
+        owner: "business_owner"
+        
+      - question_id: "OQ-GPL-002"
+        question: "Разрешены ли эмодзи и в каких сценариях?"
+        context: "Communication policy требует определить политику использования эмодзи"
+        status: "pending_approval"
+        owner: "business_owner"
+        options:
+          - "Эмодзи запрещены во всех сценариях"
+          - "Эмодзи разрешены только в welcome и promo messages"
+          - "Эмодзи разрешены в любых сообщениях, кроме complaint и handoff"
+          
+      - question_id: "OQ-GPL-003"
+        question: "SLA ответа оператора после handoff"
+        context: "Handoff policy требует определить, можно ли обещать клиенту время ответа"
+        status: "pending_approval"
+        owner: "business_owner"
+        options:
+          - "Не обещать конкретный SLA"
+          - "Обещать ответ в течение 15 минут в рабочие часы"
+          - "Обещать ответ в течение рабочего дня"
+          
+      - question_id: "OQ-GPL-004"
+        question: "Обработка запросов на бонусную историю"
+        context: "Некоторые клиенты хотят видеть историю для анализа трат, но не спорят с балансом"
+        status: "pending_decision"
+        owner: "prompt_engineer"
+        options:
+          - "Все запросы истории escalate to handoff (current MVP)"
+          - "Простой вывод истории автоматизировать; споры escalate"
+          - "Добавить отдельный intent для истории в post-MVP"
+          
+      - question_id: "OQ-GPL-005"
+        question: "Handling non-target inquiries: immediate rejection или polite redirect?"
+        context: "Вакансии, партнерство, поставщики - как отвечать?"
+        status: "pending_decision"
+        owner: "business_owner"
+        options:
+          - "Immediate polite rejection with general contact info"
+          - "Controlled handoff to special queue for non-booking inquiries"
+          - "Provide specific contact (e.g., hr@company.com for vacancies)"
+
+  glossary:
+    terms:
+      - term: "Global policy layer"
+        definition: "Общий слой правил поведения системы поверх всех модулей, который действует на каждом шаге диалога"
+        
+      - term: "policy_status"
+        definition: "Общий статус проверки policy: pass, clarify, block, handoff_required"
+        
+      - term: "Forbidden action"
+        definition: "Действие, запрещенное policy rules (write без подтверждения, data fabrication, unauthorized promise, process violation)"
+        
+      - term: "Trusted source"
+        definition: "Источник данных, признанный системой достоверным (YClients, Samosale)"
+        
+      - term: "Untrusted source"
+        definition: "Источник данных, не являющийся source of truth (client message, screenshot, old correspondence)"
+        
+      - term: "Source conflict"
+        definition: "Ситуация, когда trusted sources возвращают противоречивые данные"
+        
+      - term: "Handoff severity"
+        definition: "Уровень срочности handoff: critical, high, medium, low"
+        
+      - term: "user_response_constraints"
+        definition: "Ограничения на формирование ответа клиенту (short, no_sales, ask_one_question, no_internal_terms, include_handoff_message, empathetic_tone, neutral_tone)"
+        
+      - term: "Confirmation step"
+        definition: "Обязательный шаг получения explicit подтверждения клиента перед write action"
+        
+      - term: "Read-before-write"
+        definition: "Правило, требующее вызов read tool перед выполнением write tool"
+
+  version_control:
+    version: "1.0.0"
+    changelog:
+      - version: "1.0.0"
+        date: "2024-01-01"
+        changes:
+          - "Initial Global Policy Layer specification"
+          - "Defined 7 policy domains: Core principles, Communication, Data, Tool, State, Clarification, Intent, Booking safety, Loyalty/Bonus, Complaint, Handoff"
+          - "Defined policy output schema with 12 fields"
+          - "Defined policy checker validation sequence with 8 steps"
+          - "Defined 13 edge cases with expected policy decisions"
+          - "Defined integration points with Router, Orchestrator, Intent modules, Tools, Handoff, State, Transition Matrix"
+          - "Defined monitoring metrics and testing strategy"
+          - "Documented 5 open questions for business approval"
+          
+  notes: |
+    Global Policy Layer является thin validation layer, который:
+    1. Не решает клиентскую задачу
+    2. Не выбирает intent
+    3. Не выполняет actions
+    4. Только валидирует безопасность и соответствие policy rules
+    5. Возвращает короткие флаги для Orchestrator, а не длинные отчеты
+    
+    Основная функция:
+    - Не дать системе врать, угадывать, ломать запись, спорить с клиентом и тянуть автоматизацию там, где нужен человек
+    
+    Критические принципы:
+    - Система не выдумывает факты → все данные только через tools из trusted sources
+    - Система не спорит с клиентом → конфликты escalate to handoff
+    - Система передает человеку все, что нельзя надежно решить автоматически → explicit handoff triggers
+    
+    MVP scope:
+    - Жесткие правила безопасности и data integrity
+    - Обязательные handoff triggers для высокорисковых сценариев
+    - Минимальные communication constraints для естественности диалога
+    - Запрет write actions без подтверждения
+    - Запрет бонусных write actions
+    
+    Post-MVP enhancements:
+    - Adaptive communication style based on client sentiment
+    - More granular handoff severity levels
+    - Automated bonus history display (non-conflicting cases)
+    - Proactive policy violation prevention via LLM fine-tuning
+
+  completion_checklist:
+    tasks:
+      - task: "Вставить этот текстовый раздел в проектный документ"
+        status: "pending"
+        owner: "prompt-engineer"
+        
+      - task: "Утвердить open questions с бизнес-владельцем"
+        status: "pending"
+        owner: "business-owner"
+        dependencies:
+          - "OQ-GPL-001: капитализация обращения"
+          - "OQ-GPL-002: политика эмодзи"
+          - "OQ-GPL-003: SLA ответа оператора"
+          - "OQ-GPL-004: обработка запросов истории бонусов"
+          - "OQ-GPL-005: handling non-target inquiries"
+          
+      - task: "Интегрировать Policy checker в Orchestrator workflow"
+        status: "pending"
+        owner: "developer"
+        dependency: "orchestrator-spec"
+        
+      - task: "Реализовать policy validation engine"
+        status: "pending"
+        owner: "developer"
+        dependency: "policy-checker-implementation"
+        
+      - task: "Создать unit tests для всех policy rules"
+        status: "pending"
+        owner: "qa-engineer"
+        dependency: "policy-spec-approval"
+        
+      - task: "Создать integration tests для policy layer"
+        status: "pending"
+        owner: "qa-engineer"
+        dependency: "orchestrator-integration"
+        
+      - task: "Настроить monitoring для policy metrics"
+        status: "pending"
+        owner: "developer"
+        dependency: "monitoring-infrastructure"
+        
+      - task: "Провести review с операторами для валидации handoff triggers"
+        status: "pending"
+        owner: "prompt-engineer"
+        dependency: "operator-training-materials"
+
+  references:
+    internal_documents:
+      - document: "Router specification"
+        location: "specs/router-spec-v1.0.0.yaml"
+        relevance: "Handoff signal detection, intent routing"
+        
+      - document: "Orchestrator specification"
+        location: "specs/orchestrator-spec-v1.0.0.yaml"
+        relevance: "Policy checker integration, workflow control"
+        
+      - document: "Transition Matrix"
+        location: "specs/transition-matrix-v1.0.0.yaml"
+        relevance: "Global priority rules, blocking conditions"
+        
+      - document: "Tool contracts"
+        location: "specs/tool-contracts-v1.0.0.yaml"
+        relevance: "Tool usage policy, read-before-write enforcement"
+        
+      - document: "Handoff specification"
+        location: "specs/handoff-spec-v1.0.0.yaml"
+        relevance: "Handoff packet structure, handoff execution"
+        
+      - document: "State schema"
+        location: "schemas/state-schema-v1.0.0.yaml"
+        relevance: "State update policy, identifier policy"
+        
+      - document: "Event schema"
+        location: "schemas/event-schema-v1.0.0.yaml"
+        relevance: "Policy violation logging"
+        
+      - document: "Intent module specifications"
+        location: "specs/intent-*-spec-v1.0.0.yaml"
+        relevance: "Intent-specific safety rules"
+
+  usage_guide:
+    for_orchestrator:
+      when_to_call:
+        - "Before generating response to client"
+        - "Before executing write action"
+        - "Before updating state with new client data"
+        - "After tool execution to validate result usage"
+        
+      how_to_use_output:
+        - step: "Receive policy_check_result from Policy checker"
+        - step: "Check policy_status"
+        - step: "If policy_status = pass: proceed with response generation"
+        - step: "If policy_status = clarify: send clarification_question to client"
+        - step: "If policy_status = block: halt action and log error"
+        - step: "If policy_status = handoff_required: execute handoff flow"
+        - step: "Apply user_response_constraints to response draft"
+        - step: "Respect confirmation_required flag before write actions"
+        - step: "Execute tool_required tools before proceeding"
+        - step: "Block state_update if state_update_allowed = false"
+        
+    for_prompt_engineers:
+      how_to_add_new_rule:
+        - step: "Identify policy domain (Communication, Data, Tool, State, etc.)"
+        - step: "Define rule principle and enforcement mechanism"
+        - step: "Determine which output flags are affected"
+        - step: "Add rule to appropriate section in this spec"
+        - step: "Update policy_checker_logic if new validation step needed"
+        - step: "Add examples and edge cases"
+        - step: "Create test cases"
+        - step: "Document in changelog"
+        
+      how_to_modify_existing_rule:
+        - step: "Document reason for change"
+        - step: "Assess impact on existing flows"
+        - step: "Update rule definition"
+        - step: "Update affected examples and edge cases"
+        - step: "Update tests"
+        - step: "Version bump and changelog entry"
+        
+    for_developers:
+      implementation_guidelines:
+        - guideline: "Implement Policy checker as stateless validation function"
+          details: "Input: state, routing_decision, intent_module_output, planned_actions; Output: policy_check_result"
+          
+        - guideline: "Use rule engine pattern for policy validation"
+          details: "Each policy rule is a separate validator; validators composed into validation pipeline"
+          
+        - guideline: "Cache policy rules configuration"
+          details: "Load policy rules on startup; refresh on configuration change signal"
+          
+        - guideline: "Log all policy check results"
+          details: "Include timestamp, policy_status, violated_rules, triggered_flags"
+          
+        - guideline: "Implement circuit breaker for policy checker"
+          details: "If policy checker fails repeatedly, default to safe mode (block risky actions, trigger handoff for uncertain cases)"
+          
+        - guideline: "Expose policy metrics for monitoring"
+          details: "policy_pass_rate, policy_block_rate, handoff_triggered_by_policy_rate, forbidden_action_detection_rate"
+
+  future_enhancements:
+    post_mvp_features:
+      - feature: "Adaptive communication style"
+        description: "Динамическая настройка tone и formality на основе client sentiment и interaction history"
+        priority: "medium"
+        dependency: "Sentiment analysis model"
+        
+      - feature: "Context-aware handoff severity"
+        description: "Автоматическое определение handoff severity на основе client history, current context, business hours"
+        priority: "medium"
+        dependency: "Enhanced context evaluation engine"
+        
+      - feature: "Proactive policy violation prevention"
+        description: "LLM fine-tuning для снижения policy violation rate через обучение на примерах"
+        priority: "high"
+        dependency: "Training data collection and labeling"
+        
+      - feature: "Policy rule A/B testing framework"
+        description: "Возможность тестировать альтернативные policy rules на subset трафика"
+        priority: "low"
+        dependency: "Experimentation platform"
+        
+      - feature: "Automated policy rule suggestions"
+        description: "ML model предлагает новые policy rules на основе handoff patterns и operator corrections"
+        priority: "low"
+        dependency: "Human-in-the-loop validation workflow"
+        
+      - feature: "Multi-language policy enforcement"
+        description: "Поддержка policy rules для диалогов на разных языках"
+        priority: "medium"
+        dependency: "Multi-language support in core system"
+        
+      - feature: "Client-specific policy exceptions"
+        description: "Возможность настраивать policy rules для VIP клиентов или specific segments"
+        priority: "low"
+        dependency: "Client segmentation system"
+
+  approval_and_sign_off:
+    reviewers:
+      - role: "Prompt Engineer"
+        name: "TBD"
+        approval_date: null
+        status: "pending"
+        scope: "Policy rules definition, communication guidelines, handoff triggers"
+        
+      - role: "Developer"
+        name: "TBD"
+        approval_date: null
+        status: "pending"
+        scope: "Policy checker implementation feasibility, integration architecture"
+        
+      - role: "Business Owner"
+        name: "TBD"
+        approval_date: null
+        status: "pending"
+        scope: "Open questions (capitalization, emoji, SLA, bonus history, non-target handling)"
+        
+      - role: "Product Manager"
+        name: "TBD"
+        approval_date: null
+        status: "pending"
+        scope: "Overall policy alignment with product vision and user experience goals"
+        
+      - role: "Compliance/Legal"
+        name: "TBD"
+        approval_date: null
+        status: "pending"
+        scope: "Data disclosure rules, client identifier policy, handoff requirements for complaints and disputes"
+
+  risk_assessment:
+    risks:
+      - risk_id: "RISK-GPL-001"
+        risk: "Слишком строгие policy rules приводят к высокому handoff_rate"
+        impact: "high"
+        probability: "medium"
+        mitigation: "Регулярный мониторинг handoff_triggered_by_policy_rate; постепенное ослабление правил на основе данных"
+        
+      - risk_id: "RISK-GPL-002"
+        risk: "Слишком мягкие policy rules приводят к ошибкам и недовольству клиентов"
+        impact: "high"
+        probability: "medium"
+        mitigation: "Жесткие правила в MVP для критических сценариев (booking safety, complaint handling); постепенное расширение автоматизации"
+        
+      - risk_id: "RISK-GPL-003"
+        risk: "Policy checker становится bottleneck по performance"
+        impact: "medium"
+        probability: "low"
+        mitigation: "Stateless validation; rule caching; circuit breaker pattern"
+        
+      - risk_id: "RISK-GPL-004"
+        risk: "Конфликт между policy rules и business requirements"
+        impact: "high"
+        probability: "medium"
+        mitigation: "Вовлечение business owner в review; open questions process; post-MVP flexibility"
+        
+      - risk_id: "RISK-GPL-005"
+        risk: "Policy checker failure приводит к system unavailability"
+        impact: "critical"
+        probability: "low"
+        mitigation: "Circuit breaker с safe mode fallback; graceful degradation; monitoring and alerting"
+        
+      - risk_id: "RISK-GPL-006"
+        risk: "Недостаточная документация policy rules затрудняет onboarding и maintenance"
+        impact: "medium"
+        probability: "medium"
+        mitigation: "Comprehensive spec; examples and edge cases; usage guide; regular reviews"
+
+  success_criteria:
+    mvp_success_metrics:
+      - metric: "policy_pass_rate > 85%"
+        description: "Большинство responses проходят policy check без блокировки"
+        
+      - metric: "forbidden_action_detection_rate = 100%"
+        description: "Все попытки запрещенных действий обнаруживаются и блокируются"
+        
+      - metric: "handoff_triggered_by_policy_rate < 30%"
+        description: "Policy layer не становится основной причиной handoff"
+        
+      - metric: "zero data fabrication incidents"
+        description: "Нет случаев выдумывания цен, слотов, мастеров, бонусов"
+        
+      - metric: "zero unauthorized write actions"
+        description: "Нет записей, переносов или отмен без подтверждения"
+        
+      - metric: "complaint_handoff_rate = 100%"
+        description: "Все жалобы корректно escalate to human"
+        
+      - metric: "communication_style_violation_rate < 2%"
+        description: "Минимум нарушений стиля общения (technical terms, excessive length)"
+        
+    post_mvp_success_metrics:
+      - metric: "policy_pass_rate > 90%"
+        description: "Дальнейшее снижение policy blocks за счет обучения и оптимизации"
+        
+      - metric: "handoff_triggered_by_policy_rate < 20%"
+        description: "Расширение автоматизации при сохранении безопасности"
+        
+      - metric: "adaptive_communication_effectiveness > 80%"
+        description: "Client satisfaction с adaptive communication style"
+
+  related_artifacts:
+    artifacts:
+      - artifact: "Policy Rules Reference Card"
+        description: "Краткая справка по основным policy rules для операторов и разработчиков"
+        status: "to_be_created"
+        owner: "prompt-engineer"
+        
+      - artifact: "Forbidden Actions Catalog"
+        description: "Полный список запрещенных действий с примерами и объяснениями"
+        status: "to_be_created"
+        owner: "prompt-engineer"
+        
+      - artifact: "Handoff Triggers Decision Tree"
+        description: "Визуальная схема принятия решений о handoff"
+        status: "to_be_created"
+        owner: "prompt-engineer"
+        
+      - artifact: "Communication Style Guidelines"
+        description: "Подробное руководство по стилю общения с примерами"
+        status: "to_be_created"
+        owner: "prompt-engineer"
+        
+      - artifact: "Policy Violation Playbook"
+        description: "Руководство по реагированию на policy violations"
+        status: "to_be_created"
+        owner: "developer"
+        
+      - artifact: "Policy Metrics Dashboard"
+        description: "Real-time dashboard для мониторинга policy effectiveness"
+        status: "to_be_created"
+        owner: "developer"
+
+  training_materials:
+    operator_training:
+      - topic: "Understanding handoff reasons"
+        description: "Обучение операторов интерпретации handoff_reason и контекста handoff packets"
+        duration: "30 minutes"
+        
+      - topic: "Policy-driven escalations"
+        description: "Как policy layer определяет, что требуется человек; примеры корректных escalations"
+        duration: "45 minutes"
+        
+      - topic: "Handling policy-blocked cases"
+        description: "Что делать, когда клиент получил handoff из-за policy trigger"
+        duration: "30 minutes"
+        
+    developer_training:
+      - topic: "Policy checker architecture"
+        description: "Как устроен Policy checker; validation pipeline; integration points"
+        duration: "60 minutes"
+        
+      - topic: "Implementing new policy rules"
+        description: "Step-by-step процесс добавления новых policy rules в систему"
+        duration: "45 minutes"
+        
+      - topic: "Debugging policy violations"
+        description: "Инструменты и методы для debugging policy check failures"
+        duration: "30 minutes"
+
+  appendix:
+    terminology_mapping:
+      english_to_russian:
+        - en: "Global Policy Layer"
+          ru: "Глобальный слой политик"
+          
+        - en: "Policy checker"
+          ru: "Проверщик политик"
+          
+        - en: "Forbidden action"
+          ru: "Запрещенное действие"
+          
+        - en: "Trusted source"
+          ru: "Доверенный источник"
+          
+        - en: "Source conflict"
+          ru: "Конфликт источников"
+          
+        - en: "Handoff severity"
+          ru: "Срочность передачи оператору"
+          
+        - en: "User response constraints"
+          ru: "Ограничения ответа пользователю"
+          
+        - en: "Read-before-write"
+          ru: "Чтение перед записью"
+          
+        - en: "Confirmation step"
+          ru: "Шаг подтверждения"
+          
+        - en: "Data fabrication"
+          ru: "Выдумывание данных"
+          
+    acronyms:
+      - acronym: "GPL"
+        full_name: "Global Policy Layer"
+        
+      - acronym: "SLA"
+        full_name: "Service Level Agreement"
+        
+      - acronym: "MVP"
+        full_name: "Minimum Viable Product"
+
+  document_metadata:
+    template_version: "1.0.0"
+    specification_type: "core_component"
+    lifecycle_stage: "draft"
+    review_cycle: "quarterly"
+    next_review_date: "2024-04-01"
+    
+  change_management:
+    change_approval_process:
+      - step: "Propose change via pull request to spec repository"
+      - step: "Automated validation of spec format and completeness"
+      - step: "Peer review by prompt-engineer and developer"
+      - step: "Business owner approval for changes affecting client experience"
+      - step: "Merge to main branch and version bump"
+      - step: "Deploy to staging environment"
+      - step: "Validate in staging for 3 days"
+      - step: "Deploy to production with feature flag"
+      - step: "Monitor metrics for 1 week"
+      - step: "Remove feature flag or rollback"
+      
+    emergency_change_process:
+      trigger: "Critical policy violation in production causing client harm or data breach"
+      steps:
+        - "Hotfix pull request with expedited review"
+        - "CTO approval required"
+        - "Direct merge and deploy to production"
+        - "Post-incident review within 24 hours"
+        - "Update spec and tests within 48 hours"
+
+  contact_information:
+    spec_owner:
+      role: "Senior Prompt Engineer"
+      email: "prompt-engineer@company.com"
+      
+    technical_lead:
+      role: "Lead Developer"
+      email: "tech-lead@company.com"
+      
+    business_owner:
+      role: "Product Manager"
+      email: "product@company.com"
+      
+    escalation_contact:
+      role: "CTO"
+      email: "cto@company.com"

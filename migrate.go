@@ -1,0 +1,77 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"fmt"
+)
+
+//go:embed migrations/001_tenants.sql
+var tenantsMigration string
+
+//go:embed migrations/002_operator_panel.sql
+var panelMigration string
+
+//go:embed migrations/003_integration_credentials.sql
+var credentialsMigration string
+
+//go:embed migrations/004_messaging_connections.sql
+var messagingMigration string
+
+//go:embed migrations/005_incoming_messages.sql
+var incomingMessagesMigration string
+
+//go:embed migrations/006_dialog_profiles.sql
+var dialogProfilesMigration string
+
+//go:embed migrations/007_messages.sql
+var messagesMigration string
+
+//go:embed migrations/008_yclients_branches.sql
+var yclientsBranchesMigration string
+
+//go:embed migrations/009_pilot_dialogs.sql
+var pilotDialogsMigration string
+
+//go:embed migrations/010_diagnostics.sql
+var diagnosticsMigration string
+
+//go:embed migrations/011_tenant_llm_settings.sql
+var llmSettingsMigration string
+
+//go:embed migrations/012_require_llm_provider.sql
+var requireLLMProviderMigration string
+
+func migrate(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(369719001)"); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY)"); err != nil {
+		return err
+	}
+	for index, migration := range []string{tenantsMigration, panelMigration, credentialsMigration, messagingMigration, incomingMessagesMigration, dialogProfilesMigration, messagesMigration, yclientsBranchesMigration, pilotDialogsMigration, diagnosticsMigration, llmSettingsMigration, requireLLMProviderMigration} {
+		version := index + 1
+		var applied bool
+		err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)", version).Scan(&applied)
+		if err != nil {
+			return err
+		}
+		if applied {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, migration); err != nil {
+			return fmt.Errorf("migration %03d: %w", version, err)
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations (version) VALUES ($1)", version); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

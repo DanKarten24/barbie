@@ -1,0 +1,74 @@
+# KISS v2.1 Intent Module Template
+# Runtime получает: runtime_contract, prompt_behavior
+# Runtime НЕ получает: test_cases, human_notes, changelog
+
+id: "example-intent"  # БЕЗ version в id
+version: "1.0.0"
+type: "intent-module"
+status: "draft"
+owner_role: "prompt-engineer"
+
+metadata:
+  purpose: "Brief description of what this module does"
+  source_spec: "specs/modules/intent/example-intent.yaml"
+  change_type: "kiss_refactor_candidate_v2_1"
+  notes: ""
+
+runtime_contract:
+  module_id: "intent_example"  # Стабильный ID для runtime
+
+  purpose:
+    description: "Detailed purpose and scope"
+    boundaries:
+      - "Module does not call tools directly."
+      - "Module does not write State directly."
+      - "Module does not render client messages."
+
+  inputs:
+    required:
+      - "field_name"
+    optional:
+      - "optional_field"
+
+  outputs:
+    - "result_field"
+
+  decision_rules:
+    - condition: "if user confirmed"
+      action: "proceed to tool execution"
+      priority: 1
+
+  forbidden_actions:
+    - action: "direct state write"
+      reason: "Must use Orchestrator state_patch"
+
+  tool_usage:
+    - tool_id: "example-tool"
+      when: "after confirmation"
+
+  shared_module_usage:
+    - module_id: "shared.confirmation_step"
+      when: "before write operation"
+
+  state_write:
+    mode: "proposed_state_patch_only"
+    fields:
+      - "task_context.example_field"
+
+  event_log_impact:
+    required_events:
+      - "module_run_completed"
+
+  error_codes:
+    - "EXAMPLE_ERROR"
+
+prompt_behavior:
+  rules:
+    - "Short, clear, operator-like language."
+
+test_cases:
+  - id: "example_test"
+    expected: "expected behavior"
+
+human_notes:
+  - "Note for human maintainers only."

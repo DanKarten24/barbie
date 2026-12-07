@@ -1,0 +1,160 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"embed"
+	"encoding/base64"
+	"errors"
+	"html/template"
+	"io/fs"
+	"net/http"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+//go:embed web/*.html web/panel.css web/panel.js web/icons/*.svg
+var panelFiles embed.FS
+
+var panelTemplates = template.Must(template.ParseFS(panelFiles, "web/*.html"))
+
+const passwordCost = 12
+
+type panelPage struct {
+	Login             string
+	Admin             bool
+	ManageDiagnostics bool
+	LLM               pilotModelConfig
+	Settings          bool
+	Error             string
+	Saved             bool
+	Integrations      []integrationForm
+	CheckedProvider   string
+	ConnectionMessage string
+	ConnectionOK      bool
+	Dialogs           []dialogSummary
+	DialogThrough     int64
+	MoreDialogs       bool
+	SelectedDialog    *dialogSummary
+	Messages          []dialogMessage
+}
+
+func renderPanel(w http.ResponseWriter, name string, status int, page panelPage) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_ = panelTemplates.ExecuteTemplate(w, name, page)
+}
+
+func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []byte, credentials credentialStore) {
+	assets, err := fs.Sub(panelFiles, "web")
+	if err != nil {
+		panic(err)
+	}
+	for _, name := range []string{"panel.css", "panel.js"} {
+		mux.HandleFunc("GET /assets/"+name, func(w http.ResponseWriter, r *http.Request) {
+			http.ServeFileFS(w, r, assets, name)
+		})
+	}
+	mux.HandleFunc("GET /assets/icons/{icon}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("icon")
+		if !strings.HasSuffix(name, ".svg") || strings.ContainsAny(name, "/\\") {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFileFS(w, r, assets, "icons/"+name)
+	})
+	mux.Handle("GET /login", withTenant(db, domain, func(w http.ResponseWriter, _ *http.Request, _ tenant) {
+		renderPanel(w, "login.html", http.StatusOK, panelPage{})
+	}))
+	mux.Handle("POST /login", withTenant(db, domain, signIn(db, domain, dummyHash)))
+	mux.Handle("GET /{$}", requireAccount(db, domain, true, false, showDialogs(db, credentials)))
+	mux.Handle("GET /dialogs/{provider}/{account}/{conversation}", requireAccount(db, domain, true, false, showDialogs(db, credentials)))
+	pilot := requireAccount(db, domain, true, true, showPilot(db, credentials))
+	bookingCheck := requireAccount(db, domain, true, true, showBookingCheck(credentials))
+	mux.Handle("GET /pilot", pilot)
+	mux.Handle("POST /pilot", pilot)
+	mux.Handle("GET /booking-check", bookingCheck)
+	mux.Handle("POST /booking-check", bookingCheck)
+	diagnostics := requireAccount(db, domain, true, true, showDiagnostics(db))
+	mux.Handle("GET /diagnostics", diagnostics)
+	mux.Handle("POST /diagnostics", diagnostics)
+	mux.Handle("GET /settings", requireAccount(db, domain, true, true, credentials.showSettings))
+	mux.Handle("POST /settings/llm", requireAccount(db, domain, true, true, credentials.saveLLMSettings))
+	mux.Handle("POST /settings/{provider}", requireAccount(db, domain, true, true, credentials.saveSettings))
+	mux.Handle("POST /settings/{provider}/test", requireAccount(db, domain, true, true,
+		credentials.testConnection(umnicoFactory(credentials), providerHTTPClient())))
+}
+
+func signIn(db *sql.DB, domain string, dummyHash []byte) func(http.ResponseWriter, *http.Request, tenant) {
+	checks := make(chan struct{}, 4)
+	return func(w http.ResponseWriter, r *http.Request, current tenant) {
+		select {
+		case checks <- struct{}{}:
+			defer func() { <-checks }()
+		default:
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "Повторите попытку", http.StatusTooManyRequests)
+			return
+		}
+
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "Некорректная форма", http.StatusBadRequest)
+			return
+		}
+		login := strings.ToLower(strings.TrimSpace(r.PostForm.Get("login")))
+		password := []byte(r.PostForm.Get("password"))
+		invalid := func() {
+			renderPanel(w, "login.html", http.StatusUnauthorized, panelPage{Login: login, Error: "Неверный логин или пароль"})
+		}
+		if login == "" || len(login) > 254 || len(password) == 0 || len(password) > 72 {
+			invalid()
+			return
+		}
+
+		var userID int64
+		var passwordHash string
+		err := db.QueryRowContext(r.Context(), `
+			SELECT u.id, u.password_hash
+			FROM users u
+			JOIN memberships m ON m.user_id = u.id
+			WHERE u.email = $1 AND m.tenant_id = $2
+				AND m.role IN ('operator', 'admin') AND u.password_hash IS NOT NULL
+		`, login, current.ID).Scan(&userID, &passwordHash)
+		if errors.Is(err, sql.ErrNoRows) {
+			_ = bcrypt.CompareHashAndPassword(dummyHash, password)
+			invalid()
+			return
+		}
+		if err != nil {
+			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if bcrypt.CompareHashAndPassword([]byte(passwordHash), password) != nil {
+			invalid()
+			return
+		}
+
+		var token [32]byte
+		if _, err := rand.Read(token[:]); err != nil {
+			http.Error(w, "session unavailable", http.StatusInternalServerError)
+			return
+		}
+		hash := sha256.Sum256(token[:])
+		expires := time.Now().Add(12 * time.Hour)
+		if _, err := db.ExecContext(r.Context(), `
+			INSERT INTO sessions (token_hash, tenant_id, user_id, expires_at) VALUES ($1, $2, $3, $4)
+		`, hash[:], current.ID, userID, expires); err != nil {
+			http.Error(w, "session unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{
+			Name: sessionCookieName(domain), Value: base64.RawURLEncoding.EncodeToString(token[:]),
+			Path: "/", Expires: expires, HttpOnly: true, Secure: domain != "localhost", SameSite: http.SameSiteLaxMode,
+		})
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	}
+}

@@ -1,0 +1,381 @@
+# =============================================================================
+# ШАБЛОН КАРТОЧКИ INTENT-МОДУЛЯ MVP
+# =============================================================================
+# Назначение: единый формат описания intent-модуля для prompt-engineer и developer
+# Статус: template
+# Версия: 1.0.0
+#
+# Инструкция по заполнению:
+#  1. Замените все значения в угловых скобках <...> на актуальные
+#  2. Удалите строки с комментариями "# ---" после заполнения
+#  3. Следуйте примерам в каждом поле
+#  4. Не удаляйте поля — если поле не применимо, укажите "N/A" или "[]"
+# =============================================================================
+
+id: "<module-id>"  # Пример: "booking-create", "consultation", "complaint-postservice"
+version: "1.0.0"
+type: "intent-module"
+status: "draft"
+owner_role: "prompt-engineer"
+
+metadata:
+  created: "<YYYY-MM-DD>T00:00:00Z"  # Дата создания файла
+  updated: "<YYYY-MM-DD>T00:00:00Z"  # Дата последнего обновления
+  author: "prompt-engineer"
+  reviewer: "developer"
+  purpose: "<Краткое описание назначения модуля одной фразой>"
+  # Пример: "Записать клиента на выбранную услугу в выбранный филиал"
+  related_specs:
+    - "<id связанного spec-файла>"
+    # Список связанных спецификаций: shared modules, tools, router, transition-matrix
+    # Пример:
+    #   - "client-identification"
+    #   - "confirmation-step"
+    #   - "slot-search-request-builder"
+    #   - "router"
+    #   - "transition-matrix"
+
+spec:
+  # ===========================================================================
+  # MODULE CORE — ядро модуля
+  # ===========================================================================
+  module_id: "<module_id>"
+  # Стабильный технический идентификатор модуля.
+  # Формат: "intent_<имя_модуля>"
+  # Пример: "intent_booking_create", "intent_consultation", "intent_complaint_postservice"
+  # Значение должно совпадать с target_module_id в Router spec (intent_module_id_mapping)
+
+  goal: "<Главная задача модуля одной короткой фразой>"
+  # Одна короткая формулировка главной задачи модуля.
+  # Пример: "Записать клиента на выбранную услугу в выбранном филиале"
+  # Пример: "Проконсультировать клиента по услуге, цене, составу, длительности, противопоказаниям"
+  # Пример: "Обработать жалобу или постсервисный случай клиента"
+
+  # ===========================================================================
+  # ENTRY — вход в модуль
+  # ===========================================================================
+  entry:
+    entry_signals:
+      # Признаки, по которым Router должен направить диалог в этот модуль.
+      # Перечислите ключевые слова, фразы, паттерны и контекстные сигналы.
+      # Группируйте по силе сигнала: strong, borderline, negative.
+      - type: "strong"
+        description: "<Описание сильного сигнала>"
+        examples:
+          - "<пример фразы клиента>"
+          - "<пример фразы клиента>"
+      - type: "borderline"
+        description: "<Описание пограничного сигнала>"
+        examples:
+          - "<пример фразы клиента>"
+      - type: "negative"
+        description: "<Описание сигнала, при котором модуль НЕ должен выбираться>"
+        examples:
+          - "<пример фразы клиента>"
+
+    preconditions:
+      # Минимальные условия безопасного старта модуля.
+      # Если precondition не выполнено, модуль не запускается.
+      - condition: "<условие>"
+        description: "<почему это важно>"
+        # Пример: "Клиент явно просит записаться на услугу, а не просто спрашивает цену"
+      - condition: "<условие>"
+        description: "<почему это важно>"
+      # Типовые preconditions:
+      #   - "Нет активного handoff"
+      #   - "Нет complaint signal (если модуль не complaint)"
+      #   - "Клиент явно выбрал услугу (для write modules)"
+      #   - "Существующая запись найдена (для reschedule, cancel, check_booking)"
+
+  # ===========================================================================
+  # INPUT — входные данные
+  # ===========================================================================
+  inputs:
+    required:
+      # Данные, без которых модуль не может надежно решать задачу.
+      # Если required input отсутствует, модуль запрашивает его через clarification.
+      - name: "<field_name>"
+        type: "<тип данных>"
+        description: "<описание поля>"
+        source: "<user | state | context | tool>"
+        validation: "<правила валидации>"
+        # Пример:
+        #   name: "service"
+        #   type: "string"
+        #   description: "Название или ID услуги, на которую клиент хочет записаться"
+        #   source: "user"
+        #   validation: "Должна быть найдена в service-catalog-read"
+
+      - name: "<field_name>"
+        type: "<тип данных>"
+        description: "<описание поля>"
+        source: "<user | state | context | tool>"
+
+    optional:
+      # Данные, которые повышают точность и сокращают число уточнений.
+      # Если optional input отсутствует, модуль работает без него.
+      - name: "<field_name>"
+        type: "<тип данных>"
+        description: "<описание поля>"
+        source: "<user | state | context | tool>"
+        default: "<значение по умолчанию>"
+
+  # ===========================================================================
+  # EXECUTION CONTEXT — контекст исполнения
+  # ===========================================================================
+  execution_context:
+    shared_modules_used:
+      # Список shared modules, которые модуль имеет право вызывать.
+      # Указывайте module_id из соответствующего shared module spec.
+      - module_id: "<shared.module_id>"
+        when: "<условие вызова>"
+        purpose: "<зачем вызывается>"
+        # Пример:
+        #   module_id: "shared.client_identification"
+        #   when: "телефон клиента отсутствует в state"
+        #   purpose: "Идентифицировать клиента по номеру телефона"
+
+      - module_id: "<shared.module_id>"
+        when: "<условие вызова>"
+        purpose: "<зачем вызывается>"
+
+    tools_used:
+      # Список tools, adapters и внешних систем, которые модуль использует.
+      - tool_id: "<tool_id>"
+        when: "<условие вызова>"
+        purpose: "<зачем вызывается>"
+        input_mapping:
+          "<tool_param>": "<module_field>"
+        output_mapping:
+          "<module_field>": "<tool_result>"
+        # Пример:
+        #   tool_id: "slot-search"
+        #   when: "после сбора всех параметров поиска"
+        #   purpose: "Найти свободные слоты по услуге, дате, филиалу, мастеру"
+        #   input_mapping:
+        #     "service_id": "final_service_id"
+        #     "branch_id": "branch_id"
+        #     "date": "date"
+        #   output_mapping:
+        #     "available_slots": "slot_search_result.slots"
+
+    trusted_sources:
+      # Источники данных, которым модуль имеет право верить при принятии решения.
+      # Определяет приоритет источников при конфликте данных.
+      - source: "<название источника>"
+        type: "<system | tool | user | state>"
+        trust_level: "<high | medium | low>"
+        description: "<что именно из этого источника используется>"
+        # Пример:
+        #   source: "YClients"
+        #   type: "system"
+        #   trust_level: "high"
+        #   description: "Источник истины по записям, клиентам, услугам, мастерам, филиалам"
+        # Пример:
+        #   source: "Samosale"
+        #   type: "system"
+        #   trust_level: "high"
+        #   description: "Источник истины по бонусному балансу, начислениям, списаниям"
+
+  # ===========================================================================
+  # DECISION — логика принятия решений
+  # ===========================================================================
+  decision:
+    decision_rules:
+      # Внутренняя логика принятия решений внутри модуля.
+      # Правила выполняются последовательно, пока не будет найдено совпадение.
+      - condition: "<условие>"
+        action: "<действие>"
+        priority: <числовой приоритет: 1 = highest>
+        description: "<пояснение>"
+        # Пример:
+        #   condition: "Все обязательные параметры присутствуют и подтверждены клиентом"
+        #   action: "Вызвать Confirmation step, затем tool create"
+        #   priority: 1
+        #   description: "Стандартный happy path"
+
+      - condition: "<условие>"
+        action: "<действие>"
+        priority: <числовой приоритет>
+        description: "<пояснение>"
+        # Пример:
+        #   condition: "Не хватает одного или нескольких обязательных параметров"
+        #   action: "Запросить недостающие параметры через clarification"
+        #   priority: 2
+        #   description: "Сбор параметров"
+
+    clarification_rules:
+      # Что именно и в каком порядке модуль имеет право уточнять у клиента.
+      - step: <порядковый номер>
+        target: "<что уточняется>"
+        condition: "<когда уточнять>"
+        expected_answer_type: "<тип ожидаемого ответа>"
+        max_attempts: <максимум попыток>
+        # Пример:
+        #   step: 1
+        #   target: "service"
+        #   condition: "Услуга не указана"
+        #   expected_answer_type: "service_name"
+        #   max_attempts: 2
+
+      - step: <порядковый номер>
+        target: "<что уточняется>"
+        condition: "<когда уточнять>"
+        expected_answer_type: "<тип ожидаемого ответа>"
+        max_attempts: <максимум попыток>
+
+  # ===========================================================================
+  # OUTPUT — выходные данные
+  # ===========================================================================
+  outputs:
+    execution_status:
+      # Формальный итог работы модуля.
+      # Перечислите все возможные статусы завершения.
+      description: "Формальный итог работы модуля"
+      possible_values:
+        - value: "<статус>"
+          description: "<когда возвращается>"
+        # Пример:
+        #   - value: "completed"
+        #     description: "Модуль успешно завершил задачу"
+        #   - value: "failed"
+        #     description: "Модуль не смог завершить задачу"
+        #   - value: "handoff_required"
+        #     description: "Модуль требует передачи человеку"
+        #   - value: "clarification_needed"
+        #     description: "Модулю не хватает данных"
+
+    decision:
+      # Главный смысловой результат работы модуля.
+      description: "Главный смысловой результат работы модуля"
+      type: "<тип данных>"
+      possible_values:
+        - value: "<значение>"
+          description: "<когда возвращается>"
+        # Пример для booking:
+        #   - value: "booking_created"
+        #     description: "Запись успешно создана"
+        #   - value: "booking_not_created"
+        #     description: "Запись не создана (клиент передумал, ошибка, handoff)"
+
+    state_updates:
+      # Какие данные модуль должен записать или обновить в state.
+      - field: "<state.field_name>"
+        value: "<значение или описание>"
+        condition: "<когда обновлять>"
+        # Пример:
+        #   field: "active_intent"
+        #   value: "booking"
+        #   condition: "при старте модуля"
+        # Пример:
+        #   field: "request_parameters_context.service"
+        #   value: "выбранная услуга"
+        #   condition: "после выбора услуги клиентом"
+
+    user_message_payload:
+      # Смысловой материал для клиентского ответа.
+      # Это НЕ финальный клиентский текст, а проверенный payload
+      # для Response rendering rules и Conversation UX layer.
+      description: "Смысловой материал для клиентского ответа"
+      fields:
+        - name: "<field_name>"
+          type: "<тип>"
+          description: "<описание>"
+        # Пример:
+        #   - name: "available_slots_summary"
+        #     type: "array"
+        #     description: "Список доступных слотов с датой, временем, мастером, филиалом, ценой"
+        #   - name: "selected_slot_summary"
+        #     type: "object"
+        #     description: "Выбранный клиентом слот для подтверждения"
+        #   - name: "confirmation_required"
+        #     type: "boolean"
+        #     description: "Нужно ли подтверждение перед write action"
+
+  # ===========================================================================
+  # TRANSITION AND SAFETY — переходы и безопасность
+  # ===========================================================================
+  transition_and_safety:
+    transition_rules:
+      # Куда модуль может передать управление дальше и при каких условиях.
+      - to_intent: "<intent_id | __handoff__ | __clarification__ | __ended__>"
+        condition: "<условие перехода>"
+        transition_type: "<stay | switch | temporary_switch | handoff>"
+        description: "<пояснение>"
+        # Пример:
+        #   to_intent: "consultation"
+        #   condition: "Клиент в процессе записи начинает уточнять, какую услугу выбрать"
+        #   transition_type: "temporary_switch"
+        #   description: "Временный переход в консультацию с сохранением booking context"
+
+      - to_intent: "<intent_id>"
+        condition: "<условие перехода>"
+        transition_type: "<stay | switch | temporary_switch | handoff>"
+        description: "<пояснение>"
+
+    handoff_rules:
+      # Когда модуль обязан остановиться и передать кейс человеку.
+      trigger_conditions:
+        - condition: "<условие>"
+          handoff_reason_code: "<код причины из Router handoff_reason_codes>"
+          description: "<пояснение>"
+          # Пример:
+          #   condition: "Клиент явно просит оператора"
+          #   handoff_reason_code: "explicit_human_request"
+          #   description: "Клиент написал 'позовите администратора'"
+
+        - condition: "<условие>"
+          handoff_reason_code: "<код причины>"
+          description: "<пояснение>"
+
+      packet_fields:
+        # Поля, которые должны быть включены в handoff packet.
+        - "<field_name>"
+        # Пример:
+        #   - "conversation_history"
+        #   - "current_state"
+        #   - "unresolved_issue"
+        #   - "client_context.phone"
+        #   - "request_parameters_context"
+
+    forbidden_actions:
+      # Что модулю запрещено делать.
+      - action: "<запрещенное действие>"
+        reason: "<почему запрещено>"
+        # Пример:
+        #   action: "Создавать запись без явного подтверждения клиента"
+        #   reason: "Write action требует Confirmation step (GR-009)"
+        # Пример:
+        #   action: "Обещать свободное окно без вызова slot-search"
+        #   reason: "Окно может быть занято к моменту подтверждения"
+
+    error_codes:
+      # Какие коды неуспеха или блокировки модуль может вернуть.
+      - code: "<ERROR_CODE>"
+        description: "<описание ошибки>"
+        recovery: "<действие по восстановлению>"
+        # Пример:
+        #   code: "SERVICE_NOT_FOUND"
+        #   description: "Услуга не найдена в каталоге"
+        #   recovery: "Предложить клиенту выбрать из доступных услуг"
+        # Пример:
+        #   code: "SLOT_SEARCH_FAILED"
+        #   description: "Поиск слотов не вернул результатов"
+        #   recovery: "Предложить альтернативные даты, филиалы или мастеров"
+
+# ===========================================================================
+# CHANGELOG
+# ===========================================================================
+changelog:
+  - version: "1.0.0"
+    date: "<YYYY-MM-DD>T00:00:00Z"
+    author: "prompt-engineer"
+    reviewer: "developer"
+    changes: "<описание изменений>"
+    # Пример: "Initial version — карточка intent-модуля Запись"
+    reason: "<причина изменений>"
+    # Пример: "New feature requirement — создание модуля записи для MVP"
+    impact: "<влияние>"
+    # Пример: "New module, no breaking changes"
+    related_changes:
+      - "<id связанного изменения>"

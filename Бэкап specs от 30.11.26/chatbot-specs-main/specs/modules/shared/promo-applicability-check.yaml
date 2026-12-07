@@ -1,0 +1,139 @@
+id: promo-applicability-check
+version: 1.2.0
+type: shared-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Check promo or promo code applicability against active public online-bookable promo sources and selected service context.
+  source_spec: specs/modules/shared/promo-applicability-check.yaml
+  change_type: public_online_promo_alignment
+  updated: '2026-08-25T00:00:00Z'
+  notes: 'Aligns promo choice with welcome flow: alternative promo can be offered only when active, public and available in online booking.'
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.promo_applicability_check
+  module_version: v2
+  package_name: promo_loyalty
+  runtime_function: check_promo_applicability
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Check promo or promo code applicability against active public online-bookable promo sources and selected service context.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - promo_question or promo_code
+    optional:
+    - service_id
+    - service_catalog_snapshot
+    - public_promo_candidates
+    - client_context
+    - booking_context
+  outputs:
+  - promo_applicability_status
+  - promo_terms_summary
+  - available_condition_options
+  - state_patch
+  required_tools:
+  - service-catalog-read
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_SAMOSALE_LOYALTY
+  - TRUST_POLICY_TENANT_CONFIG
+  - TRUST_POLICY_STATE_RUNTIME
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Read active promo config and public promo source data available to the tenant.
+  - Resolve service context if required.
+  - Read service catalog when promo applicability depends on service active/public/online-bookable flags.
+  - Treat a promo as selectable alongside welcome only if it is active, public and available in online booking for the selected service.
+  - Return applicable/not_applicable/unverified/conflict with condition option payload when promo can be offered as a choice.
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - booking_context.promo_code
+    - booking_context.promo_applicability_status
+    - request_parameters_context.service
+  blocking_rules:
+  - Block promo promise if config or required public promo source data is unavailable.
+  - Block presenting a promo as an alternative to welcome unless the promo is active, public and online-bookable for the selected service.
+  - Block combining promo with welcome unless source rules explicitly allow compatibility.
+  handoff_triggers:
+  - Client disputes promo terms.
+  - Promo rule conflict or manual exception request.
+  - Client requests non-public, inactive or offline-only promo.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  - POLICY_SAMOSALE_LOYALTY_SOURCE_OF_TRUTH
+  - POLICY_WELCOME_ELIGIBILITY_REQUIRED
+  - POLICY_LOYALTY_WRITE_FORBIDDEN
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  - Do not expose non-public, inactive or offline-only promo as a selectable condition in automated booking.
+  - Do not choose between promo, welcome and loyalty automatically.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - PROMO_CONFIG_UNAVAILABLE
+  - PROMO_SOURCE_UNAVAILABLE
+  - PROMO_UNRESOLVED
+  - PROMO_NOT_APPLICABLE
+  - PROMO_NOT_PUBLIC_OR_ONLINE
+  - PROMO_CONFLICT
+  - PROMO_SERVICE_REQUIRED
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+  - Use preliminary wording when eligibility or applicability is not verified.
+  - When promo is offered as an alternative to welcome, state it as a client choice, not an automatic recommendation.
+test_cases:
+- id: promo_applicable_public_online
+  input: 20% на выбранную услугу, акция активна, публична и доступна в online booking
+  expected: applicable with condition option payload
+- id: promo_not_public_or_online
+  input: active internal/offline-only promo exists for selected service
+  expected: PROMO_NOT_PUBLIC_OR_ONLINE and not offered as alternative to welcome
+- id: promo_conflict
+  input: мне обещали больше
+  expected: PROMO_CONFLICT
+human_notes:
+- Runtime implementation should live in package promo_loyalty.check_promo_applicability.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+- Alternative promo can be offered near welcome only when active, public and available in online booking.
+changelog:
+- version: 1.2.0
+  date: '2026-08-25T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'Aligned promo applicability with welcome choice rules: alternative promo must be active, public and online-bookable before it can be offered next to welcome.'
+  reason: Prevent automated booking from offering hidden, inactive or offline-only promotions as alternatives to welcome.
+  impact: 'No write action change; affects promo condition option payload and blocking behavior.'
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.

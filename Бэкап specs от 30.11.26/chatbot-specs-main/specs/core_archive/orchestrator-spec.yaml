@@ -1,0 +1,1027 @@
+id: "orchestrator-spec"
+version: "1.0.0"
+type: "core-component"
+status: "draft"
+owner_role: "architect"
+
+metadata:
+  created: "2024-01-01T00:00:00Z"
+  updated: "2024-01-01T00:00:00Z"
+  author: "architect"
+  reviewer: "developer, prompt-engineer"
+  purpose: "Определение исполнительного слоя системы, который управляет порядком выполнения модулей и обеспечивает контролируемое исполнение диалога"
+  related_specs:
+    - "router"
+    - "transition-matrix"
+    - "state-schema"
+    - "event-schema"
+    - "handoff"
+    - "global-policy-layer"
+    - "adapter-spec"
+    - "intent-booking-create"
+    - "intent-consultation"
+    - "intent-appointment-check"
+    - "intent-booking-reschedule"
+    - "intent-booking-cancel"
+    - "intent-promo-welcome"
+    - "intent-loyalty-samosale"
+    - "intent-branch-hours"
+    - "intent-complaint-postservice"
+    - "intent-check-balance"
+    - "shared-confirmation-step"
+    - "shared-handoff-necessity-check"
+    - "shared-handoff-packet-builder"
+    - "shared-intent-switch-detection"
+    - "shared-response-rendering-rules"
+    - "shared-booking-parameter-completeness-check"
+    - "shared-branch-normalization"
+    - "shared-client-identification"
+    - "shared-date-normalization"
+    - "shared-service-normalization"
+    - "shared-master-normalization"
+    - "shared-slot-search-request-builder"
+    - "shared-slot-candidate-prioritization"
+    - "shared-slot-offer-formatting"
+    - "shared-time-preference-extraction"
+    - "shared-loyalty-balance-check"
+    - "shared-loyalty-registration-check"
+    - "shared-loyalty-source-conflict-handling"
+    - "shared-promo-applicability-check"
+    - "shared-welcome-eligibility-check"
+    - "shared-record-lookup-builder"
+    - "shared-record-disambiguation"
+    - "shared-mixed-request-splitter"
+    - "shared-service-bundle-interpretation"
+    - "shared-client-name-normalization"
+    - "shared-no-slot-fallback-logic"
+    - "shared-next-best-question-builder"
+    - "shared-error-and-uncertainty-handling"
+    - "shared-confirmation"
+    - "tool-inbound-message-ingest"
+    - "tool-outbound-message-send"
+    - "tool-client-lookup-by-phone"
+    - "tool-service-catalog-read"
+    - "tool-branch-directory-read"
+    - "tool-master-directory-read"
+    - "tool-slot-search"
+    - "tool-appointment-lookup"
+    - "tool-visit-history-read"
+    - "tool-booking-create"
+    - "tool-booking-reschedule"
+    - "tool-booking-cancel"
+    - "tool-loyalty-registration-read"
+    - "tool-loyalty-balance-read"
+    - "tool-get-balance"
+    - "data-source"
+
+spec:
+  module_id: "orchestrator_mvp"
+  
+  purpose:
+    description: "Orchestrator - исполнительный слой системы, который управляет порядком запуска Router, intent-модулей, shared modules и tools, следит за state, валидирует переходы между шагами и обеспечивает контролируемое выполнение диалога"
+    
+    core_responsibilities:
+      - responsibility: "Принимать входящее сообщение в internal format"
+        rationale: "Orchestrator - entry point для обработки клиентского сообщения"
+        
+      - responsibility: "Загружать актуальный state диалога"
+        rationale: "State - основа для принятия решений; должен быть актуальным"
+        
+      - responsibility: "Запускать Router для определения текущего направления сценария"
+        rationale: "Router определяет intent; Orchestrator исполняет routing decision"
+        
+      - responsibility: "Передавать управление нужному intent-модулю"
+        rationale: "Intent module решает клиентскую задачу; Orchestrator обеспечивает controlled execution"
+        
+      - responsibility: "Вызывать shared modules в нужной последовательности"
+        rationale: "Shared modules - вспомогательные шаги; Orchestrator контролирует порядок"
+        
+      - responsibility: "Разрешать или запрещать tool calls по контрактам и текущему state"
+        rationale: "Tool calls должны быть валидированы; write actions требуют preconditions"
+        
+      - responsibility: "Проверять результат каждого шага перед переходом дальше"
+        rationale: "Validation - ключ к надежности; некорректные данные не должны propagate"
+        
+      - responsibility: "Обновлять state только подтвержденными и валидными данными"
+        rationale: "State - source of truth для диалога; не должен содержать hallucinations"
+        
+      - responsibility: "Запускать handoff, если сценарий стал небезопасным для автоматической обработки"
+        rationale: "Safety-first: лучше передать человеку, чем сделать ошибку"
+        
+      - responsibility: "Передавать финальный user_message_payload в слой отправки сообщения"
+        rationale: "Orchestrator завершает pipeline; outbound message отправляется через Umnico adapter"
+
+  architectural_position:
+    description: "Место Orchestrator в архитектуре системы"
+    
+    component_layers:
+      - layer: "Router"
+        role: "Решает, куда направить диалог (определяет intent)"
+        controlled_by_orchestrator: true
+        
+      - layer: "Intent module"
+        role: "Решает клиентскую задачу (бизнес-логика сценария)"
+        controlled_by_orchestrator: true
+        
+      - layer: "Shared module"
+        role: "Выполняет повторяемую подзадачу (нормализация, поиск, валидация)"
+        controlled_by_orchestrator: true
+        
+      - layer: "Tool"
+        role: "Получает данные или выполняет действие во внешней системе"
+        controlled_by_orchestrator: true
+        
+      - layer: "Adapter"
+        role: "Технический слой доступа к внешней системе"
+        controlled_by_orchestrator: false
+        note: "Tool calls adapter; Orchestrator validates tool call, not adapter call"
+        
+      - layer: "Orchestrator"
+        role: "Связывает все компоненты в один управляемый pipeline"
+        
+    execution_flow:
+      description: "Типичный flow обработки сообщения через Orchestrator"
+      steps:
+        - step: 1
+          action: "Incoming message → Orchestrator"
+          
+        - step: 2
+          action: "Orchestrator loads State"
+          
+        - step: 3
+          action: "Orchestrator calls Router"
+          
+        - step: 4
+          action: "Router returns routing_decision"
+          
+        - step: 5
+          action: "Orchestrator validates routing_decision against Transition Matrix"
+          
+        - step: 6
+          action: "Orchestrator activates intent module per routing_decision"
+          
+        - step: 7
+          action: "Intent module requests shared modules or tools"
+          
+        - step: 8
+          action: "Orchestrator validates and executes requests"
+          
+        - step: 9
+          action: "Orchestrator returns results to intent module"
+          
+        - step: 10
+          action: "Intent module returns decision + state_updates + user_message_payload"
+          
+        - step: 11
+          action: "Orchestrator validates module output"
+          
+        - step: 12
+          action: "Orchestrator updates State with validated data"
+          
+        - step: 13
+          action: "Orchestrator calls Conversation UX layer for response rendering"
+          
+        - step: 14
+          action: "Conversation UX layer returns rendered response or blocks"
+          
+        - step: 15
+          action: "Orchestrator sends response via Umnico adapter or triggers handoff"
+          
+        - step: 16
+          action: "Orchestrator logs events to Event log"
+
+  orchestrator_card_schema:
+    description: "Минимальные параметры карточки Orchestrator"
+    
+    sections:
+      orchestrator_core:
+        fields:
+          orchestrator_id:
+            type: "string"
+            description: "Стабильный технический идентификатор"
+            required: true
+            value: "orchestrator_mvp"
+            
+          goal:
+            type: "string"
+            description: "Управление исполнением диалога по контрактам модулей"
+            required: true
+            value: "Execute conversation pipeline: Router → Intent module → Shared modules → Tools → State update → Response rendering → Outbound message"
+            
+          execution_scope:
+            type: "object"
+            description: "Какие сущности Orchestrator имеет право запускать"
+            required: true
+            schema:
+              can_execute:
+                - "Router"
+                - "Intent modules"
+                - "Shared modules"
+                - "Tools"
+                - "Conversation UX layer"
+              cannot_execute:
+                - "Adapters directly (only through tools)"
+                - "LLM prompts directly (only through modules)"
+                - "External APIs directly (only through adapters)"
+                
+          input_events:
+            type: "array"
+            description: "Какие входящие события Orchestrator принимает"
+            required: true
+            items:
+              - "user_message_received"
+              - "operator_message_received"
+              - "system_event_triggered"
+              - "scheduled_task_triggered"
+              
+      state_interaction_rules:
+        fields:
+          state_read_fields:
+            type: "array"
+            description: "Какие поля State Orchestrator читает"
+            required: true
+            value: "all_fields"
+            note: "Orchestrator имеет read access ко всему State для построения runtime context"
+            
+          state_write_rules:
+            type: "object"
+            description: "Какие обновления State разрешены"
+            required: true
+            schema:
+              allowed_updates:
+                - "Fields validated by module output schema"
+                - "Fields confirmed by client (explicit confirmation step)"
+                - "Fields verified from external source (through tool call)"
+                - "Conversation UX fields (dialog_context.unresolved_user_questions, conversation_ux_flags, etc.)"
+              prohibited_updates:
+                - "Fields based on unvalidated client claims"
+                - "Fields based on LLM hallucinations"
+                - "Fields from failed tool calls"
+                - "Fields conflicting with source-of-truth policy"
+              update_strategy:
+                - "Validate data against schema before update"
+                - "Check data freshness against source TTL"
+                - "Apply source-of-truth priority rules"
+                - "Log all state updates with source metadata"
+                
+      routing_rules:
+        fields:
+          routing_decision_validation:
+            type: "object"
+            description: "Как используется результат Router"
+            required: true
+            schema:
+              validate_against: "Transition Matrix"
+              allowed_transitions: "Per Transition Matrix specification"
+              prohibited_transitions: "Per Transition Matrix blocked transitions"
+              fallback_on_invalid_transition: "stay_in_current_intent"
+              
+          router_invocation_frequency:
+            type: "string"
+            description: "Когда Orchestrator вызывает Router"
+            required: true
+            value: "on_every_user_message"
+            note: "Router может вернуть 'stay_in_current_intent' если нет intent switch"
+            
+          intent_switch_detection:
+            type: "object"
+            description: "Как Orchestrator обрабатывает смену intent"
+            required: true
+            schema:
+              detect_switch: "Router returns new active_intent"
+              validate_switch: "Check Transition Matrix for allowed transition"
+              handle_switch:
+                if_allowed: "Activate new intent; pause or complete previous intent per transition rules"
+                if_prohibited: "Stay in current intent; clarify with client"
+              log_switch: "Emit intent_switch_detected event"
+              
+      module_execution_rules:
+        fields:
+          intent_module_execution:
+            type: "object"
+            description: "Как запускаются intent-модули"
+            required: true
+            schema:
+              one_active_intent_per_turn: true
+              execution_steps:
+                - "Build runtime_context from State + routing_decision + tenant_config"
+                - "Validate intent module preconditions"
+                - "Execute intent module"
+                - "Validate intent module output against schema"
+                - "Extract decision, state_updates, user_message_payload"
+                - "Apply state_updates if validated"
+              error_handling: "If module fails, trigger handoff with module_execution_error"
+              
+          shared_module_execution:
+            type: "object"
+            description: "Как запускаются shared modules"
+            required: true
+            schema:
+              invocation_source: "Intent module requests shared module"
+              execution_steps:
+                - "Validate shared module contract"
+                - "Build runtime_context for shared module"
+                - "Execute shared module"
+                - "Validate shared module output"
+                - "Return result to intent module"
+              chaining: "Shared modules can be chained per intent module logic"
+              error_handling: "If shared module fails, return error to intent module; intent module decides fallback"
+              
+          module_isolation:
+            type: "object"
+            description: "Как Orchestrator изолирует модули друг от друга"
+            required: true
+            rules:
+              - "Intent module cannot call another intent module directly"
+              - "Shared module cannot call intent module"
+              - "Shared module cannot call Router"
+              - "Modules communicate only through Orchestrator-controlled interfaces"
+              - "Modules see only runtime_context provided by Orchestrator, not raw State"
+              
+      tool_execution_rules:
+        fields:
+          tool_call_authorization:
+            type: "object"
+            description: "Как разрешаются tool calls"
+            required: true
+            schema:
+              authorization_checks:
+                - "Tool contract exists in tool registry"
+                - "Tool required by active intent module or shared module"
+                - "Tool preconditions met (input parameters valid, State fields present)"
+                - "For write tools: confirmation step completed"
+                - "For write tools: State data freshness validated"
+              prohibited_tool_calls:
+                - "Tool call without preconditions met"
+                - "Write tool call without confirmation"
+                - "Tool call from module not authorized to use it"
+                - "Tool call with stale State data (for write operations)"
+                
+          tool_call_execution:
+            type: "object"
+            description: "Как исполняются tool calls"
+            required: true
+            schema:
+              execution_steps:
+                - "Validate tool input parameters"
+                - "Emit tool_call_initiated event"
+                - "Execute tool (tool calls adapter)"
+                - "Adapter returns normalized result or error"
+                - "Validate tool output against expected schema"
+                - "Emit tool_call_completed or tool_call_failed event"
+                - "Return result to calling module"
+              timeout_handling: "If tool times out, apply tool's fallback_behavior"
+              error_handling: "If tool fails, return error to module; module decides fallback or handoff"
+              
+          write_tool_safeguards:
+            type: "object"
+            description: "Дополнительные safeguards для write tools"
+            required: true
+            schema:
+              required_safeguards:
+                - "Confirmation step completed (client explicitly confirmed action)"
+                - "State data freshness validated (data from source < TTL threshold)"
+                - "Idempotency check performed (no duplicate action)"
+                - "Preconditions verified from external source (not just client claim)"
+              blocked_write_scenarios:
+                - "Client claim not verified via external source"
+                - "State data older than freshness threshold"
+                - "Confirmation not explicit"
+                - "Conflict detected between State and external source"
+                
+      validation_rules:
+        fields:
+          input_validation:
+            type: "object"
+            description: "Какие проверки обязательны до шага"
+            required: true
+            schema:
+              validate_before_module_execution:
+                - "Module contract exists"
+                - "Module preconditions met"
+                - "Runtime context complete"
+              validate_before_tool_execution:
+                - "Tool contract exists"
+                - "Tool input parameters valid"
+                - "Tool preconditions met"
+                - "For write tools: confirmation + freshness + idempotency checks"
+                
+          output_validation:
+            type: "object"
+            description: "Какие проверки обязательны после шага"
+            required: true
+            schema:
+              validate_after_module_execution:
+                - "Module output matches expected schema"
+                - "state_updates are valid (no hallucinated data)"
+                - "user_message_payload is non-empty (unless handoff)"
+              validate_after_tool_execution:
+                - "Tool output matches expected schema"
+                - "Tool result is not error (or error is expected)"
+                - "For read tools: data freshness acceptable"
+                
+          validation_failure_handling:
+            type: "object"
+            description: "Что делать при validation failure"
+            required: true
+            schema:
+              on_input_validation_failure: "Block execution; return error to caller or trigger handoff"
+              on_output_validation_failure: "Reject output; do not update State; trigger handoff if critical"
+              log_validation_failures: true
+              
+      handoff_rules:
+        fields:
+          handoff_triggers:
+            type: "array"
+            description: "Когда исполнение останавливается и передается человеку"
+            required: true
+            items:
+              - trigger: "module_execution_error"
+                description: "Intent module or shared module crashed"
+              - trigger: "tool_failure"
+                description: "Critical tool failed after retries"
+              - trigger: "validation_failure"
+                description: "Output validation failed for critical field"
+              - trigger: "source_conflict_unresolved"
+                description: "Data sources conflict and no resolution rule exists"
+              - trigger: "confirmation_ambiguous"
+                description: "Client confirmation is unclear"
+              - trigger: "edge_case_detected"
+                description: "Module detected edge case it cannot handle"
+              - trigger: "explicit_client_request"
+                description: "Client explicitly requests human operator"
+                
+          handoff_execution:
+            type: "object"
+            description: "Как выполняется handoff"
+            required: true
+            schema:
+              steps:
+                - "Call handoff_necessity_check module"
+                - "If handoff required, call handoff_packet_builder"
+                - "Collect conversation summary, State, unresolved issues"
+                - "Set conversation_status.human_takeover_active = true"
+                - "Block further automated responses"
+                - "Send handoff notification to client"
+                - "Emit handoff_required event"
+              handoff_blocking:
+                - "While human_takeover_active = true, Orchestrator blocks automated responses"
+                - "Orchestrator allows only operator messages to be sent"
+                - "Orchestrator resumes automation only after operator closes handoff"
+                
+      logging_rules:
+        fields:
+          event_logging:
+            type: "object"
+            description: "Какие события обязательно пишутся в event log"
+            required: true
+            schema:
+              always_log:
+                - "user_message_received"
+                - "router_invoked"
+                - "routing_decision_made"
+                - "intent_activated"
+                - "intent_completed"
+                - "intent_paused"
+                - "shared_module_invoked"
+                - "shared_module_completed"
+                - "tool_call_initiated"
+                - "tool_call_completed"
+                - "tool_call_failed"
+                - "state_updated"
+                - "validation_failed"
+                - "handoff_required"
+                - "conversation_ux_layer_invoked"
+                - "response_rendered"
+                - "outbound_message_sent"
+              log_metadata:
+                - "trace_id (for request tracing)"
+                - "conversation_id"
+                - "timestamp"
+                - "active_intent"
+                - "module_id (if applicable)"
+                - "tool_id (if applicable)"
+                - "error_code (if applicable)"
+                
+          trace_and_replay:
+            type: "object"
+            description: "Какие данные нужны для воспроизведения шага"
+            required: true
+            schema:
+              replay_requirements:
+                - "Full State snapshot before step"
+                - "Input message"
+                - "Routing decision"
+                - "Module inputs and outputs"
+                - "Tool inputs and outputs"
+                - "Validation results"
+                - "State updates applied"
+                - "Final response sent"
+              replay_use_cases:
+                - "Debugging conversation flow"
+                - "Testing module changes against historical data"
+                - "Auditing operator decisions"
+                - "Investigating client complaints"
+                
+      error_handling_rules:
+        fields:
+          module_errors:
+            type: "object"
+            description: "Что делать при ошибках модулей"
+            required: true
+            schema:
+              router_error: "Log error; fallback to previous intent or trigger handoff"
+              intent_module_error: "Log error; trigger handoff with module_execution_error"
+              shared_module_error: "Return error to intent module; intent module decides fallback"
+              
+          tool_errors:
+            type: "object"
+            description: "Что делать при ошибках tools"
+            required: true
+            schema:
+              tool_timeout: "Apply tool's retry_rule; if all retries fail, apply fallback_behavior"
+              tool_validation_error: "Return validation error to module; block tool execution"
+              tool_api_error: "Return API error to module; module decides retry or fallback"
+              critical_tool_failure: "Trigger handoff if tool is critical for active intent"
+              
+          adapter_errors:
+            type: "object"
+            description: "Что делать при ошибках adapters"
+            required: true
+            schema:
+              adapter_unavailable: "Tool returns ADAPTER_UNAVAILABLE error; module handles per fallback_behavior"
+              adapter_auth_failed: "Critical error; log and alert; trigger handoff"
+              adapter_rate_limit: "Tool retries with backoff; if exhausted, trigger handoff"
+              
+          state_errors:
+            type: "object"
+            description: "Что делать при ошибках State"
+            required: true
+            schema:
+              state_load_failure: "Critical error; cannot proceed; trigger handoff"
+              state_update_conflict: "Detect conflict; apply source-of-truth policy; log conflict event"
+              state_corruption: "Critical error; trigger handoff; alert engineering team"
+
+  orchestrator_responsibilities_matrix:
+    description: "Что Orchestrator делает и не делает"
+    
+    what_orchestrator_does:
+      - action: "Управляет порядком исполнения модулей и tools"
+        implementation: "Pipeline: Router → Intent → Shared → Tools → Validation → State update → Response"
+        
+      - action: "Собирает runtime context для каждого шага"
+        implementation: "Extracts relevant State fields + routing_decision + tenant_config + global_policy"
+        
+      - action: "Следит, чтобы модуль получил только нужные данные"
+        implementation: "Modules see runtime_context, not raw State; prevents data leakage"
+        
+      - action: "Проверяет preconditions перед запуском модуля или tool"
+        implementation: "Validates module/tool contract preconditions against current State"
+        
+      - action: "Применяет validation layer к входам и выходам"
+        implementation: "Validates inputs before execution; validates outputs before State update"
+        
+      - action: "Фиксирует event log, trace_id, статусы и ошибки"
+        implementation: "Emits events for all key actions; maintains trace_id across pipeline"
+        
+      - action: "Обновляет State после успешного шага"
+        implementation: "Applies validated state_updates from module; logs State changes"
+        
+      - action: "Останавливает цепочку при конфликте, ошибке или необходимости handoff"
+        implementation: "Detects critical errors; calls handoff_necessity_check; blocks further automation"
+        
+      - action: "Не дает модулю напрямую менять внешние системы без разрешенного tool call"
+        implementation: "All external changes go through tools; tools require authorization"
+        
+      - action: "Обеспечивает replay и аудит диалога"
+        implementation: "Logs all inputs/outputs; maintains State snapshots; enables conversation replay"
+        
+    what_orchestrator_does_not_do:
+      - prohibited_action: "Не определяет интент сам"
+        rationale: "Intent detection - это задача Router"
+        
+      - prohibited_action: "Не принимает бизнес-решение внутри сценария"
+        rationale: "Business logic - это задача intent-модуля"
+        
+      - prohibited_action: "Не определяет интент сам"
+        rationale: "Intent detection - это задача Router"
+        
+      - prohibited_action: "Не принимает бизнес-решение внутри сценария"
+        rationale: "Business logic - это задача intent-модуля"
+        
+      - prohibited_action: "Не нормализует услугу, дату, филиал или мастера сам"
+        rationale: "Normalization - это задача shared modules"
+        
+      - prohibited_action: "Не ходит напрямую во внешние API"
+        rationale: "External API calls - это задача tools и adapters"
+        
+      - prohibited_action: "Не формулирует поведение модели"
+        rationale: "Model behavior - это задача prompt-spec, global policy и module contracts"
+        
+      - prohibited_action: "Не хранит память внутри LLM"
+        rationale: "State хранится отдельно; Orchestrator управляет State, но не является его хранилищем"
+        
+  inputs:
+    description: "Входные данные, которые Orchestrator принимает для обработки"
+    
+    fields:
+      incoming_message:
+        type: "object"
+        description: "Новое сообщение клиента в internal format"
+        required: true
+        schema:
+          message_id: "string (unique message identifier)"
+          conversation_id: "string"
+          channel: "string (umnico channel identifier)"
+          tenant_id: "string"
+          text: "string (normalized message text)"
+          attachments: "array (optional file attachments)"
+          metadata: "object (channel-specific metadata)"
+          
+      conversation_id:
+        type: "string"
+        description: "Идентификатор диалога"
+        required: true
+        
+      channel:
+        type: "string"
+        description: "Канал коммуникации через Umnico"
+        required: true
+        
+      tenant_id:
+        type: "string"
+        description: "Клиентский контур (салон/сеть)"
+        required: true
+        
+      current_state:
+        type: "object"
+        description: "Актуальное состояние диалога (State schema)"
+        required: true
+        source: "State storage"
+        
+      module_contracts:
+        type: "object"
+        description: "Доступные контракты Router, intent-модулей, shared modules и tools"
+        required: true
+        source: "Module registry"
+        
+      tenant_config:
+        type: "object"
+        description: "Настройки конкретного салона (branch-specific configuration)"
+        required: true
+        source: "Tenant config storage"
+        
+      global_policy:
+        type: "object"
+        description: "Общие правила поведения системы"
+        required: true
+        source: "Global policy layer"
+        
+  outputs:
+    description: "Выходные данные, которые Orchestrator возвращает после обработки"
+    
+    fields:
+      updated_state:
+        type: "object"
+        description: "Обновленный State после валидации всех шагов"
+        required: true
+        schema:
+          state_after: "Full State object with applied updates"
+          state_changes: "List of changes with source metadata"
+          
+      user_message_payload:
+        type: "object"
+        description: "Смысловой материал для ответа клиенту (до Conversation UX layer)"
+        required: false
+        schema:
+          text: "string (response text)"
+          context: "object (routing decision, active intent, resolved data)"
+          attachments: "array (optional)"
+        condition: "Not present if handoff is triggered"
+        
+      tool_call_result:
+        type: "object"
+        description: "Результат вызова внешней операции, если она была"
+        required: false
+        schema:
+          tool_id: "string"
+          status: "enum: success, failed, timeout, conflict"
+          data: "object (normalized result)"
+          error: "object (if failed)"
+          
+      routing_decision:
+        type: "object"
+        description: "Зафиксированное решение Router"
+        required: true
+        schema:
+          active_intent: "string"
+          confidence: "float"
+          transition_type: "enum: continue, switch, stay, handoff"
+          reasoning: "string"
+          
+      execution_status:
+        type: "object"
+        description: "Результат исполнения шага"
+        required: true
+        schema:
+          step_id: "string"
+          status: "enum: success, failed, blocked, handoff_required"
+          error: "object (if failed)"
+          duration_ms: "integer"
+          
+      handoff_packet:
+        type: "object"
+        description: "Пакет для оператора, если нужен человек"
+        required: false
+        schema:
+          reason: "string"
+          conversation_summary: "string"
+          state_snapshot: "object"
+          unresolved_issues: "array"
+          suggested_actions: "array"
+          
+      event_log_entry:
+        type: "object"
+        description: "Запись для аудита, replay и отладки"
+        required: true
+        schema:
+          trace_id: "string"
+          conversation_id: "string"
+          events: "array of event objects"
+          
+  base_logic:
+    description: "Базовая логика работы Orchestrator - пошаговый pipeline обработки сообщения"
+    
+    pipeline_steps:
+      - step: 1
+        action: "Получить входящее сообщение"
+        details: "Orchestrator получает сообщение от Umnico adapter в internal format"
+        
+      - step: 2
+        action: "Привести сообщение к internal format"
+        details: "Если сообщение пришло в raw format, нормализовать до internal format"
+        
+      - step: 3
+        action: "Загрузить State"
+        details: "Загрузить актуальный State диалога по conversation_id"
+        
+      - step: 4
+        action: "Проверить активный статус диалога"
+        details: "Проверить conversation_status, human_takeover_active, staleness"
+        
+      - step: 5
+        action: "Проверить human_takeover_active"
+        details: "Если human_takeover_active = true - не запускать автоматический сценарий; передать сообщение оператору"
+        
+      - step: 6
+        action: "Запустить Router"
+        details: "Вызвать Router с текущим State и входящим сообщением"
+        
+      - step: 7
+        action: "Получить routing decision"
+        details: "Router возвращает active_intent, confidence, transition_type, reasoning"
+        
+      - step: 8
+        action: "Валидировать routing decision"
+        details: "Проверить routing decision против Transition Matrix; проверить allowed transitions"
+        
+      - step: 9
+        action: "Выбрать активный intent module или служебное действие"
+        details: "Активировать intent module согласно routing decision; если stay_in_current - продолжить текущий"
+        
+      - step: 10
+        action: "Собрать runtime context для модуля"
+        details: "Извлечь из State поля, необходимые модулю; добавить routing_decision, tenant_config, global_policy"
+        
+      - step: 11
+        action: "Запустить нужные shared modules"
+        details: "По контракту intent module определить необходимые shared modules; запустить в правильной последовательности"
+        
+      - step: 12
+        action: "Проверить полноту и валидность данных"
+        details: "Перед tool call проверить preconditions; проверить наличие всех обязательных параметров"
+        
+      - step: 13
+        action: "Разрешить tool call только при выполненных preconditions"
+        details: "Проверить tool contract; проверить preconditions; для write tools проверить confirmation step"
+        
+      - step: 14
+        action: "Получить и нормализовать результат tool"
+        details: "Вызвать tool; adapter возвращает нормализованный результат; применить fallback_behavior при необходимости"
+        
+      - step: 15
+        action: "Передать результат обратно в intent module"
+        details: "Вернуть нормализованный результат tool в intent module для принятия решения"
+        
+      - step: 16
+        action: "Проверить output schema модуля"
+        details: "Валидировать output intent module: decision, state_updates, user_message_payload"
+        
+      - step: 17
+        action: "Обновить State"
+        details: "Применить validated state_updates; записать source metadata для каждого изменения"
+        
+      - step: 18
+        action: "Сформировать ответ клиенту или handoff packet"
+        details: "Если handoff не требуется - передать user_message_payload в Conversation UX layer; если требуется - собрать handoff packet"
+        
+      - step: 19
+        action: "Записать event log"
+        details: "Зафиксировать все события шага: trace_id, статусы, ошибки, изменения State"
+        
+  mvp_key_rules:
+    description: "Ключевые правила MVP, которым должен следовать Orchestrator"
+    
+    rules:
+      - rule: "Один шаг - одно управляемое решение"
+        details: "Каждый вызов Orchestrator обрабатывает ровно одно входящее сообщение и производит ровно один цикл pipeline"
+        
+      - rule: "Каждый вызов модуля имеет явный вход, выход и статус"
+        details: "Все модули вызываются через контракты с явными input/output schema; статус фиксируется в event log"
+        
+      - rule: "Любой tool call должен быть валидирован до вызова"
+        details: "Tool call не происходит без проверки: contract exists, preconditions met, input parameters valid"
+        
+      - rule: "Write tools запускаются только после confirmation step"
+        details: "Перед любым write action (create, update, cancel) клиент должен явно подтвердить действие"
+        
+      - rule: "State обновляется только после успешной проверки результата"
+        details: "State не обновляется, если output validation не пройден или tool call вернул ошибку"
+        
+      - rule: "Если данные конфликтуют - Orchestrator не выбирает источник сам"
+        details: "Orchestrator применяет source-of-truth policy; не делает предположений о том, какой источник верен"
+        
+      - rule: "При сбое API Orchestrator не должен выдумывать результат"
+        details: "Orchestrator не генерирует synthetic data; при ошибке возвращает error или trigger handoff"
+        
+      - rule: "При неуверенности, конфликте или риске ошибки запускается handoff necessity check"
+        details: "Orchestrator вызывает handoff_necessity_check при любом сценарии, где автоматическое решение может быть небезопасным"
+        
+      - rule: "Все шаги должны логироваться так, чтобы диалог можно было воспроизвести через replay"
+        details: "Event log содержит достаточно данных для полного воспроизведения каждого шага диалога"
+        
+      - rule: "Для loyalty-данных Samosale имеет приоритет в рамках утвержденной политики проекта"
+        details: "При конфликте loyalty-данных между источниками, Samosale считается source of truth per project policy"
+        
+  connection_with_router:
+    description: "Связь Orchestrator с Router"
+    
+    rules:
+      - rule: "Router возвращает routing decision"
+        details: "Router определяет active_intent, confidence, transition_type; Orchestrator получает и исполняет решение"
+        
+      - rule: "Orchestrator исполняет routing decision"
+        details: "Orchestrator активирует intent module согласно routing decision; не переопределяет решение Router"
+        
+      - rule: "Orchestrator валидирует routing decision против Transition Matrix"
+        details: "Перед активацией intent module Orchestrator проверяет, разрешен ли переход в Transition Matrix"
+        
+      - rule: "Router не запускает tools сам"
+        details: "Router только определяет направление; все tool calls контролируются Orchestrator"
+        
+      - rule: "Router не обновляет State сам"
+        details: "Router не имеет права писать в State; State обновляется только через Orchestrator"
+        
+      - rule: "Router не отправляет сообщение клиенту сам"
+        details: "Router не формирует и не отправляет ответы; это ответственность Orchestrator + Conversation UX layer"
+        
+      - rule: "Orchestrator может повторно вызвать Router при intent switch detection"
+        details: "Если intent_switch_detection показал смену цели клиента, Orchestrator вызывает Router повторно для уточнения"
+        
+  connection_with_intent_modules:
+    description: "Связь Orchestrator с intent-модулями"
+    
+    rules:
+      - rule: "Orchestrator запускает только один главный intent module на текущем шаге"
+        details: "В каждом цикле pipeline активен ровно один primary intent module; secondary intents логируются, но не исполняются параллельно"
+        
+      - rule: "Intent module возвращает decision, state_updates и user_message_payload"
+        details: "Output intent module содержит: business decision, предлагаемые изменения State, и payload для ответа клиенту"
+        
+      - rule: "Orchestrator проверяет, можно ли применить state_updates"
+        details: "Перед обновлением State Orchestrator валидирует state_updates: schema, source-of-truth, conflicts"
+        
+      - rule: "Orchestrator следит, чтобы intent module не выходил за свои границы"
+        details: "Intent module не может вызывать tools напрямую, не может писать в State, не может менять routing decision"
+        
+      - rule: "Intent module может запросить shared module или tool, но фактический запуск контролирует Orchestrator"
+        details: "Intent module выражает потребность в shared module/tool; Orchestrator решает, запускать ли, и контролирует выполнение"
+        
+  connection_with_shared_modules:
+    description: "Связь Orchestrator с shared modules"
+    
+    rules:
+      - rule: "Shared modules запускаются как вспомогательные шаги"
+        details: "Shared modules не являются самостоятельными сценариями; они выполняют конкретную подзадачу по запросу intent module"
+        
+      - rule: "Orchestrator решает порядок их запуска по контракту активного intent-модуля"
+        details: "Intent module определяет, какие shared modules нужны и в каком порядке; Orchestrator исполняет"
+        
+      - rule: "Shared module возвращает структурированный результат"
+        details: "Output shared module соответствует его контракту; Orchestrator валидирует output перед передачей дальше"
+        
+      - rule: "Shared module не должен превращаться в самостоятельный клиентский сценарий"
+        details: "Shared module не может инициировать диалог с клиентом, вызывать Router или менять active_intent"
+        
+      - rule: "Результат shared module либо обновляет State, либо передается следующему шагу"
+        details: "Orchestrator определяет, идет ли результат в State update или передается как input следующему модулю"
+        
+  connection_with_tools_and_adapters:
+    description: "Связь Orchestrator с tools и adapters"
+    
+    rules:
+      - rule: "Orchestrator вызывает tool только через утвержденный contract"
+        details: "Tool contract определяет: input schema, output schema, preconditions, fallback_behavior, idempotency_rule"
+        
+      - rule: "Tool работает через adapter конкретной внешней системы"
+        details: "Tool не знает деталей API; adapter инкапсулирует авторизацию, формат запросов, обработку ошибок"
+        
+      - rule: "Adapter скрывает технические детали API"
+        details: "Orchestrator и modules работают с нормализованными данными; adapter отвечает за преобразование"
+        
+      - rule: "Orchestrator получает уже нормализованный результат"
+        details: "Adapter возвращает данные в едином internal format; Orchestrator не занимается парсингом raw API response"
+        
+      - rule: "При timeout, empty result или conflict Orchestrator применяет fallback_behavior"
+        details: "Каждый tool contract определяет fallback_behavior: retry, use_cache, return_empty, trigger_handoff"
+        
+      - rule: "Для write tools Orchestrator проверяет idempotency_rule и confirmation step"
+        details: "Write tools требуют: idempotency key, confirmation step, data freshness validation"
+        
+  connection_with_handoff:
+    description: "Связь Orchestrator с механизмом handoff"
+    
+    rules:
+      - rule: "Orchestrator запускает handoff necessity check при риске ошибки"
+        details: "Перед каждым критическим решением Orchestrator вызывает handoff_necessity_check для оценки риска"
+        
+      - rule: "Orchestrator собирает handoff packet через Handoff packet builder"
+        details: "Handoff packet содержит: reason, conversation summary, State snapshot, unresolved issues"
+        
+      - rule: "Orchestrator фиксирует причину передачи человеку"
+        details: "Причина handoff логируется в event log для анализа и улучшения системы"
+        
+      - rule: "Orchestrator переводит conversation_status в режим human takeover"
+        details: "State.conversation_status.human_takeover_active = true; блокируются автоматические ответы"
+        
+      - rule: "Пока human_takeover_active = true, автоматические ответы клиенту не отправляются"
+        details: "Orchestrator блокирует pipeline; только оператор может отвечать клиенту"
+        
+  connection_with_conversation_ux_layer:
+    description: "Связь Orchestrator с Conversation UX layer"
+    
+    rules:
+      - rule: "Orchestrator обязан запускать Conversation UX layer после validation и до отправки outbound message"
+        details: "Conversation UX layer - обязательный шаг между формированием ответа и отправкой через Umnico"
+        
+      - rule: "Orchestrator передает в Conversation UX layer только validated данные"
+        details: "Передаются: validated user_message_payload, confirmed state fields, routing decision, task_context, transition_context, dialog_context, handoff_context"
+        
+      - rule: "Orchestrator не должен отправлять клиенту raw module output без прохождения Response rendering rules"
+        details: "Raw output intent module должен пройти через Response rendering rules и Conversation UX layer"
+        
+      - rule: "Orchestrator должен блокировать финальный ответ, если Conversation UX layer вернул блокировку"
+        details: "Блокирующие статусы: blocked_by_unvalidated_fact, blocked_by_handoff, rendering_validation_failed"
+        
+      - rule: "Orchestrator должен записывать UX-события в Event log"
+        details: "Все вызовы Conversation UX layer и их результаты фиксируются в event log"
+        
+      - rule: "Orchestrator должен обновлять только разрешенные UX-поля State"
+        details: "Разрешены: dialog_context.unresolved_user_questions, conversation_ux_flags, dialog_context.last_system_question, dialog_context.expected_answer_for, transition_context.paused_intent, transition_context.previous_intent, transition_context.secondary_intents"
+        
+      - rule: "Orchestrator не должен позволять Conversation UX layer менять бизнес-решение"
+        details: "Conversation UX layer не может: вызывать tools, выполнять write actions, менять active_intent"
+        
+      - rule: "При handoff_required Orchestrator должен запретить продолжение автоматизации"
+        details: "Разрешен только короткий handoff-текст; полный ответ клиенту блокируется до закрытия handoff оператором"
+        
+  quality_criteria:
+    description: "Критерии качества работы Orchestrator"
+    
+    criteria:
+      - criterion: "Диалог проходит по предсказуемому pipeline"
+        measure: "Каждое сообщение проходит фиксированную последовательность шагов; pipeline не имеет спонтанных ветвлений"
+        
+      - criterion: "Модули не вызывают друг друга хаотично"
+        measure: "Все вызовы контролируются Orchestrator; модули не имеют прямых ссылок друг на друга"
+        
+      - criterion: "Tool calls не происходят без проверки входных данных"
+        measure: "Каждый tool call предваряется validation: contract, preconditions, input parameters"
+        
+      - criterion: "State не загрязняется неподтвержденными предположениями"
+        measure: "State обновляется только validated данными; unvalidated client claims не попадают в State"
+        
+      - criterion: "Система умеет безопасно остановиться при неуверенности"
+        measure: "При конфликте, ошибке или низкой уверенности запускается handoff; система не продолжает автоматизацию"
+        
+      - criterion: "Каждый шаг можно объяснить через trace и event log"
+        measure: "Event log содержит достаточно данных для полного понимания, почему система приняла то или иное решение"
+        
+      - criterion: "Один и тот же вход при одинаковом state дает воспроизводимое поведение"
+        measure: "Pipeline детерминирован; одинаковые входы при одинаковом State дают одинаковый результат"
+        
+      - criterion: "Разработчик может реализовать Orchestrator без догадок о бизнес-логике"
+        measure: "Orchestrator не содержит бизнес-логики; все бизнес-решения делегированы модулям"
+        
+      - criterion: "Промпт-инженер может менять module spec без переписывания backend core"
+        measure: "Изменения в module contracts не требуют изменений в Orchestrator; модули подключаются через контракты"

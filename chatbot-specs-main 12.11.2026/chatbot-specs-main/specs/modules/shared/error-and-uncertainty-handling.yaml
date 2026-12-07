@@ -1,0 +1,165 @@
+id: error-and-uncertainty-handling
+version: 1.3.0
+type: shared-module
+status: review
+owner_role: prompt-engineer
+metadata:
+  purpose: Convert uncertainty, tool errors and policy blocks into safe runtime outcome.
+  source_spec: specs/modules/shared/error-and-uncertainty-handling.yaml
+  change_type: sequential_operator_assisted_consistency
+  updated: '2026-07-09T00:00:00Z'
+  notes: Adds cross-layer error mapping for sequential packages that are offerable but not bot-bookable.
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.error_and_uncertainty_handling
+  module_version: v2
+  package_name: safety
+  runtime_function: handle_error_or_uncertainty
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Convert uncertainty, tool errors and policy blocks into safe runtime outcome.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - error_context or uncertainty_context
+    optional:
+    - active_intent
+    - attempt_count
+    - tool_result
+  outputs:
+  - safe_resolution_status
+  - failure_mode
+  - handoff_required
+  - handoff_reason_code
+  - error_code
+  - next_step
+  - state_patch
+  required_tools: []
+  trusted_source_policies:
+  - TRUST_POLICY_STATE_RUNTIME
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Classify recoverable vs blocking error.
+  - Classify failure mode.
+  - Choose retry, clarification, fallback or handoff.
+  - Never invent facts after error.
+  - Map sequential package errors across slot-search, intent and booking-create to one controlled handoff outcome.
+  failure_mode_taxonomy:
+    recoverable:
+      - read_tool_timeout
+      - temporary_adapter_error
+      - clarification_needed
+    blocking:
+      - source_conflict
+      - repeated_uncertainty
+      - policy_block
+    handoff_required:
+      - unknown_write_result
+      - critical_tool_failure
+      - complaint_or_refund
+      - legal_or_health_risk
+      - human_takeover_active
+      - operator_assisted_sequential_booking
+  error_mapping:
+    sequential_package_not_bot_bookable:
+      canonical_case: sequential_package_not_bot_bookable
+      upstream_errors:
+        - SLOT_SEQUENTIAL_PACKAGE_INVALID
+      intent_errors:
+        - SEQUENTIAL_PACKAGE_WRITE_HANDOFF_REQUIRED
+      write_tool_errors:
+        - BOOKING_PACKAGE_UNSUPPORTED
+      failure_mode: operator_assisted_sequential_booking
+      handoff_reason_code: operator_assisted_sequential_booking
+      next_step: controlled_handoff
+      automation_rule: stop_bot_write_action
+      packet_builder_reason: operator_assisted_sequential_booking
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - task_context.task_status
+    - handoff_context.handoff_required
+    - handoff_context.handoff_reason_code
+    - handoff_context.handoff_type
+    - handoff_context.handoff_severity
+  blocking_rules:
+  - Block client answer based on failed tool result.
+  - Block infinite retries.
+  - Block booking-create when mapped error means sequential package is not bot-bookable.
+  handoff_triggers:
+  - Critical tool failure, unknown write result, repeated uncertainty, policy block.
+  - Sequential package is offerable only as operator-assisted handoff and not bot-bookable.
+  applied_policy_groups:
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  - POLICY_COMPLAINT_AUTO_RESOLUTION_FORBIDDEN
+  - POLICY_NO_HALLUCINATED_FACTS
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - UNCERTAINTY_BLOCKED
+  - TOOL_FAILURE_BLOCKED
+  - UNKNOWN_WRITE_RESULT
+  - MAX_RETRY_REACHED
+  - MODULE_HANDOFF_REQUIRED
+  - FAILURE_MODE_HANDOFF_REQUIRED
+  - FAILURE_MODE_UNKNOWN_WRITE_RESULT
+  - FAILURE_MODE_CRITICAL_TOOL_FAILURE
+  - FAILURE_MODE_POLICY_BLOCKED
+  - FAILURE_MODE_SOURCE_CONFLICT
+  - SEQUENTIAL_PACKAGE_WRITE_HANDOFF_REQUIRED
+  - SEQUENTIAL_PACKAGE_ERROR_MAPPING_MISSING
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+  - Prefer safe handoff over uncertain automation.
+test_cases:
+- id: tool_timeout
+  input: slot-search timeout
+  expected: fallback or handoff
+- id: unknown_write
+  input: booking-create unknown
+  expected: verify or handoff
+- id: sequential_package_not_bot_bookable_mapping
+  input: BOOKING_PACKAGE_UNSUPPORTED after accepted operator-assisted sequential candidate
+  expected: controlled_handoff with handoff_reason_code=operator_assisted_sequential_booking
+human_notes:
+- Runtime implementation should live in package safety.handle_error_or_uncertainty.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+changelog:
+- version: 1.3.0
+  date: '2026-07-09T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: Added mapping for sequential package errors across slot-search, booking intent and booking-create.
+  reason: Make offerable-but-not-bot-bookable sequential candidates consistent for handoff, debug and replay.
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.

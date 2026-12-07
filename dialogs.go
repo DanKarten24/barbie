@@ -1,0 +1,351 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const dialogPageSize = 50
+
+var dialogTimeZone = time.FixedZone("MSK", 3*60*60)
+
+type dialogKey struct {
+	Provider, AccountID, ConversationID string
+}
+
+type dialogSummary struct {
+	dialogKey
+	Name, Initials, Avatar, Date, Timestamp, Text string
+	Source                                        sourceBadge
+	HasAttachments, Selected                      bool
+}
+
+type dialogMessage struct {
+	ID, Channel, Local, Sender string
+	Outgoing                   bool
+	Text, Time, Timestamp, Day string
+	HasAttachments             bool
+}
+
+func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, *http.Request, tenant, account) {
+	return func(w http.ResponseWriter, r *http.Request, current tenant, user account) {
+		key := dialogKey{r.PathValue("provider"), r.PathValue("account"), r.PathValue("conversation")}
+		page := panelPage{Login: user.Login, Admin: user.Role == "admin"}
+		if key.ConversationID != "" && r.URL.Query().Has("history") {
+			var exists bool
+			err := db.QueryRowContext(r.Context(), `
+				SELECT EXISTS (SELECT 1 FROM messages WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4)
+			`, current.ID, key.Provider, key.AccountID, key.ConversationID).Scan(&exists)
+			if err != nil {
+				http.Error(w, "Диалог недоступен", http.StatusServiceUnavailable)
+				return
+			}
+			if !exists {
+				http.NotFound(w, r)
+				return
+			}
+			serveHistory(w, r, db, credentials, current.ID, key)
+			return
+		}
+		var through int64
+		limit := dialogPageSize
+		if q := r.URL.Query(); q.Has("list") && q.Get("through") != "" {
+			var err error
+			through, err = strconv.ParseInt(q.Get("through"), 10, 64)
+			if err != nil || through <= 0 {
+				http.Error(w, "invalid dialog cursor", http.StatusBadRequest)
+				return
+			}
+			if !q.Has("older") {
+				limit = 0
+			}
+		}
+		dialogs, selected, cursor, more, err := loadDialogs(r.Context(), db, current.ID, key, through, limit)
+		if err != nil {
+			http.Error(w, "Диалоги недоступны", http.StatusServiceUnavailable)
+			return
+		}
+		page.Dialogs, page.SelectedDialog, page.DialogThrough, page.MoreDialogs = dialogs, selected, cursor, more
+		if r.URL.Query().Has("list") {
+			renderPanel(w, "dialog-list", http.StatusOK, page)
+			return
+		}
+		if key.ConversationID != "" {
+			if page.SelectedDialog == nil {
+				http.NotFound(w, r)
+				return
+			}
+			page.Messages, err = loadDialogMessages(r.Context(), db, current.ID, key, 0, 0)
+			if err != nil {
+				http.Error(w, "Диалог недоступен", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		renderPanel(w, "panel.html", http.StatusOK, page)
+	}
+}
+
+func loadDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialogKey, through int64, limit int) ([]dialogSummary, *dialogSummary, int64, bool, error) {
+	rows, err := db.QueryContext(ctx, `
+		WITH latest AS (
+			SELECT DISTINCT ON (provider, account_id, conversation_id)
+				provider, account_id, conversation_id, outgoing, body, has_attachments, sent_at, id
+			FROM messages WHERE tenant_id = $1
+			ORDER BY provider, account_id, conversation_id, sent_at DESC, id DESC
+		), ranked AS (
+			SELECT latest.*, row_number() OVER (ORDER BY sent_at DESC, id DESC) AS position FROM latest
+		), page AS (
+			SELECT count(*) + $3::bigint AS size FROM latest
+			WHERE (sent_at, id) >= (SELECT sent_at, id FROM messages WHERE tenant_id = $1 AND id = $2)
+		)
+		SELECT d.provider, d.account_id, d.conversation_id, COALESCE((SELECT sender FROM messages m WHERE m.tenant_id = $1 AND m.provider=d.provider AND m.account_id=d.account_id AND m.conversation_id=d.conversation_id AND NOT m.outgoing ORDER BY sent_at DESC,id DESC LIMIT 1), ''), CASE WHEN d.outgoing THEN 'Ответ · ' || d.body ELSE d.body END, d.has_attachments,
+			d.sent_at, COALESCE(p.display_name, ''), COALESCE(p.avatar_url, ''), COALESCE(p.source_type, ''), d.id, d.position, page.size
+		FROM ranked d
+		LEFT JOIN dialog_profiles p ON p.tenant_id = $1 AND p.provider = d.provider
+			AND p.account_id = d.account_id AND p.conversation_id = d.conversation_id
+		CROSS JOIN page
+		WHERE d.position <= page.size + 1
+			OR (d.provider = $4 AND d.account_id = $5 AND d.conversation_id = $6)
+		ORDER BY d.position
+	`, tenantID, through, limit, selected.Provider, selected.AccountID, selected.ConversationID)
+	if err != nil {
+		return nil, nil, 0, false, err
+	}
+	defer rows.Close()
+
+	var dialogs []dialogSummary
+	var active *dialogSummary
+	var cursor int64
+	var more bool
+	for rows.Next() {
+		var dialog dialogSummary
+		var when time.Time
+		var sender, source string
+		var id, position, pageSize int64
+		if err := rows.Scan(&dialog.Provider, &dialog.AccountID, &dialog.ConversationID, &sender, &dialog.Text,
+			&dialog.HasAttachments, &when, &dialog.Name, &dialog.Avatar, &source, &id, &position, &pageSize); err != nil {
+			return nil, nil, 0, false, err
+		}
+		if dialog.Name == "" {
+			dialog.Name = sender
+		}
+		if dialog.Name == "" {
+			dialog.Name = "Клиент"
+		}
+		dialog.Initials = dialogInitials(dialog.Name)
+		dialog.Source = channelBadge(source)
+		dialog.Timestamp = when.UTC().Format(time.RFC3339)
+		dialog.Date = when.In(dialogTimeZone).Format("02.01 · 15:04")
+		dialog.Selected = dialog.dialogKey == selected
+		if dialog.Selected {
+			active = &dialog
+		}
+		if position <= pageSize {
+			dialogs = append(dialogs, dialog)
+			cursor = id
+		} else {
+			more = true
+		}
+	}
+	return dialogs, active, cursor, more, rows.Err()
+}
+
+func loadDialogMessages(ctx context.Context, db *sql.DB, tenantID int64, key dialogKey, before, after int64) ([]dialogMessage, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT body, has_attachments, sent_at, outgoing, COALESCE(message_id, webhook_id), channel_id, id::text, sender
+		FROM messages
+		WHERE tenant_id = $1 AND provider = $2 AND account_id = $3 AND conversation_id = $4
+		AND ($5::bigint = 0 OR (sent_at,id) < (SELECT sent_at,id FROM messages WHERE id=$5 AND tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4))
+		AND ($6::bigint = 0 OR id > $6)
+		ORDER BY CASE WHEN $6 > 0 THEN id END, sent_at DESC, id DESC LIMIT 20
+	`, tenantID, key.Provider, key.AccountID, key.ConversationID, before, after)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var messages []dialogMessage
+	for rows.Next() {
+		var message dialogMessage
+		var when time.Time
+		if err := rows.Scan(&message.Text, &message.HasAttachments, &when, &message.Outgoing, &message.ID, &message.Channel, &message.Local, &message.Sender); err != nil {
+			return nil, err
+		}
+		message.Timestamp = when.UTC().Format(time.RFC3339Nano)
+		local := when.In(dialogTimeZone)
+		message.Time = local.Format("15:04")
+		message.Day = local.Format("02.01.2006")
+		messages = append(messages, message)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if after == 0 {
+		slices.Reverse(messages)
+	}
+	lastDay := ""
+	for i := range messages {
+		day := messages[i].Day
+		if day == lastDay {
+			messages[i].Day = ""
+		}
+		lastDay = day
+	}
+	return messages, nil
+}
+
+func dialogInitials(name string) string {
+	var initials []rune
+	for _, word := range strings.Fields(name) {
+		initials = append(initials, []rune(word)[0])
+		if len(initials) == 2 {
+			break
+		}
+	}
+	return strings.ToUpper(string(initials))
+}
+
+// The provider cursor is independent for every source of a lead.
+type historyPage struct {
+	Messages []dialogMessage
+	Sources  []string
+	Next     string
+}
+
+func serveHistory(w http.ResponseWriter, r *http.Request, db *sql.DB, credentials credentialStore, tenantID int64, key dialogKey) {
+	q := r.URL.Query()
+	var page historyPage
+	var err error
+	if q.Get("history") == "local" {
+		var before, after int64
+		if raw := q.Get("before"); raw != "" {
+			before, err = strconv.ParseInt(raw, 10, 64)
+			if err != nil || before <= 0 {
+				http.Error(w, "invalid cursor", 400)
+				return
+			}
+		}
+		if raw := q.Get("after"); raw != "" {
+			after, err = strconv.ParseInt(raw, 10, 64)
+			if err != nil || after <= 0 || before != 0 {
+				http.Error(w, "invalid cursor", http.StatusBadRequest)
+				return
+			}
+		}
+		page.Messages, err = loadDialogMessages(r.Context(), db, tenantID, key, before, after)
+		if len(page.Messages) == 20 {
+			page.Next = page.Messages[0].Local
+			if after > 0 {
+				page.Next = page.Messages[len(page.Messages)-1].Local
+			}
+		}
+	} else {
+		page, err = readProviderHistory(r.Context(), credentials, tenantID, key, q.Get("source"), q.Get("cursor"))
+	}
+	if err != nil {
+		http.Error(w, "history unavailable", 502)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "private, no-store")
+	json.NewEncoder(w).Encode(page)
+}
+
+// A source returned by discovery is scoped to the verified account, dialog and current credential.
+func historySourceProof(key []byte, tenantID int64, dialog dialogKey, token, source string) string {
+	digest := sha256.Sum256([]byte(token))
+	scope := fmt.Sprintf("%s/%s/%x/%s", dialog.AccountID, dialog.ConversationID, digest, source)
+	return webhookToken(key, tenantID, "umnico-history", scope)
+}
+
+func readProviderHistory(ctx context.Context, credentials credentialStore, tenantID int64, key dialogKey, source, cursor string) (historyPage, error) {
+	var page historyPage
+	invalid := fmt.Errorf("invalid history source or cursor")
+	if key.Provider != "umnico" {
+		return page, invalid
+	}
+	if _, err := strconv.ParseUint(key.ConversationID, 10, 64); err != nil {
+		return page, invalid
+	}
+	token, err := credentials.load(ctx, tenantID, umnicoToken)
+	if err != nil {
+		return page, err
+	}
+	api := umnicoMessaging{client: providerHTTPClient(), baseURL: umnicoBaseURL, token: token}
+	return api.readHistory(ctx, credentials.webhookKey, tenantID, key, source, cursor)
+}
+
+func (api umnicoMessaging) readHistory(ctx context.Context, signingKey []byte, tenantID int64, key dialogKey, source, cursor string) (historyPage, error) {
+	var page historyPage
+	invalid := fmt.Errorf("invalid history source or cursor")
+	path := "/messaging/" + key.ConversationID
+	if source == "" {
+		var identity struct{ Account struct{ ID json.Number } }
+		if err := api.requestWithResponse(ctx, http.MethodGet, "/account/me", nil, &identity); err != nil {
+			return page, err
+		}
+		if identity.Account.ID.String() != key.AccountID {
+			return page, invalid
+		}
+		var sources []struct{ RealID json.Number }
+		if err := api.requestWithResponse(ctx, http.MethodGet, path+"/sources", nil, &sources); err != nil {
+			return page, err
+		}
+		for _, item := range sources {
+			if id, err := item.RealID.Int64(); err == nil && id > 0 {
+				sourceID := strconv.FormatInt(id, 10)
+				proof := historySourceProof(signingKey, tenantID, key, api.token, sourceID)
+				page.Sources = append(page.Sources, sourceID+"."+proof)
+			}
+		}
+		return page, nil
+	}
+	sourceID, proof, found := strings.Cut(source, ".")
+	id, idErr := strconv.ParseUint(sourceID, 10, 64)
+	if !found || idErr != nil || id == 0 ||
+		!hmac.Equal([]byte(proof), []byte(historySourceProof(signingKey, tenantID, key, api.token, sourceID))) {
+		return page, invalid
+	}
+	body := []byte("{}")
+	if cursor != "" {
+		n, err := strconv.ParseInt(cursor, 10, 64)
+		if err != nil {
+			return page, invalid
+		}
+		body, _ = json.Marshal(map[string]int64{"cursor": n})
+	}
+	var result struct {
+		Cursor   json.Number
+		Messages []umnicoPayload
+	}
+	// Umnico uses POST for this read-only history query.
+	if err := api.requestWithResponse(ctx, http.MethodPost, path+"/history/"+sourceID, body, &result); err != nil {
+		return page, err
+	}
+	for _, msg := range result.Messages {
+		when := umnicoMessageTime(msg.DateTime)
+		id := umnicoID(msg.ID)
+		if msg.Incoming == nil || when.IsZero() || id == "" {
+			continue
+		}
+		local := when.In(dialogTimeZone)
+		page.Messages = append(page.Messages, dialogMessage{
+			ID: id, Channel: msg.channelID(), Outgoing: !*msg.Incoming, Sender: msg.Sender.Login,
+			Text: msg.Message.Text, HasAttachments: len(msg.Message.Attachments) > 0,
+			Timestamp: when.UTC().Format(time.RFC3339Nano), Time: local.Format("15:04"),
+		})
+	}
+	if len(result.Messages) > 0 && result.Cursor.String() != cursor && result.Cursor.String() != "0" {
+		page.Next = result.Cursor.String()
+	}
+	return page, nil
+}

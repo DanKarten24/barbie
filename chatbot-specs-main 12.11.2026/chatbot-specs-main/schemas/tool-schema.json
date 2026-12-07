@@ -1,0 +1,122 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["id", "version", "type", "status", "owner_role", "metadata"],
+  "oneOf": [
+    { "required": ["runtime_contract"] },
+    { "required": ["spec"] },
+    { "properties": { "type": { "enum": ["derived-artifact"] } }, "required": ["type"] }
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$",
+      "description": "Stable identifier without version"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(-kiss-v2\\.\\d+)?$",
+      "description": "Semantic version, optionally with KISS suffix"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "intent-module", "shared-module", "tool", "adapter", "matrix",
+        "schema", "policy", "router", "project", "core-component",
+        "policy-adjacent-presentation-layer", "shared-package-map",
+        "test-set", "core-component-kiss", "derived-artifact"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "review", "approved", "deprecated", "blocked", "needs_sync"]
+    },
+    "owner_role": {
+      "type": "string",
+      "enum": ["prompt-engineer", "developer", "shared", "architect", "ux-architect"]
+    },
+    "metadata": {
+      "type": "object",
+      "required": ["purpose"],
+      "properties": {
+        "purpose": { "type": "string" },
+        "source_spec": { "type": "string" },
+        "change_type": { "type": "string" },
+        "notes": { "type": "string" },
+        "created": { "type": "string" },
+        "updated": { "type": "string" },
+        "author": { "type": "string" },
+        "reviewer": { "type": "string" },
+        "related_specs": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "runtime_contract": {
+      "type": "object",
+      "description": "KISS v2.1 runtime contract — primary content container",
+      "required": ["tool_id", "purpose", "operation_type", "inputs", "outputs", "execution"],
+      "properties": {
+        "tool_id": { "type": "string" },
+        "tool_version": { "type": "string" },
+        "operation_type": {
+          "type": "string",
+          "enum": ["read", "write", "query", "messaging"]
+        },
+        "access_mode": { "type": "string" },
+        "provider": { "type": "object" },
+        "purpose": { "type": "object" },
+        "ownership": { "type": "object" },
+        "inputs": { "type": "object" },
+        "outputs": { "type": "object" },
+        "validation": { "type": "object" },
+        "execution": { "type": "object" },
+        "safety": { "type": "object" },
+        "error_codes": {
+          "type": "object"
+        },
+        "observability": { "type": "object" }
+      },
+      "additionalProperties": true
+    },
+    "spec": {
+      "type": "object",
+      "description": "Legacy spec wrapper — kept for backward compatibility"
+    },
+    "prompt_behavior": {
+      "type": "object",
+      "description": "Prompt-level rules for LLM behavior"
+    },
+    "test_cases": {
+      "type": "array",
+      "items": { "type": "object" },
+      "description": "Contract tests for validation"
+    },
+    "human_notes": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Notes for human maintainers, excluded from runtime"
+    },
+    "changelog": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["version", "date", "author", "changes", "reason"],
+        "properties": {
+          "version": { "type": "string" },
+          "date": { "type": "string" },
+          "author": { "type": "string" },
+          "reviewer": { "type": "string" },
+          "changes": { "type": "string" },
+          "reason": { "type": "string" },
+          "impact": { "type": "string" },
+          "related_changes": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

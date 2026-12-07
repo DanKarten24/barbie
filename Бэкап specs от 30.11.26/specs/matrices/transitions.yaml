@@ -1,0 +1,1412 @@
+id: transitions
+version: 2.4.0
+type: matrix
+status: review
+owner_role: prompt-engineer
+metadata:
+  created: '2026-06-08T00:00:00Z'
+  updated: '2026-09-11T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer, architect
+  change_type: secondary_intent_lifecycle_integration
+  notes: Integrates bounded secondary-intent queueing, separate continuation passes and stricter paused-intent return validation into the canonical Transition Matrix.
+  purpose: Transition Matrix v2 — сводный артефакт маршрутизации, который фиксирует
+    разрешенные переходы между intent-модулями, системными состояниями Router и handoff
+  related_specs:
+  - router
+  - orchestrator-spec
+  - state-schema
+  - event-schema
+  - handoff
+  - global-policy-layer
+  - intent-booking-create
+  - consultation
+  - appointment-check
+  - intent-booking-reschedule
+  - intent-booking-cancel
+  - promo-welcome
+  - loyalty-samosale
+  - branch-hours
+  - complaint-postservice
+  - intent-switch-detection
+  - mixed-request-splitter
+  - handoff-necessity-check
+  - handoff-packet-builder
+  - confirmation-step
+  - secondary-intent-lifecycle
+spec:
+  matrix_id: transition_matrix_v2
+  purpose:
+    description: Transition Matrix v2 — сводный артефакт маршрутизации, который фиксирует
+      разрешенные переходы между intent-модулями, системными состояниями Router и
+      handoff
+    scope: Все intent-модули MVP, Router, handoff, non-target, clarification
+    enforcement: Валидируется Orchestrator перед каждым изменением active_intent или
+      запуском следующего pipeline step
+  место_в_системе:
+    description: Как Transition Matrix используется в pipeline
+    steps:
+    - step: 1
+      action: Router выбирает routing decision
+    - step: 2
+      action: Transition matrix определяет, разрешен ли такой переход
+    - step: 3
+      action: Orchestrator исполняет разрешенный переход
+    - step: 4
+      action: Orchestrator обновляет state только по правилам transition row
+    - step: 5
+      action: Если переход запрещен или рискован, Orchestrator запускает Handoff necessity
+        check или уточнение
+  intent_catalog:
+    description: Справочник intent-модулей MVP, используемых в матрице переходов
+    modules:
+    - intent_id: booking
+      intent_name: Запись
+      target_module_id: intent_booking_create
+    - intent_id: consultation
+      intent_name: Консультация
+      target_module_id: intent_consultation
+    - intent_id: check_booking
+      intent_name: Проверка записи
+      target_module_id: intent_appointment_check
+    - intent_id: reschedule
+      intent_name: Перенос
+      target_module_id: intent_booking_reschedule
+    - intent_id: cancel
+      intent_name: Отмена
+      target_module_id: intent_booking_cancel
+    - intent_id: promo_welcome
+      intent_name: Акции и welcome-услуги
+      target_module_id: intent_promo_welcome
+    - intent_id: loyalty
+      intent_name: Бонусы и loyalty Samosale
+      target_module_id: intent_loyalty_samosale
+    - intent_id: address_schedule
+      intent_name: Адреса и график
+      target_module_id: intent_branch_hours
+    - intent_id: complaint_postservice
+      intent_name: Жалоба и постсервисный случай
+      target_module_id: intent_complaint_postservice
+  transition_types:
+    description: Типы переходов, используемые в матрице
+    types:
+    - type: stay
+      description: Продолжить текущий active_intent
+    - type: switch
+      description: Сменить основной intent
+    - type: temporary_switch
+      description: Временно перейти в другой intent с сохранением paused_intent
+    - type: return_to_paused_intent
+      description: Вернуться из temporary_switch в приостановленный paused_intent
+    - type: clarify
+      description: Задать уточняющий вопрос без выбора нового intent
+    - type: handoff
+      description: Остановить автоматическую обработку и передать человеку
+    - type: non_target
+      description: Обработать нецелевое обращение на уровне Router
+  global_rules:
+    description: 17 глобальных правил приоритета маршрутизации, которые применяются
+      ко всем переходам
+    priority: P0 — применяются всегда, имеют приоритет над любым конкретным правилом
+      перехода
+    rules:
+    - rule_id: GR-001
+      priority: P0
+      rule: Handoff имеет приоритет выше обычного перехода
+      description: Если handoff_required = true, никакой другой переход не исполняется
+    - rule_id: GR-002
+      priority: P0
+      rule: Жалоба имеет приоритет выше записи, консультации, бонусов, адресов и акций
+      description: Complaint signal переопределяет любой другой primary_intent
+    - rule_id: GR-003
+      priority: P0
+      rule: Активный human_takeover_active блокирует автоматические ответы
+      description: Пока human_takeover_active = true, никакие intent-модули не запускаются
+    - rule_id: GR-004
+      priority: P1
+      rule: Односложные и эллиптические ответы сначала получают message_relation через active_intent, expected_answer_for, last_system_question и staleness policy
+      description: expected_answer_for действует не дольше 6 часов; для slot_selection, slot_confirmation и confirmation — не дольше 30 минут. Missing, stale или mismatched context дает message_relation = ambiguous и clarify.
+    - rule_id: GR-005
+      priority: P1
+      rule: Если клиент решает несколько задач, Router отделяет same-object supporting_tasks от независимых secondary_intents
+      description: Supporting_tasks исполняются внутри primary intent; независимые secondary_intents не запускаются параллельно
+    - rule_id: GR-006
+      priority: P1
+      rule: В MVP один primary_intent обрабатывается за один проход
+      description: Secondary_intents не запускаются автоматически в том же проходе
+    - rule_id: GR-007
+      priority: P1
+      rule: После temporary_switch можно вернуться в paused_intent только если secondary-вопрос
+        решен без handoff, конфликта, жалобы, write action или нерешенной неоднозначности,
+        а paused_intent не устарел и не содержит stale slot или stale confirmation
+      description: return_to_paused_intent — строго контролируемый переход
+
+    - rule_id: GR-008
+      priority: P1
+      rule: Из complaint_postservice в booking нельзя возвращаться автоматически,
+        если жалоба содержит претензию, переделку, возврат, компенсацию, конфликт,
+        медицинский риск, срочность, угрозу отзыва, юридический риск или handoff_required
+      description: Booking может сохраняться только как secondary_intent
+    - rule_id: GR-009
+      priority: P1
+      rule: Любой переход, ведущий к write action, обязан проходить через Confirmation
+        step
+      description: Write tools (create, reschedule, cancel) запускаются только после
+        явного подтверждения клиента
+    - rule_id: GR-010
+      priority: P2
+      rule: Router не вызывает tools и не выполняет write actions
+      description: Router — только маршрутизация; все tool calls контролируются Orchestrator
+    - rule_id: GR-011
+      priority: P2
+      rule: Orchestrator исполняет routing decision, валидирует переходы, обновляет
+        state и логирует шаги
+      description: Orchestrator — исполнительный слой; не переопределяет решение Router
+        без оснований
+    - rule_id: GR-012
+      priority: P1
+      rule: Non-target обращение не запускает intent-модули MVP
+      description: Non-target обрабатывается через auto_reply, controlled_handoff
+        или silent_close
+    - rule_id: GR-013
+      priority: P1
+      rule: Clarification не может повторяться более 2 раз подряд по одной и той же
+        неоднозначности
+      description: После 2 неудачных clarify Router возвращает handoff с reason_code
+        = repeated_ambiguity
+    - rule_id: GR-014
+      priority: P1
+      rule: Если booking является основным бизнес-результатом, same-object read-only вопросы об услуге, цене, длительности, promo, welcome или филиале обрабатываются как supporting_tasks внутри booking
+      description: Supporting_tasks не создают secondary_intent, temporary_switch или paused_intent и должны быть решены до write confirmation, если blocking = true
+    - rule_id: GR-015
+      priority: P1
+      rule: message_relation классифицируется до mixed-request и intent-switch logic
+      description: direct_answer, partial_answer, correction, rejection и confirmation_candidate продолжают active_intent; side_question сохраняет active task; switch разрешен только для explicit_intent_switch или валидированного independent temporary switch
+    - rule_id: GR-016
+      priority: P1
+      rule: Независимый non_blocking secondary_intent сначала сохраняется как pending и не запускается в текущем primary pass
+      description: После устойчивого checkpoint Orchestrator может активировать только одну pending-задачу отдельным continuation pass с повторной проверкой State, mode, conversation head и TTL
+    - rule_id: GR-017
+      priority: P1
+      rule: Secondary lifecycle обязан соответствовать shared.secondary_intent_lifecycle и ограничен двумя live задачами
+      description: Третья live secondary task требует priority clarification или handoff; задачи нельзя молча удалять, а handoff запрещает дальнейшую автоматическую активацию и возврат к paused_intent
+
+  message_relation_contract:
+    state_path: none
+    allowed_values:
+    - new_request
+    - direct_answer
+    - partial_answer
+    - side_question
+    - correction
+    - rejection
+    - confirmation_candidate
+    - explicit_intent_switch
+    - ambiguous
+    expected_answer_rules:
+    - direct_answer fully resolves expected_answer_for and allows the active module to clear it.
+    - partial_answer preserves expected_answer_for until the remaining target is resolved or replaced.
+    - side_question preserves expected_answer_for while active_intent remains valid.
+    - explicit_intent_switch, handoff, replacement question or TTL expiry invalidates expected_answer_for.
+    - confirmation_candidate never authorizes a write action.
+
+  runtime_contract_rules:
+    state_patch_format:
+      required: true
+      rule: "Every transition row must produce a structured state_patch_template before implementation."
+    canonical_state_paths:
+      source: "state-schema.runtime_contract.field_catalog"
+      rule: "Transition rows are descriptive. Runtime implementation must compile state_action into validated state_patch using only State schema field_catalog paths."
+      forbidden_paths:
+        - "task_context.previous_intent"
+        - "task_context.previous_intent_source_transition_id"
+        - "task_context.previous_intent_return_allowed"
+        - "task_context.return_to_previous_intent_status"
+        - "transition_context.previous_intent"
+        - "welcome_context.*"
+        - "promo_context.*"
+      replacement_paths:
+        previous_intent: "task_context.paused_intent for temporary_switch only; no previous_intent write is allowed for regular switch transitions"
+        previous_intent_source_transition_id: "task_context.paused_intent_source_transition_id"
+        previous_intent_return_allowed: "task_context.paused_intent_return_allowed"
+        return_to_previous_intent_status: "task_context.return_to_paused_intent_status"
+    router_mapping:
+      source: "orchestrator.runtime_contract.routing_mapping"
+      allowed_return_decision: "return_to_paused_intent"
+    secondary_intent_lifecycle_mapping:
+      source: "shared.secondary_intent_lifecycle"
+      queue_transition: "TR-101"
+      continuation_activation_transition: "TR-102"
+      continuation_finalize_transition: "TR-103"
+      return_transition: "TR-100"
+      transition_block_error_code: "SECONDARY_INTENT_TRANSITION_BLOCKED"
+
+  transition_rules:
+    description: 50+ правил переходов между intent-модулями, Router-состояниями и
+      handoff
+    rules:
+    - transition_id: TR-001
+      priority: P0
+      from_intent_id: __initial__
+      from_intent_name: Начало диалога
+      to_intent_id: __routing__
+      to_intent_name: Маршрутизация
+      transition_type: stay
+      trigger: Получено новое сообщение клиента
+      guard_conditions:
+      - human_takeover_active = false
+      blocking_conditions: []
+      state_action: Загрузить state; создать conversation_id если новый
+      next_pipeline_step: call_router
+      example_phrase: (любое первое сообщение)
+      handoff_impact: none
+      notes: Всегда разрешен; первый шаг pipeline
+    - transition_id: TR-002
+      priority: P0
+      from_intent_id: __routing__
+      from_intent_name: Маршрутизация
+      to_intent_id: __active__
+      to_intent_name: Активный intent
+      transition_type: switch
+      trigger: Router вернул routing_decision = start_new_intent или continue_current_intent
+      guard_conditions:
+      - primary_intent определен
+      - confidence_level >= medium
+      - handoff_required = false
+      - message_relation != ambiguous
+      blocking_conditions:
+      - handoff_required = true
+      - routing_status = failed
+      state_action: task_context.active_intent = primary_intent; task_context.routing_decision = routing_decision; task_context.router_confidence_level = confidence_level; task_context.active_intent_staleness_status = fresh
+      next_pipeline_step: activate_intent_module
+      example_phrase: (определенный intent)
+      handoff_impact: none
+      notes: Стандартный переход из маршрутизации в активный сценарий
+    - transition_id: TR-003
+      priority: P0
+      from_intent_id: '*'
+      from_intent_name: Любой intent
+      to_intent_id: __handoff__
+      to_intent_name: Handoff
+      transition_type: handoff
+      trigger: handoff_required = true от Router, intent module, shared module, tool
+        или Global Policy Layer
+      guard_conditions:
+      - handoff_required = true
+      blocking_conditions:
+      - human_takeover_active = true (уже в handoff)
+      state_action: task_context.task_status = handoff; task_context.automation_allowed = false; handoff_context.handoff_required = true; handoff_context.handoff_reason_code = из источника
+      next_pipeline_step: execute_handoff
+      example_phrase: Позовите администратора; Верните деньги; Почему списали бонусы
+      handoff_impact: handoff_required
+      notes: Глобальный переход из любого состояния. Handoff имеет приоритет P0.
+    - transition_id: TR-004
+      priority: P0
+      from_intent_id: '*'
+      from_intent_name: Любой intent
+      to_intent_id: __non_target__
+      to_intent_name: Нецелевое обращение
+      transition_type: non_target
+      trigger: Router вернул routing_decision = non_target
+      guard_conditions:
+      - non_target_type определен
+      - complaint_signal = false
+      - refund_or_compensation_signal = false
+      blocking_conditions:
+      - Сообщение содержит жалобу, возврат, компенсацию, юридическую угрозу или негативный
+        постсервисный контекст
+      state_action: task_context.routing_decision = non_target; task_context.active_intent = null
+      next_pipeline_step: non_target_response
+      example_phrase: Хочу сотрудничество по рекламе; Ищу работу
+      handoff_impact: controlled_handoff если non_target_handling_mode = controlled_handoff
+      notes: Non-target metadata stays in event log; State stores only canonical task fields.
+    - transition_id: TR-005
+      priority: P1
+      from_intent_id: '*'
+      from_intent_name: Любой intent
+      to_intent_id: __clarification__
+      to_intent_name: Уточнение
+      transition_type: clarify
+      trigger: Router вернул routing_decision = clarify, включая message_relation = ambiguous
+      guard_conditions:
+      - clarify_count < 2 (по одной и той же неоднозначности)
+      - hard_handoff_signal = false
+      blocking_conditions:
+      - clarify_count >= 2 (тогда handoff)
+      - hard_handoff_signal = true (тогда handoff)
+      state_action: task_context.clarify_count += 1; dialog_context.expected_answer_for = clarification; dialog_context.unresolved_user_questions = из Router
+      next_pipeline_step: send_clarification_message
+      example_phrase: Здравствуйте; (фото без текста)
+      handoff_impact: none, если clarify успешен; handoff, если clarify_count >= 2
+      notes: Clarification не меняет active_intent; active_intent сохраняется если
+        был
+    - transition_id: TR-010
+      priority: P1
+      from_intent_id: booking
+      from_intent_name: Запись
+      to_intent_id: booking
+      to_intent_name: Запись
+      transition_type: stay
+      trigger: message_relation = direct_answer, partial_answer, side_question, correction, rejection или confirmation_candidate внутри booking-flow
+      guard_conditions:
+      - Нет explicit_intent_switch
+      - Сообщение относится к текущему booking-flow или является same-object supporting question
+      blocking_conditions:
+      - message_relation = ambiguous
+      - Клиент явно меняет тему
+      - Появился complaint signal
+      state_action: Передать message_relation и supporting_tasks в intent_booking_create; обновлять request_parameters_context и expected_answer_for только через валидированный state_patch активного модуля
+      next_pipeline_step: continue_intent_module
+      example_phrase: Можно на 15:00; Сколько это стоит?; А скидка здесь действует?; Какой адрес у этого филиала?
+      handoff_impact: none
+      notes: Стандартное продолжение booking-flow
+    - transition_id: TR-011
+      priority: P1
+      from_intent_id: booking
+      from_intent_name: Запись
+      to_intent_id: consultation
+      to_intent_name: Консультация
+      transition_type: temporary_switch
+      trigger: Клиент задает независимый консультационный вопрос, который не относится к текущему booking object и не может быть решен booking capabilities
+      guard_conditions:
+      - Вопрос относится к другой услуге или отдельной консультационной задаче
+      - Нет явного отказа от записи
+      blocking_conditions:
+      - Вопрос является price_check, duration_check, service_choice или service_composition_check текущей записи
+      - Вопрос требует профессиональной оценки или consultation media handoff
+      state_action: task_context.paused_intent = booking; task_context.paused_intent_source_transition_id = TR-011; task_context.paused_intent_return_allowed = true; task_context.transition_type = temporary_switch; сохранить request_parameters_context
+      next_pipeline_step: activate_intent_module
+      example_phrase: Запишите на маникюр, а какие уходы для волос есть?
+      handoff_impact: none
+      notes: Catalog-based service choice текущей записи остается внутри booking; temporary_switch используется только для независимой консультации
+    - transition_id: TR-012
+      priority: P1
+      from_intent_id: booking
+      from_intent_name: Запись
+      to_intent_id: promo_welcome
+      to_intent_name: Акции и welcome-услуги
+      transition_type: temporary_switch
+      trigger: Клиент задает независимый promo-вопрос, который относится к другой услуге или не может быть связан с текущим booking object
+      guard_conditions:
+      - Вопрос не является promo_applicability или welcome_eligibility текущей записи
+      - Promo-вопрос нельзя безопасно решить внутри booking-flow
+      blocking_conditions:
+      - Promo или welcome относится к текущей услуге или записи
+      - Client is ready to book and the offer can be validated inside booking
+      state_action: task_context.paused_intent = booking; task_context.paused_intent_source_transition_id = TR-012; task_context.paused_intent_return_allowed = true; task_context.transition_type = temporary_switch; сохранить booking context
+      next_pipeline_step: activate_intent_module
+      example_phrase: Запишите на маникюр, а какие акции есть на окрашивание?
+      handoff_impact: none
+      notes: Promo_applicability и welcome_eligibility текущей записи не переключают intent
+    - transition_id: TR-013
+      priority: P1
+      from_intent_id: booking
+      from_intent_name: Запись
+      to_intent_id: loyalty
+      to_intent_name: Бонусы и loyalty Samosale
+      transition_type: temporary_switch
+      trigger: Клиент в процессе записи спрашивает про бонусы
+      guard_conditions:
+      - Вопрос про бонусы блокирует решение клиента о записи
+      - Нет спора по бонусам (иначе handoff)
+      blocking_conditions:
+      - Бонусы вторичны и не блокируют запись
+      - Есть спор по бонусам (тогда handoff)
+      state_action: task_context.paused_intent = booking; task_context.paused_intent_source_transition_id = TR-013; task_context.paused_intent_return_allowed = true; task_context.transition_type = temporary_switch; сохранить booking context
+      next_pipeline_step: activate_intent_module
+      example_phrase: Сколько у меня бонусов?; Можно списать бонусы?
+      handoff_impact: none, если нет спора; handoff, если есть спор
+      notes: Спор по бонусам ведет к handoff, а не к temporary_switch
+    - transition_id: TR-014
+      priority: P1
+      from_intent_id: booking
+      from_intent_name: Запись
+      to_intent_id: complaint_postservice
+      to_intent_name: Жалоба и постсервисный случай
+      transition_type: switch
+      trigger: Клиент в процессе записи начинает описывать проблему, недовольство
+        или претензию
+      guard_conditions:
+      - complaint_signal = true
+      blocking_conditions: []
+      state_action: task_context.active_intent = complaint_postservice; handoff_context.handoff_required = true если complaint_high_risk
+      next_pipeline_step: activate_intent_module
+      example_phrase: Вы мне в прошлый раз плохо сделали; У меня после вашего маникюра
+        ноготь сломался
+      handoff_impact: handoff_required если refund, compensation, medical risk или
+        high conflict
+      notes: Complaint имеет приоритет P0 над booking
+    - transition_id: TR-015
+      priority: P1
+      from_intent_id: booking
+      from_intent_name: Запись
+      to_intent_id: __handoff__
+      to_intent_name: Handoff
+      transition_type: handoff
+      trigger: Клиент просит оператора, ситуация становится спорной, или есть source
+        conflict
+      guard_conditions:
+      - handoff_required = true
+      blocking_conditions: []
+      state_action: conversation_status = handoff_pending; handoff_reason_code = из
+        Router
+      next_pipeline_step: execute_handoff
+      example_phrase: Позовите администратора; Я не понимаю, дайте человека
+      handoff_impact: handoff_required
+      notes: ''
+    - transition_id: TR-020
+      priority: P1
+      from_intent_id: consultation
+      from_intent_name: Консультация
+      to_intent_id: consultation
+      to_intent_name: Консультация
+      transition_type: stay
+      trigger: Клиент продолжает задавать уточняющие вопросы по услуге
+      guard_conditions:
+      - Нет явного запроса на запись
+      blocking_conditions:
+      - Клиент явно просит записать
+      state_action: Обновить консультационный контекст
+      next_pipeline_step: continue_intent_module
+      example_phrase: А сколько времени занимает?; А чем отличается от обычного?
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-021
+      priority: P1
+      from_intent_id: consultation
+      from_intent_name: Консультация
+      to_intent_id: booking
+      to_intent_name: Запись
+      transition_type: switch
+      trigger: Клиент после консультации пишет 'хочу записаться', 'запишите', 'когда
+        можно'
+      guard_conditions:
+      - Клиент явно выражает готовность записаться
+      - Услуга определена или может быть определена
+      blocking_conditions:
+      - Клиент не выбрал услугу (тогда clarify внутри booking)
+      state_action: task_context.active_intent = booking; сохранить service_context из consultation
+      next_pipeline_step: activate_intent_module
+      example_phrase: Хочу записаться; Запишите на стрижку; Когда есть окна?
+      handoff_impact: none
+      notes: Стандартный переход консультация → запись
+    - transition_id: TR-022
+      priority: P1
+      from_intent_id: consultation
+      from_intent_name: Консультация
+      to_intent_id: complaint_postservice
+      to_intent_name: Жалоба и постсервисный случай
+      transition_type: switch
+      trigger: Клиент начинает описывать проблему, недовольство или претензию
+      guard_conditions:
+      - complaint_signal = true
+      blocking_conditions: []
+      state_action: task_context.active_intent = complaint_postservice
+      next_pipeline_step: activate_intent_module
+      example_phrase: Вы мне в прошлый раз испортили волосы
+      handoff_impact: handoff_required если refund, compensation или high risk
+      notes: ''
+    - transition_id: TR-030
+      priority: P1
+      from_intent_id: check_booking
+      from_intent_name: Проверка записи
+      to_intent_id: check_booking
+      to_intent_name: Проверка записи
+      transition_type: stay
+      trigger: Клиент уточняет детали существующей записи
+      guard_conditions:
+      - Нет запроса на изменение или отмену
+      blocking_conditions:
+      - Клиент просит изменить или отменить
+      state_action: Продолжить check_booking flow
+      next_pipeline_step: continue_intent_module
+      example_phrase: А к какому мастеру я записана?; А на какой адрес?
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-031
+      priority: P1
+      from_intent_id: check_booking
+      from_intent_name: Проверка записи
+      to_intent_id: reschedule
+      to_intent_name: Перенос
+      transition_type: switch
+      trigger: Клиент после проверки просит изменить дату, время, мастера или филиал
+      guard_conditions:
+      - Существующая запись найдена
+      - Клиент явно просит изменение
+      blocking_conditions:
+      - Запись не найдена (тогда booking)
+      state_action: task_context.active_intent = reschedule; сохранить данные найденной записи
+      next_pipeline_step: activate_intent_module
+      example_phrase: Перенесите на субботу; Можно на другое время?
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-032
+      priority: P1
+      from_intent_id: check_booking
+      from_intent_name: Проверка записи
+      to_intent_id: cancel
+      to_intent_name: Отмена
+      transition_type: switch
+      trigger: Клиент после проверки просит отменить
+      guard_conditions:
+      - Существующая запись найдена
+      - Клиент явно просит отмену
+      blocking_conditions:
+      - Запись не найдена
+      state_action: task_context.active_intent = cancel; сохранить данные найденной записи
+      next_pipeline_step: activate_intent_module
+      example_phrase: Отмените запись; Я не приду
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-033
+      priority: P1
+      from_intent_id: check_booking
+      from_intent_name: Проверка записи
+      to_intent_id: booking
+      to_intent_name: Запись
+      transition_type: switch
+      trigger: Клиент после проверки понимает, что записи нет, и хочет записаться
+      guard_conditions:
+      - Запись не найдена
+      - Клиент явно просит новую запись
+      blocking_conditions:
+      - Запись найдена (тогда reschedule или cancel)
+      state_action: task_context.active_intent = booking
+      next_pipeline_step: activate_intent_module
+      example_phrase: Запишите меня тогда; А можно записаться?
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-040
+      priority: P1
+      from_intent_id: reschedule
+      from_intent_name: Перенос
+      to_intent_id: reschedule
+      to_intent_name: Перенос
+      transition_type: stay
+      trigger: Клиент продолжает уточнять параметры переноса
+      guard_conditions:
+      - Существующая запись найдена
+      - Клиент в процессе выбора нового слота
+      blocking_conditions:
+      - Клиент отказывается от переноса и хочет отменить
+      state_action: Обновить параметры переноса
+      next_pipeline_step: continue_intent_module
+      example_phrase: Можно на 14:30?; А на вторник есть?
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-041
+      priority: P1
+      from_intent_id: reschedule
+      from_intent_name: Перенос
+      to_intent_id: cancel
+      to_intent_name: Отмена
+      transition_type: switch
+      trigger: Клиент решает отменить вместо переноса
+      guard_conditions:
+      - Клиент явно просит отмену
+      blocking_conditions:
+      - Клиент рассматривает альтернативу отмене (тогда reschedule)
+      state_action: task_context.active_intent = cancel; сохранить данные записи
+      next_pipeline_step: activate_intent_module
+      example_phrase: Нет, тогда отмените; Уже не надо, отмените
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-042
+      priority: P1
+      from_intent_id: reschedule
+      from_intent_name: Перенос
+      to_intent_id: booking
+      to_intent_name: Запись
+      transition_type: switch
+      trigger: Клиент хочет записаться заново без найденной существующей записи
+      guard_conditions:
+      - Существующая запись не найдена
+      - Клиент хочет новую запись
+      blocking_conditions:
+      - Запись найдена (тогда reschedule)
+      state_action: task_context.active_intent = booking
+      next_pipeline_step: activate_intent_module
+      example_phrase: Тогда запишите меня заново
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-043
+      priority: P1
+      from_intent_id: reschedule
+      from_intent_name: Перенос
+      to_intent_id: booking
+      to_intent_name: Запись
+      transition_type: stay
+      trigger: Клиент отклоняет предложенное окно в процессе новой записи (не reschedule)
+      guard_conditions:
+      - active_intent = booking (клиент в процессе новой записи, а не переноса)
+      - Клиент просто отклоняет предложенный слот
+      blocking_conditions:
+      - Есть существующая запись (тогда reschedule)
+      state_action: Продолжить booking-flow; предложить другой слот
+      next_pipeline_step: continue_intent_module
+      example_phrase: Не подходит; Можно другое время?
+      handoff_impact: none
+      notes: 'Negative signal: не выбирать reschedule, если клиент просто отклоняет
+        предложенное окно в процессе новой записи'
+    - transition_id: TR-050
+      priority: P1
+      from_intent_id: cancel
+      from_intent_name: Отмена
+      to_intent_id: cancel
+      to_intent_name: Отмена
+      transition_type: stay
+      trigger: Клиент подтверждает отмену
+      guard_conditions:
+      - Клиент явно подтверждает отмену
+      blocking_conditions:
+      - Клиент передумывает и хочет перенести
+      state_action: Продолжить cancel-flow
+      next_pipeline_step: continue_intent_module
+      example_phrase: Да, отмените; Точно отменяем
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-051
+      priority: P1
+      from_intent_id: cancel
+      from_intent_name: Отмена
+      to_intent_id: reschedule
+      to_intent_name: Перенос
+      transition_type: switch
+      trigger: Клиент передумывает отменять и хочет перенести
+      guard_conditions:
+      - Клиент явно просит перенос вместо отмены
+      blocking_conditions:
+      - Клиент все же хочет отменить
+      state_action: task_context.active_intent = reschedule; сохранить данные записи
+      next_pipeline_step: activate_intent_module
+      example_phrase: А можно не отменять, а перенести?; Давайте на завтра перенесем
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-060
+      priority: P1
+      from_intent_id: promo_welcome
+      from_intent_name: Акции и welcome-услуги
+      to_intent_id: promo_welcome
+      to_intent_name: Акции и welcome-услуги
+      transition_type: stay
+      trigger: Клиент продолжает уточнять условия акции или welcome
+      guard_conditions:
+      - Нет запроса на запись
+      blocking_conditions:
+      - Клиент просит записаться
+      state_action: Продолжить promo_welcome-flow
+      next_pipeline_step: continue_intent_module
+      example_phrase: А суммируется с другими скидками?; А на какие услуги?
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-061
+      priority: P1
+      from_intent_id: promo_welcome
+      from_intent_name: Акции и welcome-услуги
+      to_intent_id: booking
+      to_intent_name: Запись
+      transition_type: switch
+      trigger: Клиент после информации об акции хочет записаться
+      guard_conditions:
+      - Клиент явно просит запись
+      - Услуга определена или может быть определена
+      blocking_conditions: []
+      state_action: task_context.active_intent = booking; сохранить booking_context.promo_applicability_status
+      next_pipeline_step: activate_intent_module
+      example_phrase: Запишите меня по акции; Хочу записаться
+      handoff_impact: none
+      notes: Promo data must stay in booking_context fields; promo_context is forbidden in State.
+    - transition_id: TR-062
+      priority: P1
+      from_intent_id: promo_welcome
+      from_intent_name: Акции и welcome-услуги
+      to_intent_id: loyalty
+      to_intent_name: Бонусы и loyalty Samosale
+      transition_type: switch
+      trigger: Клиент переключается с вопроса об акции на вопрос о бонусах
+      guard_conditions:
+      - Новый вопрос клиента явно про бонусы, а не про акцию
+      blocking_conditions:
+      - Вопрос про совмещение акции и бонусов (primary_intent = promo_welcome, loyalty
+        = secondary)
+      state_action: task_context.active_intent = loyalty
+      next_pipeline_step: activate_intent_module
+      example_phrase: А сколько у меня бонусов?; А бонусы можно списать?
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-070
+      priority: P1
+      from_intent_id: loyalty
+      from_intent_name: Бонусы и loyalty Samosale
+      to_intent_id: loyalty
+      to_intent_name: Бонусы и loyalty Samosale
+      transition_type: stay
+      trigger: Клиент продолжает уточнять бонусный баланс или условия
+      guard_conditions:
+      - Нет спора по бонусам
+      - Нет запроса на запись
+      blocking_conditions:
+      - Есть спор по бонусам (тогда handoff)
+      state_action: Продолжить loyalty-flow
+      next_pipeline_step: continue_intent_module
+      example_phrase: А когда начислятся?; А сколько еще нужно до следующего уровня?
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-071
+      priority: P1
+      from_intent_id: loyalty
+      from_intent_name: Бонусы и loyalty Samosale
+      to_intent_id: booking
+      to_intent_name: Запись
+      transition_type: switch
+      trigger: Клиент после информации о бонусах хочет записаться
+      guard_conditions:
+      - Клиент явно просит запись
+      - Нет спора по бонусам
+      blocking_conditions:
+      - Есть спор по бонусам (тогда handoff)
+      state_action: task_context.active_intent = booking; сохранить loyalty_context
+      next_pipeline_step: activate_intent_module
+      example_phrase: Запишите меня; Хочу записаться на маникюр
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-072
+      priority: P1
+      from_intent_id: loyalty
+      from_intent_name: Бонусы и loyalty Samosale
+      to_intent_id: __handoff__
+      to_intent_name: Handoff
+      transition_type: handoff
+      trigger: Клиент спорит по балансу, начислению или списанию бонусов
+      guard_conditions:
+      - loyalty_dispute_signal = true
+      - source_conflict_detected = true
+      blocking_conditions: []
+      state_action: task_context.task_status = handoff; task_context.automation_allowed = false; handoff_context.handoff_required = true; handoff_context.handoff_reason_code = loyalty_conflict
+      next_pipeline_step: execute_handoff
+      example_phrase: Почему списались бонусы?; У меня баланс не сходится
+      handoff_impact: handoff_required
+      notes: Спор по бонусам — hard handoff signal
+    - transition_id: TR-080
+      priority: P1
+      from_intent_id: address_schedule
+      from_intent_name: Адреса и график
+      to_intent_id: address_schedule
+      to_intent_name: Адреса и график
+      transition_type: stay
+      trigger: Клиент продолжает уточнять адреса или график
+      guard_conditions:
+      - Нет запроса на запись
+      blocking_conditions:
+      - Клиент просит записаться
+      state_action: Продолжить address_schedule-flow
+      next_pipeline_step: continue_intent_module
+      example_phrase: А на Сакко какой график?; А как добраться?
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-081
+      priority: P1
+      from_intent_id: address_schedule
+      from_intent_name: Адреса и график
+      to_intent_id: booking
+      to_intent_name: Запись
+      transition_type: switch
+      trigger: Клиент после информации об адресе хочет записаться
+      guard_conditions:
+      - Клиент явно просит запись
+      - Адрес является параметром записи
+      blocking_conditions: []
+      state_action: task_context.active_intent = booking; сохранить branch_context
+      next_pipeline_step: activate_intent_module
+      example_phrase: Запишите на Говорова; Есть окна на Сакко?
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-090
+      priority: P0
+      from_intent_id: complaint_postservice
+      from_intent_name: Жалоба и постсервисный случай
+      to_intent_id: complaint_postservice
+      to_intent_name: Жалоба и постсервисный случай
+      transition_type: stay
+      trigger: Клиент продолжает описывать проблему
+      guard_conditions:
+      - complaint_signal = true
+      blocking_conditions: []
+      state_action: Продолжить complaint_postservice-flow
+      next_pipeline_step: continue_intent_module
+      example_phrase: Да, вот фото; Я приходила 20 мая
+      handoff_impact: handoff_required если refund, compensation или high risk
+      notes: Complaint имеет приоритет P0
+    - transition_id: TR-091
+      priority: P1
+      from_intent_id: complaint_postservice
+      from_intent_name: Жалоба и постсервисный случай
+      to_intent_id: booking
+      to_intent_name: Запись
+      transition_type: switch
+      trigger: Клиент после решения постсервисного вопроса хочет записаться
+      guard_conditions:
+      - complaint module завершил кейс со статусом postservice_info_provided
+      - handoff_required = false
+      - Клиент явно просит перейти к записи
+      blocking_conditions:
+      - Жалоба содержит претензию, переделку, возврат, компенсацию, конфликт, медицинский
+        риск, срочность, угрозу отзыва, юридический риск или handoff_required
+      - complaint_status != postservice_info_provided
+      state_action: task_context.active_intent = booking; очистить complaint_context
+      next_pipeline_step: activate_intent_module
+      example_phrase: Теперь запишите меня на исправление
+      handoff_impact: none
+      notes: 'Строгий guard-condition: resolved_auto удален по CSA-008. Booking после complaint разрешен только для мягких постсервисных вопросов без претензии и риска.'
+    - transition_id: TR-092
+      priority: P0
+      from_intent_id: complaint_postservice
+      from_intent_name: Жалоба и постсервисный случай
+      to_intent_id: __handoff__
+      to_intent_name: Handoff
+      transition_type: handoff
+      trigger: Жалоба содержит претензию, возврат, компенсацию, конфликт, медицинский
+        риск, срочность, угрозу отзыва, юридический риск
+      guard_conditions:
+      - handoff_required = true
+      - complaint_high_risk = true
+      blocking_conditions: []
+      state_action: task_context.task_status = handoff; task_context.automation_allowed = false; handoff_context.handoff_required = true; handoff_context.handoff_reason_code = complaint
+      next_pipeline_step: execute_handoff
+      example_phrase: Верните деньги; Я пойду в суд; У меня ожог
+      handoff_impact: handoff_required
+      notes: Hard handoff signal — immediate handoff без clarification
+    - transition_id: TR-100
+      priority: P1
+      from_intent_id: '*'
+      from_intent_name: Любой temporary_switch intent
+      to_intent_id: __paused_intent__
+      to_intent_name: Приостановленный intent
+      transition_type: return_to_paused_intent
+      trigger: Secondary вопрос решен и lifecycle запрашивает безопасный return_to_paused_intent; новый сигнал клиента не обязателен
+      guard_conditions:
+      - task_context.paused_intent сохранен
+      - transition_type исходного перехода = temporary_switch
+      - Secondary intent завершен без handoff, конфликта, жалобы, write action или
+        нерешенной неоднозначности
+      - paused_intent не устарел (active_intent_staleness_status != stale)
+      - task_context.paused_intent_return_allowed = true
+      - paused_intent не содержит stale slot или stale confirmation
+      - handoff_required = false и human_takeover_active = false
+      - mode_version и conversation head не изменились после return validation start
+      blocking_conditions:
+      - paused_intent = complaint_postservice (требует GR-008)
+      - paused_intent устарел
+      - task_context.paused_intent_return_allowed != true
+      - Есть handoff, human takeover или нерешенная неоднозначность
+      - Слот, confirmation, цена, promo, welcome, loyalty или action fingerprint требуют refresh/reconfirmation
+      state_action: task_context.active_intent = task_context.paused_intent; task_context.paused_intent = null; task_context.paused_intent_return_allowed = false; task_context.return_to_paused_intent_status = completed; task_context.transition_type = return_to_paused_intent; восстановить сохраненный контекст
+      next_pipeline_step: activate_intent_module
+      example_phrase: Спасибо, тогда запишите; Понял, давайте записываться
+      handoff_impact: none
+      notes: Return_to_paused_intent — строго контролируемый переход через Orchestrator validation
+    - transition_id: TR-101
+      priority: P1
+      from_intent_id: '*'
+      from_intent_name: Любой активный primary intent
+      to_intent_id: '*'
+      to_intent_name: Тот же primary intent
+      transition_type: stay
+      trigger: Router/mixed-request вернул independent secondary_intent с blocking = non_blocking
+      guard_conditions:
+      - Текущий primary intent остается валидным
+      - secondary_intent соответствует shared.secondary_intent_lifecycle
+      - Количество live secondary_intents после patch <= 2
+      - handoff_required = false и human_takeover_active = false
+      blocking_conditions:
+      - secondary является supporting_task текущего business object
+      - secondary блокирует primary и требует temporary_switch
+      - queue limit превышен
+      - message_relation = ambiguous
+      state_action: Добавить validated secondary_intent со status=pending в task_context.secondary_intents; active_intent не менять
+      next_pipeline_step: continue_primary_without_secondary_module
+      example_phrase: Запишите на маникюр и еще скажите, сколько у меня бонусов, если это не влияет на запись
+      handoff_impact: none; queue overflow может привести к clarification или controlled handoff
+      notes: Запуск secondary-модуля в этом же проходе запрещен по GR-006 и GR-016
+    - transition_id: TR-102
+      priority: P1
+      from_intent_id: '*'
+      from_intent_name: Stable checkpoint после предыдущего Orchestrator pass
+      to_intent_id: '*'
+      to_intent_name: Intent выбранной pending secondary task
+      transition_type: switch
+      trigger: Отдельный continuation pass получил fresh continuation_request для pending non_blocking secondary task
+      guard_conditions:
+      - Выбрана ровно одна pending secondary task
+      - source_state_version и source_mode_version совпадают с текущими
+      - source_conversation_head_id остается актуальным
+      - secondary expires_at не истек
+      - handoff_required = false и human_takeover_active = false
+      - Нет unknown write result, active write lock или blocking clarification
+      blocking_conditions:
+      - Пришло более новое сообщение клиента
+      - State или mode version изменились
+      - secondary TTL истек
+      - handoff/human takeover активен
+      - Transition Matrix не разрешает target intent
+      state_action: Выбранный secondary_intent pending -> active; task_context.active_intent = secondary.intent_id; записать transition_id=TR-102
+      next_pipeline_step: activate_exactly_one_secondary_intent_module
+      example_phrase: (internal continuation_request; нового сообщения клиента нет)
+      handoff_impact: handoff if lifecycle validation returns handoff_required; otherwise none
+      notes: Это отдельный Orchestrator pass; второй secondary intent в этом pass не запускается
+    - transition_id: TR-103
+      priority: P1
+      from_intent_id: '*'
+      from_intent_name: Активный secondary intent continuation pass
+      to_intent_id: '*'
+      to_intent_name: Lifecycle checkpoint
+      transition_type: stay
+      trigger: Secondary intent module завершил текущий continuation pass
+      guard_conditions:
+      - Активная secondary task существует и совпадает с executed module
+      - Результат прошел output validation
+      blocking_conditions:
+      - Lifecycle State patch невалиден
+      state_action: Обновить только выбранную secondary task в completed, waiting_client, blocked или handoff_required; не активировать следующую pending task в этом pass
+      next_pipeline_step: render_one_response_or_handoff_then_checkpoint
+      example_phrase: (результат continuation pass)
+      handoff_impact: handoff_required если status=handoff_required
+      notes: После completed следующая pending task может быть запущена только новым continuation pass; paused primary возвращается только через TR-100
+    - transition_id: TR-110
+      priority: P1
+      from_intent_id: '*'
+      from_intent_name: Любой intent
+      to_intent_id: '*'
+      to_intent_name: Любой intent
+      transition_type: switch
+      trigger: Клиент явно меняет тему на другой intent
+      guard_conditions:
+      - Новый intent определен с confidence >= medium
+      - Переход разрешен матрицей (явное правило существует)
+      - Нет active handoff
+      blocking_conditions:
+      - Переход не описан в матрице (запрещен по умолчанию)
+      - handoff_required = true
+      - human_takeover_active = true
+      state_action: task_context.active_intent = новый intent; task_context.transition_id = из матрицы
+      next_pipeline_step: activate_intent_module
+      example_phrase: (смена темы)
+      handoff_impact: none
+      notes: 'Общее правило: переход разрешен только если есть явное правило в матрице'
+    - transition_id: TR-120
+      priority: P1
+      from_intent_id: booking
+      from_intent_name: Запись
+      to_intent_id: booking
+      to_intent_name: Запись (confirmation)
+      transition_type: stay
+      trigger: Все параметры записи собраны, нужен confirmation step перед write action
+      guard_conditions:
+      - Все обязательные параметры присутствуют
+      - selected_slot подтвержден
+      blocking_conditions:
+      - Не все обязательные параметры собраны
+      - Есть unresolved supporting_task с blocking = true
+      state_action: booking_context.confirmation_status = pending_confirmation; ожидать подтверждения клиента
+      next_pipeline_step: confirmation_step
+      example_phrase: Да, записывайте; Подтверждаю
+      handoff_impact: none
+      notes: Write action не выполняется без confirmation step (GR-009)
+    - transition_id: TR-121
+      priority: P1
+      from_intent_id: reschedule
+      from_intent_name: Перенос
+      to_intent_id: reschedule
+      to_intent_name: Перенос (confirmation)
+      transition_type: stay
+      trigger: Новый слот выбран, нужен confirmation step перед write action
+      guard_conditions:
+      - Новый слот выбран
+      - Существующая запись подтверждена
+      blocking_conditions:
+      - Новый слот не выбран
+      state_action: booking_context.confirmation_status = pending_confirmation; ожидать подтверждения клиента
+      next_pipeline_step: confirmation_step
+      example_phrase: Да, переносите; Подходит
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-122
+      priority: P1
+      from_intent_id: cancel
+      from_intent_name: Отмена
+      to_intent_id: cancel
+      to_intent_name: Отмена (confirmation)
+      transition_type: stay
+      trigger: Запись найдена, нужен confirmation step перед write action
+      guard_conditions:
+      - Запись найдена и подтверждена
+      blocking_conditions:
+      - Запись не найдена
+      state_action: booking_context.confirmation_status = pending_confirmation; ожидать подтверждения клиента
+      next_pipeline_step: confirmation_step
+      example_phrase: Да, отменяйте; Точно отменяем
+      handoff_impact: none
+      notes: ''
+    - transition_id: TR-130
+      priority: P1
+      from_intent_id: __non_target__
+      from_intent_name: Нецелевое обращение
+      to_intent_id: __handoff__
+      to_intent_name: Handoff
+      transition_type: handoff
+      trigger: non_target_handling_mode = controlled_handoff
+      guard_conditions:
+      - non_target_type определен
+      - non_target_handling_mode = controlled_handoff
+      blocking_conditions: []
+      state_action: task_context.task_status = handoff; task_context.automation_allowed = false; handoff_context.handoff_required = true; handoff_context.handoff_reason_code = unsupported_intent
+      next_pipeline_step: execute_handoff
+      example_phrase: Хочу сотрудничество по рекламе
+      handoff_impact: handoff_required
+      notes: Non-target с коммерческой ценностью передается человеку
+    - transition_id: TR-140
+      priority: P0
+      from_intent_id: __handoff__
+      from_intent_name: Handoff
+      to_intent_id: __human_takeover__
+      to_intent_name: Human takeover
+      transition_type: handoff
+      trigger: Оператор принял кейс
+      guard_conditions:
+      - handoff_packet_ready = true
+      - operator_accepted = true
+      blocking_conditions: []
+      state_action: handoff_context.human_takeover_active = true; handoff_context.handoff_status = human_takeover_active; task_context.automation_allowed = false
+      next_pipeline_step: wait_operator
+      example_phrase: (оператор принял диалог)
+      handoff_impact: human_takeover_active
+      notes: После human_takeover_active автоматические ответы блокируются
+    - transition_id: TR-141
+      priority: P1
+      from_intent_id: __human_takeover__
+      from_intent_name: Human takeover
+      to_intent_id: __routing__
+      to_intent_name: Маршрутизация
+      transition_type: switch
+      trigger: Оператор закрыл handoff и вернул управление боту
+      guard_conditions:
+      - operator_closed_handoff = true
+      - return_to_bot_allowed = true
+      blocking_conditions:
+      - operator_closed_handoff = false
+      state_action: handoff_context.human_takeover_active = false; handoff_context.handoff_status = returned_to_bot; очистить handoff_context
+      next_pipeline_step: call_router
+      example_phrase: (оператор вернул управление)
+      handoff_impact: none
+      notes: В MVP может быть не реализовано (open question)
+    - transition_id: TR-150
+      priority: P2
+      from_intent_id: '*'
+      from_intent_name: Любой intent
+      to_intent_id: __ended__
+      to_intent_name: Диалог завершен
+      transition_type: stay
+      trigger: Клиент явно завершает диалог (спасибо, до свидания, неактуально)
+      guard_conditions:
+      - Нет активных задач
+      - Нет несохраненных изменений
+      blocking_conditions:
+      - Есть активный write action без confirmation
+      state_action: task_context.active_intent = null; task_context.task_status = completed
+      next_pipeline_step: close_conversation
+      example_phrase: Спасибо, до свидания; Все, неактуально
+      handoff_impact: none
+      notes: В MVP отдельное routing_decision close_conversation не используется;
+        завершение выполняет intent-модуль или Orchestrator
+  field_dictionary:
+    description: Расшифровка всех полей матрицы переходов
+    fields:
+    - field: transition_id
+      type: string
+      description: Стабильный ID правила перехода
+      format: TR-NNN
+    - field: priority
+      type: enum
+      description: Приоритет правила
+      allowed_values:
+      - P0
+      - P1
+      - P2
+    - field: from_intent_id
+      type: string
+      description: Исходный intent или глобальное состояние
+    - field: from_intent_name
+      type: string
+      description: Человекочитаемое название исходного intent
+    - field: to_intent_id
+      type: string
+      description: Целевой intent, системное действие или handoff
+    - field: to_intent_name
+      type: string
+      description: Человекочитаемое название целевого intent
+    - field: transition_type
+      type: enum
+      description: Тип перехода
+      allowed_values:
+      - stay
+      - switch
+      - temporary_switch
+      - return_to_paused_intent
+      - clarify
+      - handoff
+      - non_target
+    - field: trigger
+      type: string
+      description: Сообщение или действие клиента, которое запускает переход
+    - field: guard_conditions
+      type: array
+      description: Условия, при которых переход разрешен
+    - field: blocking_conditions
+      type: array
+      description: Условия, при которых переход запрещен или заменяется handoff
+    - field: state_action
+      type: string
+      description: Что нужно записать, сохранить или очистить в state
+    - field: next_pipeline_step
+      type: string
+      description: Какой следующий шаг запускает Orchestrator
+    - field: example_phrase
+      type: string
+      description: Пример фразы клиента
+    - field: handoff_impact
+      type: string
+      description: Влияние перехода на необходимость handoff
+    - field: notes
+      type: string
+      description: Дополнительное правило или ограничение
+  state_fields_required:
+    description: Поля State, необходимые для работы Transition Matrix
+    fields:
+    - field: active_intent
+      description: Текущий активный intent
+      owner: Orchestrator
+    - field: automation_allowed
+      description: Разрешена ли автоматизация
+      owner: Orchestrator
+    - field: task_status
+      description: Текущий статус задачи
+      owner: Orchestrator
+    - field: routing_decision
+      description: Решение Router
+      owner: Router
+    - field: router_confidence_level
+      description: Уровень уверенности Router
+      owner: Router
+    - field: secondary_intents
+      description: Дополнительные задачи при mixed request
+      owner: Router
+    - field: paused_intent
+      description: Приостановленный intent при temporary_switch
+      owner: Orchestrator
+    - field: paused_intent_source_transition_id
+      description: ID перехода, который создал paused_intent
+      owner: Orchestrator
+    - field: paused_intent_return_allowed
+      description: Разрешен ли return_to_paused_intent
+      owner: Orchestrator
+    - field: return_to_paused_intent_status
+      description: Статус возврата к paused_intent
+      owner: Orchestrator
+    - field: transition_id
+      description: ID примененного правила перехода
+      owner: Orchestrator
+    - field: transition_type
+      description: Тип примененного перехода
+      owner: Orchestrator
+    - field: clarify_count
+      description: Количество уточнений по текущей неоднозначности
+      owner: Orchestrator
+    - field: expected_answer_for
+      description: Ожидаемый ответ от клиента
+      owner: Orchestrator
+    - field: last_system_question
+      description: Последний системный вопрос
+      owner: Orchestrator
+    - field: unresolved_user_questions
+      description: Нерешенные вопросы клиента
+      owner: Orchestrator
+    - field: active_intent_staleness_status
+      description: Статус устаревания active_intent
+      owner: Orchestrator
+    - field: handoff_required
+      description: Флаг необходимости handoff
+      owner: Orchestrator
+    - field: handoff_reason_code
+      description: Причина handoff
+      owner: Orchestrator
+    - field: handoff_status
+      description: Статус handoff
+      owner: Orchestrator
+    - field: human_takeover_active
+      description: Активен ли human takeover
+      owner: Orchestrator
+  event_schema_required:
+    description: Canonical events used by Transition Matrix. Event names must exist in event-schema.runtime_contract.required_mvp_events or event-schema.runtime_contract.optional_ux_events.events.
+    source: specs/core/event_schema.yaml
+    required_events:
+    - event: router_decision_created
+      description: Router создал routing decision
+    - event: transition_validated
+      description: Orchestrator валидировал переход по Transition Matrix
+    - event: transition_blocked
+      description: Переход заблокирован blocking_conditions
+    - event: active_intent_changed
+      description: Active_intent изменен
+    - event: state_updated
+      description: State обновлен после валидированного transition state_patch
+    - event: state_update_blocked
+      description: State update заблокирован, если transition state_patch не прошел validation
+    - event: handoff_created
+      description: Handoff создан, если переход требует передачи человеку
+    - event: error_recorded
+      description: Ошибка записана, если transition validation, State update или handoff pipeline failed
+    optional_transition_events:
+    - event: temporary_switch_started
+      description: Optional UX/replay event from event-schema.optional_ux_events for temporary_switch start
+    - event: returned_to_paused_intent
+      description: Optional UX/replay event from event-schema.optional_ux_events for return_to_paused_intent
+    payload_mapping:
+    - rule: Every router_decision_created payload includes message_relation and an expected_answer_for snapshot when present.
+      replaces_removed_event: none
+    - rule: Clarification is logged as router_decision_created with routing_decision = clarify and state_updated if clarify_count or expected_answer_for changes.
+      replaces_removed_event: clarification_requested
+    - rule: Router-initiated handoff is logged as router_decision_created with routing_decision = handoff, then handoff_created if controlled/immediate handoff starts.
+      replaces_removed_event: handoff_required_by_router
+    - rule: Non-target detection is logged as router_decision_created with routing_decision = non_target and non_target_type in payload.
+      replaces_removed_event: non_target_detected
+    - rule: Transition State mutation is logged as state_updated or state_update_blocked using the common event envelope.
+      replaces_removed_event: state_updated_after_transition
+  open_questions:
+    description: Вопросы, которые нужно согласовать с разработчиком
+    questions:
+    - question_id: OQ-TM-001
+      question: Где хранить transition_history — в state или только в event log?
+      context: Для replay и отладки может потребоваться история переходов
+      proposed: Только в event log. State хранит только текущий active_intent и paused_intent.
+      status: pending_approval
+    - question_id: OQ-TM-002
+      question: Обрабатывается ли secondary_intent в том же проходе?
+      context: Mixed request может содержать secondary_intent, который логически следует
+        сразу за primary
+      proposed: В MVP secondary_intent не обрабатывается в том же проходе; non_blocking task сохраняется pending и может запускаться только отдельным continuation pass после stable checkpoint.
+      status: resolved
+    - question_id: OQ-TM-003
+      question: Что делать при конфликте Transition matrix и transition_rules внутри
+        карточки intent-модуля?
+      context: Intent module может содержать собственные правила переходов
+      proposed: Transition Matrix имеет приоритет. Intent module rules не могут расширять
+        матрицу без явного approval.
+      status: pending_approval
+    - question_id: OQ-TM-004
+      question: Нужен ли отдельный переход для 'спасибо', 'до свидания', 'неактуально'?
+      context: Завершение диалога без явного close_conversation routing_decision
+      proposed: В MVP такие сообщения обрабатываются через continue_current_intent,
+        clarify или non_target. Отдельный close_conversation не нужен.
+      status: pending_approval
+    - question_id: OQ-TM-005
+      question: Как часто обновлять Transition Matrix?
+      context: Матрица должна быть стабильной, но может требовать изменений при добавлении
+        новых intent
+      proposed: Обновление через changelog с approval prompt-engineer и developer.
+        Не чаще 1 раза в спринт.
+      status: pending_approval
+  критерии_готовности:
+    description: Критерии готовности Transition Matrix v2
+    criteria:
+    - Есть полный intent catalog (9 модулей)
+    - Есть все типы переходов (stay, switch, temporary_switch, return_to_paused_intent,
+      clarify, handoff, non_target)
+    - Есть 17 глобальных правил приоритета
+    - Есть 50+ правил переходов
+    - Есть field dictionary
+    - Есть state fields required
+    - Есть event schema required
+    - Router prompt-spec ссылается на Transition Matrix v2
+    - Orchestrator spec ссылается на Transition Matrix v2
+    - State schema содержит поля для active_intent, paused_intent, secondary_intents,
+      transition_id и handoff flags
+    - Event schema содержит события для переходов
+
+test_cases:
+- id: transition_queues_non_blocking_secondary
+  condition: primary intent active; validated independent secondary blocking=non_blocking; live queue size < 2
+  expected_transition_id: TR-101
+  expected: primary stays active; secondary stored pending; no secondary module in current pass
+- id: transition_activates_one_secondary_continuation
+  condition: fresh continuation_request references one pending secondary after stable checkpoint
+  expected_transition_id: TR-102
+  expected: exactly one secondary changes pending -> active and one target module is activated
+- id: transition_blocks_stale_continuation
+  condition: newer client message or state/mode version change occurs before TR-102
+  expected: transition_blocked with SECONDARY_INTENT_TRANSITION_BLOCKED
+- id: transition_finalizes_secondary_without_chaining_second_module
+  condition: active secondary module completes with another pending task still queued
+  expected_transition_id: TR-103
+  expected: current task becomes completed; next task waits for another continuation pass
+- id: transition_return_to_paused_revalidates_freshness
+  condition: blocking secondary completed but paused primary confirmation or slot is stale
+  expected: TR-100 blocked; fresh validation or confirmation required before return/write
+- id: transition_queue_limit_requires_clarification_or_handoff
+  condition: two live secondary tasks already exist and third independent task is detected
+  expected: TR-101 blocked; no silent task drop; priority clarification or controlled handoff
+
+changelog:
+- version: 2.4.0
+  date: '2026-09-11T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer, architect
+  changes: Added canonical queue, separate continuation-pass and lifecycle-finalization transitions for secondary intents; strengthened paused-intent return guards and resolved OQ-TM-002.
+  reason: Bind the accepted G01 lifecycle to Transition Matrix enforcement without adding a new State context or parallel module execution.
+  impact: Orchestrator must use TR-101/TR-102/TR-103 for non-blocking secondary lifecycle and TR-100 for validated paused-intent return.
+- version: 2.3.0
+  date: '2026-07-14T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer, architect
+  changes: 'Добавлен transient message_relation contract, expected-answer TTL/preservation rules и relation guards для clarify/stay/switch.'
+  reason: Исключить ложные intent switches и небезопасную трактовку коротких ответов и confirmation candidates.
+  impact: Router must classify relation before mixed-request and switch logic; Orchestrator passes relation transiently and never treats it as write authorization.
+- version: 2.2.0
+  date: '2026-07-14T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer, architect
+  changes: 'Добавлено правило supporting_tasks внутри booking; уточнены TR-010, TR-011, TR-012 и блокировка confirmation при unresolved blocking task.'
+  reason: Исключить лишние intent switches для same-object вопросов о цене, длительности, услуге, promo, welcome и филиале.
+  impact: Router и Orchestrator должны передавать supporting_tasks как transient execution data без новых State fields.
+- version: 2.1.2
+  date: '2026-07-09T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'Синхронизация event_schema_required с event-schema: удалены неканонические transition-only события, добавлен mapping на router_decision_created, state_updated, state_update_blocked, handoff_created и error_recorded.'
+  reason: Устранение P1 mismatch между Transition Matrix и Event schema.
+  impact: Runtime replay must use canonical Event schema names and store transition-specific details in payload.
+  related_changes:
+  - Обновление specs/matrices/transitions.yaml
+- version: 2.1.1
+  date: '2026-07-09T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'Синхронизация Transition Matrix с State schema: previous_intent заменен на paused_intent, return_to_previous_intent заменен на return_to_paused_intent, State writes ограничены field_catalog.'
+  reason: Устранение P0 runtime contract mismatch между transition rules и state-schema.
+  impact: Runtime implementations must not write previous_intent or other fields outside State field_catalog.
+  related_changes:
+  - Обновление specs/matrices/transitions.yaml
+- version: 2.0.0
+  date: '2026-06-08T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer, architect
+  changes: 'Полная переработка Transition Matrix под MVP чатбота: 50+ правил переходов
+    между 9 intent-модулями, 13 глобальных правил, 7 типов переходов, field dictionary,
+    state fields, event schema, open questions'
+  reason: Замена legacy-матрицы (check-balance, transfer-money) на актуальную матрицу
+    для MVP
+  impact: Breaking change — полная замена файла
+  related_changes:
+  - Создание specs/core/router.yaml
+  - Обновление specs/matrices/transitions.yaml
+  - Обновление specs/index.yaml

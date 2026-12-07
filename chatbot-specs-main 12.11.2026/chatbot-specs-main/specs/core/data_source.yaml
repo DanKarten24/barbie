@@ -1,0 +1,193 @@
+id: "data-source-spec"
+version: "1.1.1-kiss-v2.1"
+type: "core-component"
+status: "draft"
+owner_role: "developer"
+
+metadata:
+  purpose: "KISS data source trust policy"
+  source_spec: "specs/core/data-source.yaml"
+  change_type: "kiss_refactor_candidate_v2_1"
+  notes: "Adds trust_policy_id and reusable trust_policies."
+
+runtime_contract:
+  module_id: "data_source_mvp"
+
+  purpose:
+    description: "Define which sources can be trusted for which facts, with priority, freshness and conflict behavior."
+    boundaries:
+      - "Data source is not a tool."
+      - "Data source is not an adapter."
+      - "Data source does not decide client scenario."
+      - "Data source does not form client response."
+
+  trust_policy_template:
+    fields:
+      - "trust_policy_id"
+      - "rule"
+      - "trusted_scope"
+      - "freshness_requirement"
+      - "conflict_policy"
+      - "failure_path"
+
+  trust_policies:
+    - trust_policy_id: "TRUST_POLICY_YCLIENTS_OPERATIONAL"
+      rule: "YClients-backed facts are trusted for operational salon data."
+      trusted_scope:
+        - "services"
+        - "prices"
+        - "duration"
+        - "branches"
+        - "masters"
+        - "slots"
+        - "appointments"
+        - "visit_history"
+      freshness_requirement: "on_demand for slots, appointments and visit history"
+      conflict_policy: "refresh_or_handoff"
+      failure_path: "block_write_action_or_handoff"
+
+    - trust_policy_id: "TRUST_POLICY_SAMOSALE_LOYALTY"
+      rule: "Samosale-backed facts are trusted for loyalty registration, balance and operations."
+      trusted_scope:
+        - "loyalty_registration"
+        - "bonus_balance"
+        - "bonus_operations"
+      freshness_requirement: "on_demand"
+      conflict_policy: "controlled_handoff"
+      failure_path: "handoff_on_loyalty_conflict"
+
+    - trust_policy_id: "TRUST_POLICY_TENANT_CONFIG"
+      rule: "Tenant config is trusted for business rules, welcome mapping, promo terms and channel settings."
+      trusted_scope:
+        - "business_rules"
+        - "welcome_mapping"
+        - "promo_terms"
+        - "branch_addresses"
+        - "channel_settings"
+      freshness_requirement: "versioned config"
+      conflict_policy: "config_error_or_handoff"
+      failure_path: "block_or_handoff"
+
+    - trust_policy_id: "TRUST_POLICY_STATE_RUNTIME"
+      rule: "State is trusted only for confirmed conversation continuity and validated tool result summaries."
+      trusted_scope:
+        - "confirmed_dialog_context"
+        - "confirmed_client_parameters"
+        - "validated_tool_result_summaries"
+      freshness_requirement: "field-specific TTL"
+      conflict_policy: "validate_or_handoff"
+      failure_path: "block_or_refresh"
+
+    - trust_policy_id: "TRUST_POLICY_UMNICO_MESSAGING"
+      rule: "Umnico is trusted only for message metadata and delivery status."
+      trusted_scope:
+        - "message_delivery"
+        - "channel_metadata"
+      freshness_requirement: "event-driven"
+      conflict_policy: "delivery_retry_or_handoff"
+      failure_path: "outbound_failure_handling"
+
+  source_card_template:
+    fields:
+      - "source_id"
+      - "trust_policy_id"
+      - "name"
+      - "source_type"
+      - "trusted_for"
+      - "not_trusted_for"
+      - "source_of_truth_for"
+      - "allowed_tools"
+      - "freshness_rule"
+      - "conflict_policy"
+
+  sources:
+    - source_id: "yclients"
+      trust_policy_id: "TRUST_POLICY_YCLIENTS_OPERATIONAL"
+      name: "YClients"
+      source_type: "crm"
+      trusted_for: ["service_catalog", "service_prices", "service_duration", "branch_list", "master_list", "slot_availability", "appointments", "client_lookup", "visit_history"]
+      not_trusted_for: ["final_loyalty_balance_if_samosale_exists"]
+      source_of_truth_for: ["booking_data", "services", "prices", "branches", "masters", "slots", "appointments", "visit_history"]
+      allowed_tools: ["service-catalog-read", "branch-directory-read", "master-directory-read", "slot-search", "client-lookup-by-phone", "visit-history-read", "appointment-lookup", "booking-create", "booking-reschedule", "booking-cancel"]
+      freshness_rule: "on_demand for slots and appointments"
+      conflict_policy: "refresh_or_handoff"
+
+    - source_id: "samosale"
+      trust_policy_id: "TRUST_POLICY_SAMOSALE_LOYALTY"
+      name: "Samosale"
+      source_type: "loyalty"
+      trusted_for: ["loyalty_registration_status", "bonus_balance", "bonus_operations"]
+      not_trusted_for: ["booking_data", "service_catalog"]
+      source_of_truth_for: ["loyalty_balance", "loyalty_registration", "loyalty_operations"]
+      allowed_tools: ["loyalty-registration-read", "loyalty-balance-read"]
+      freshness_rule: "on_demand"
+      conflict_policy: "controlled_handoff"
+
+    - source_id: "tenant_config"
+      trust_policy_id: "TRUST_POLICY_TENANT_CONFIG"
+      name: "Tenant configuration"
+      source_type: "config"
+      trusted_for: ["business_rules", "welcome_mapping", "promo_terms", "branch_addresses", "channel_settings", "response_tone_config"]
+      not_trusted_for: ["real_time_slots", "actual_appointments", "bonus_balance"]
+      source_of_truth_for: ["client_specific_business_config"]
+      allowed_tools: ["config-loader"]
+      freshness_rule: "versioned config"
+      conflict_policy: "config_error_or_handoff"
+
+    - source_id: "state"
+      trust_policy_id: "TRUST_POLICY_STATE_RUNTIME"
+      name: "Runtime State"
+      source_type: "runtime_state"
+      trusted_for: ["confirmed_dialog_context", "confirmed_client_provided_parameters", "validated_tool_result_summaries"]
+      not_trusted_for: ["external_business_data_without_refresh", "expired_slots", "expired_bonus_balance"]
+      source_of_truth_for: ["conversation_continuity"]
+      allowed_tools: []
+      freshness_rule: "field_specific_ttl"
+      conflict_policy: "validate_or_handoff"
+
+    - source_id: "umnico"
+      trust_policy_id: "TRUST_POLICY_UMNICO_MESSAGING"
+      name: "Umnico"
+      source_type: "messaging"
+      trusted_for: ["message_delivery_status", "channel_message_metadata"]
+      not_trusted_for: ["booking_data", "loyalty_data", "prices"]
+      source_of_truth_for: ["message_delivery"]
+      allowed_tools: ["inbound-message-ingest", "outbound-message-send"]
+      freshness_rule: "event_driven"
+      conflict_policy: "delivery_retry_or_handoff"
+
+  validation:
+    trust_policy_resolution:
+      required: true
+      rule: "Every source must reference a valid trust_policy_id."
+      failure_error_code: "DATA_SOURCE_TRUST_POLICY_MISSING"
+    conflict_resolution:
+      required: true
+      rule: "Critical source conflicts cannot be resolved by LLM."
+      failure_error_code: "DATA_SOURCE_CONFLICT"
+
+  error_codes:
+    - "DATA_SOURCE_TRUST_POLICY_MISSING"
+    - "DATA_SOURCE_CONFLICT"
+    - "DATA_SOURCE_STALE"
+    - "DATA_SOURCE_UNAVAILABLE"
+    - "DATA_SOURCE_NOT_TRUSTED_FOR_CONTEXT"
+
+prompt_behavior:
+  rules:
+    - "Do not present untrusted data as verified fact."
+    - "If data is unavailable, say that it needs checking or route to operator."
+    - "Do not mention internal source priority to client."
+
+test_cases:
+  - id: "source_missing_trust_policy"
+    expected_error_code: "DATA_SOURCE_TRUST_POLICY_MISSING"
+  - id: "source_yclients_slot"
+    expected: "slot can be offered only from YClients Slot search"
+  - id: "source_samosale_bonus"
+    expected: "bonus balance uses Samosale"
+  - id: "source_expired_slot"
+    expected_error_code: "DATA_SOURCE_STALE"
+
+human_notes:
+  - "Data source spec is trust policy, not integration implementation."

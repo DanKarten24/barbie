@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Диагностика</title><link rel="stylesheet" href="/assets/panel.css"></head>
+<body>
+<main class="integration-settings">
+<nav><a href="/settings">Настройки</a></nav>
+<h1>Диагностика</h1>
+<form class="integration-form" method="post" action="/diagnostics">
+<label>Подробное логирование для всех сетей
+<select name="detailed"><option value="0" {{if not .}}selected{{end}}>Выключено</option><option value="1" {{if .}}selected{{end}}>Включено</option></select>
+</label>
+<button type="submit">Сохранить</button>
+</form>
+</main>
+</body></html>
+

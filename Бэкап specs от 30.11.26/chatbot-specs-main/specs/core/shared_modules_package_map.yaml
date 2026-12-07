@@ -1,0 +1,142 @@
+id: shared-modules-package-map
+version: 1.3.0
+type: shared-package-map
+status: draft
+metadata:
+  purpose: Map logical shared modules to 6 compact runtime packages.
+  updated: '2026-09-11T00:00:00Z'
+  change_type: secondary_intent_lifecycle_registration
+  notes: Registers the accepted secondary-intent lifecycle contract in the existing safety package without adding a runtime package.
+  created: '2026-06-10T00:00:00Z'
+  author: architect
+owner_role: architect
+runtime_contract:
+  packages:
+  - package_name: normalization
+    description: Compact package for client, service, branch, master, date, time
+      and service bundle normalization.
+    modules:
+    - module_id: shared.client_identification
+      source_file: specs/modules/shared/client-identification.yaml
+      runtime_function: identify_client
+    - module_id: shared.client_name_normalization
+      source_file: specs/modules/shared/client-name-normalization.yaml
+      runtime_function: normalize_client_name
+    - module_id: shared.service_normalization
+      source_file: specs/modules/shared/service-normalization.yaml
+      runtime_function: normalize_service
+    - module_id: shared.service_bundle_interpretation
+      source_file: specs/modules/shared/service-bundle-interpretation.yaml
+      runtime_function: interpret_service_bundle
+    - module_id: shared.branch_normalization
+      source_file: specs/modules/shared/branch-normalization.yaml
+      runtime_function: normalize_branch
+    - module_id: shared.master_normalization
+      source_file: specs/modules/shared/master-normalization.yaml
+      runtime_function: normalize_master
+    - module_id: shared.date_normalization
+      source_file: specs/modules/shared/date-normalization.yaml
+      runtime_function: normalize_date
+    - module_id: shared.time_preference_extraction
+      source_file: specs/modules/shared/time-preference-extraction.yaml
+      runtime_function: extract_time_preference
+    - module_id: shared.booking_parameter_completeness_check
+      source_file: specs/modules/shared/booking-parameter-completeness-check.yaml
+      runtime_function: check_booking_completeness
+  - package_name: booking
+    description: Compact package for next question, slot selection, slot search request,
+      ranking, slot offer, no-slot fallback and confirmation validation.
+    modules:
+    - module_id: shared.next_best_question_builder
+      source_file: specs/modules/shared/next-best-question-builder.yaml
+      runtime_function: build_next_question
+    - module_id: shared.slot_selection_policy
+      source_file: specs/modules/shared/slot-selection-policy.yaml
+      runtime_function: select_slot_strategy
+    - module_id: shared.slot_search_request_builder
+      source_file: specs/modules/shared/slot-search-request-builder.yaml
+      runtime_function: build_slot_search_request
+    - module_id: shared.slot_candidate_prioritization
+      source_file: specs/modules/shared/slot-candidate-prioritization.yaml
+      runtime_function: rank_slot_candidates
+    - module_id: shared.slot_offer_formatting
+      source_file: specs/modules/shared/slot-offer-formatting.yaml
+      runtime_function: build_slot_offer_payload
+    - module_id: shared.no_slot_fallback_logic
+      source_file: specs/modules/shared/no-slot-fallback-logic.yaml
+      runtime_function: build_no_slot_fallback_strategy
+    - module_id: shared.confirmation_step
+      source_file: specs/modules/shared/confirmation-step.yaml
+      runtime_function: validate_confirmation
+  - package_name: records
+    description: Compact package for appointment or visit lookup request and disambiguation.
+    modules:
+    - module_id: shared.record_lookup_builder
+      source_file: specs/modules/shared/record-lookup-builder.yaml
+      runtime_function: build_record_lookup_request
+    - module_id: shared.record_disambiguation
+      source_file: specs/modules/shared/record-disambiguation.yaml
+      runtime_function: disambiguate_record
+  - package_name: promo_loyalty
+    description: Compact package for welcome, promo and read-only loyalty checks.
+    modules:
+    - module_id: shared.welcome_eligibility_check
+      source_file: specs/modules/shared/welcome-eligibility-check.yaml
+      runtime_function: check_welcome_eligibility
+    - module_id: shared.promo_applicability_check
+      source_file: specs/modules/shared/promo-applicability-check.yaml
+      runtime_function: check_promo_applicability
+    - module_id: shared.loyalty_registration_check
+      source_file: specs/modules/shared/loyalty-registration-check.yaml
+      runtime_function: check_loyalty_registration
+    - module_id: shared.loyalty_balance_check
+      source_file: specs/modules/shared/loyalty-balance-check.yaml
+      runtime_function: check_loyalty_balance
+    - module_id: shared.loyalty_source_conflict_handling
+      source_file: specs/modules/shared/loyalty-source-conflict-handling.yaml
+      runtime_function: handle_loyalty_conflict
+  - package_name: safety
+    description: Compact package for intent switch, mixed request, handoff and error
+      uncertainty handling.
+    modules:
+    - module_id: shared.intent_switch_detection
+      source_file: specs/modules/shared/intent-switch-detection.yaml
+      runtime_function: detect_intent_switch
+    - module_id: shared.mixed_request_splitter
+      source_file: specs/modules/shared/mixed-request-splitter.yaml
+      runtime_function: split_mixed_request
+    - module_id: shared.secondary_intent_lifecycle
+      source_file: specs/modules/shared/secondary-intent-lifecycle.yaml
+      runtime_function: manage_secondary_intent_lifecycle
+    - module_id: shared.handoff_necessity_check
+      source_file: specs/modules/shared/handoff-necessity-check.yaml
+      runtime_function: check_handoff_needed
+    - module_id: shared.handoff_packet_builder
+      source_file: specs/modules/shared/handoff-packet-builder.yaml
+      runtime_function: build_handoff_packet
+    - module_id: shared.error_and_uncertainty_handling
+      source_file: specs/modules/shared/error-and-uncertainty-handling.yaml
+      runtime_function: handle_error_or_uncertainty
+  - package_name: response
+    description: Compact package for validated response payload construction before
+      Conversation UX layer.
+    modules:
+    - module_id: shared.response_rendering_rules
+      source_file: specs/modules/shared/response-rendering-rules.yaml
+      runtime_function: build_response_payload
+  deprecated_modules:
+  - module_id: shared.confirmation
+    replacement: shared.confirmation_step
+    reason: legacy/demo confirmation spec
+changelog:
+- version: 1.3.0
+  date: '2026-09-11T00:00:00Z'
+  author: architect
+  reviewer: developer
+  changes: Registered shared.secondary_intent_lifecycle in the existing safety package.
+  reason: Make the accepted lifecycle spec resolvable through the canonical shared module registry used by Orchestrator.
+- version: 1.2.0
+  date: '2026-06-29T00:00:00Z'
+  author: architect
+  changes: "Added shared.slot_selection_policy to the booking package as a coordinator contract."
+  reason: "Preserve KISS compact packages while adding explicit slot-selection policy trace point."

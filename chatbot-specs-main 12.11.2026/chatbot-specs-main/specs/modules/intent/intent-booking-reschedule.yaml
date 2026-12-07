@@ -1,0 +1,413 @@
+id: intent-booking-reschedule
+version: 1.6.0
+type: intent-module
+status: review
+owner_role: prompt-engineer
+metadata:
+  purpose: "Безопасно изменить уже существующую запись клиента: время, мастера, филиал, услугу или состав связанных appointments."
+  change_type: excluded_master_reschedule_constraints
+  updated: '2026-09-28T00:00:00Z'
+  notes: "Adds direct and own-history excluded-master constraints to replacement-slot search while preserving N01 source-appointment and write-safety guarantees."
+  author: prompt-engineer
+  created: '2026-06-10T00:00:00Z'
+runtime_contract:
+  module_id: intent_booking_reschedule
+  module_version: v5
+  purpose:
+    description: "Безопасно изменить уже существующую запись клиента без потери неизменяемых параметров и без неявных cancel/create операций."
+    business_goal: "Преобразовать текущее подтвержденное состояние записи в желаемое клиентом конечное состояние через минимальный набор проверяемых atomic writes."
+  entry_conditions:
+  - "Client asks to move, change, add to, remove from or otherwise modify an existing appointment or a set of the client's existing appointments."
+  - "No active handoff or human takeover."
+  - "Target appointment or appointments can be found or safely disambiguated."
+  - "No complaint, refund, compensation, payment or urgent health issue is primary context."
+  inputs:
+    required:
+    - "phone or client_id_yclients"
+    - "existing appointment context resolvable through appointment-lookup"
+    - "client requested mutation or desired final visit state"
+    optional:
+    - "new_service or service composition change"
+    - "new_date_search_scope"
+    - "new_time_preference"
+    - "new_branch"
+    - "new_master"
+    - "explicit fields to preserve such as same time, same master or same branch"
+    - "request to add or remove one service/appointment"
+    - "request affecting more than one existing appointment"
+    - "conditional fallback cancellation when the requested reschedule cannot be completed"
+    - "excluded master wording or validated excluded_master_ids for the replacement slot"
+  runtime_packages:
+  - normalization
+  - records
+  - booking
+  - safety
+  - response
+  required_tools:
+  - client-lookup-by-phone
+  - appointment-lookup
+  - service-catalog-read
+  - master-directory-read
+  - visit-history-read
+  - slot-search
+  - booking-reschedule
+  - booking-create
+  - booking-cancel
+  shared_module_usage:
+  - service-bundle-interpretation
+  - slot-selection-policy
+  - confirmation-step
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_STATE_RUNTIME
+  execution_statuses:
+  - in_progress
+  - need_clarification
+  - waiting_client_confirmation
+  - ready_for_tool_call
+  - tool_success
+  - blocked
+  - handoff_required
+  - failed
+  mutation_entry_policy:
+    rules:
+    - "Treat reschedule as one subtype of existing appointment mutation, not as the only allowed change."
+    - "Distinguish mutation of a provider-confirmed appointment from correction of an in-progress booking that has not been created yet; the latter stays in intent_booking_create."
+    - "Use fresh appointment-lookup as the source of truth before building a mutation plan; conversation text and stored State are context, not authoritative current appointment state."
+    - "When several appointments can match, disambiguate the exact source appointment set before any slot search or write preparation."
+    - "Fields the client explicitly says to keep unchanged become hard preservation constraints."
+    - "Fields not requested to change are preserved by default unless preserving them is impossible and the client explicitly chooses an alternative."
+    - "Treat a request such as reschedule if possible, otherwise cancel as one same-object conditional mutation; do not route the cancellation clause as a standalone or secondary cancel intent."
+  runtime_flow:
+  - "Identify client if needed and read fresh current appointment data."
+  - "Resolve and disambiguate the exact source appointment or appointment set."
+  - "Build trusted current snapshots including appointment_id, state hash, service, branch, master, datetime and status."
+  - "Classify requested mutation through existing-appointment-mutation extension as single update, service replacement, add service, remove service/appointment, conditional alternative or compound mutation."
+  - "For conditional reschedule-or-cancel, preserve the original appointment while searching and bind the fallback to the exact normalized reschedule scope and source appointment."
+  - "If service or service composition changes, normalize the requested final service using current YClients-backed catalog and service-bundle interpretation before planning writes."
+  - "Build desired target state and explicit delta; preserve every unchanged field as a hard constraint unless client permits relaxing it."
+  - "Treat an excluded-master request as a hard constraint on replacement-slot search, not as a mutation of the current appointment before write confirmation. Direct names use shared.master_normalization."
+  - "If the exclusion explicitly refers to the client's own prior completed visit, resolve same-tenant client identity and use visit-history-read with cancelled/no-show excluded inside this reschedule intent; do not launch intent_appointment_check as a second intent. An explicit past-appointment reference may use appointment-lookup."
+  - "If the referenced past event maps to multiple masters and client wording does not identify one, ask one clarification; history empty/timeout/provider failure never authorizes ignoring the exclusion."
+  - "Revalidate a resolved excluded master as a canonical directory identity when needed; current service binding is not required merely to exclude that person, while replacement candidates still require valid current service/master bindings."
+  - "Pass excluded_master_ids into the same canonical slot_search_constraints used by N03/N04 and preserve it across conditional reschedule-or-cancel search; generic any-master wording does not remove it without explicit permission."
+  - "When service changes, revalidate the exact preserved master/branch/time against the new final service and duration; never assume the old slot remains valid."
+  - "When preserved constraints are impossible, present only safe alternatives and ask which constraint the client is willing to relax."
+  - "Interpret slot-search outcomes fail closed: success/usable partial results continue reschedule; authoritative empty_result applies only to its exact scope; timeout, provider failure or unknown result never proves reschedule impossible."
+  - "Rejecting one offered slot does not make cancellation eligible while client-authorized alternatives remain."
+  - "When the primary reschedule scope is authoritatively exhausted or the client explicitly declines continuing it, ask one short question confirming cancellation of the exact refreshed source appointment."
+  - "Discard any reschedule confirmation before preparing fallback cancellation; the initial phrase 'if not, cancel' and ambiguous replies such as 'тогда пока не нужно' are not cancellation confirmation."
+  - "For an added separate service, keep the existing appointment immutable as an anchor and search only the additional component around it."
+  - "For removal, distinguish a component of one YClients complex service from a separate real appointment before choosing booking-reschedule versus booking-cancel."
+  - "For compound requests, build one immutable parent mutation plan composed only of atomic booking-reschedule, booking-create and booking-cancel operations."
+  - "Show the client the intended final visit state, not the internal list of tool operations."
+  - "Request one explicit confirmation for the exact parent mutation plan or the exact standalone atomic mutation."
+  - "Orchestrator performs full preflight after confirmation and immediately before the first write."
+  - "Each component write uses normal write safety, deterministic parent-bound component authorization when applicable, idempotency, locks and unknown-result verification."
+  - "If a write result is unknown, verify actual appointment state through appointment-lookup before retry, next component or any success response."
+  - "After each verified component success, revalidate all remaining source appointments and required slots before the next component."
+  - "Send success only when the exact requested final state is provider-confirmed or verification-confirmed."
+  runtime_decisions:
+  - lookup_current_appointment
+  - disambiguate_source_appointments
+  - classify_existing_appointment_mutation
+  - normalize_target_service_composition
+  - build_mutation_delta
+  - validate_preserved_constraints
+  - search_required_slots
+  - offer_constraint_tradeoff
+  - prepare_atomic_mutation
+  - prepare_compound_mutation_plan
+  - resolve_conditional_mutation_branch
+  - request_confirmation
+  - execute_mutation_plan
+  - verify_unknown_result
+  - create_handoff
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  - conversation_ux_context
+  - conversation_control_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - task_context.active_intent
+    - task_context.intent_status
+    - client_context.phone
+    - client_context.client_id_yclients
+    - request_parameters_context.service
+    - request_parameters_context.raw_client_service_text
+    - request_parameters_context.canonical_service_selection
+    - request_parameters_context.canonical_selection_type
+    - request_parameters_context.resolved_service_ids
+    - request_parameters_context.included_components
+    - request_parameters_context.service_normalization_status
+    - request_parameters_context.service_composition_signature
+    - request_parameters_context.final_service_id
+    - request_parameters_context.date_search_scope
+    - request_parameters_context.time_preference
+    - request_parameters_context.branch
+    - request_parameters_context.master
+    - request_parameters_context.slot_search_constraints
+    - booking_context.selected_appointment
+    - booking_context.selected_appointment_id
+    - booking_context.selected_appointment_state_hash
+    - booking_context.slot_candidates
+    - booking_context.selected_slot
+    - booking_context.selected_slot_id
+    - booking_context.confirmation_status
+    - booking_context.confirmation_token_hash
+    - booking_context.confirmation_action_fingerprint
+    - booking_context.confirmation_state_version
+    - booking_context.confirmation_expires_at
+    - booking_context.idempotency_key_hash
+    - booking_context.idempotency_scope
+    - booking_context.write_action_lock_key
+    - booking_context.write_action_status
+    - booking_context.write_result_status
+    - booking_context.write_verification_status
+    - booking_context.write_unknown_result_reason
+    - booking_context.appointment_status
+  state_and_plan_policy:
+    rules:
+    - "Do not add a new State context solely for mutation planning."
+    - "booking_context.selected_appointment remains the primary anchor when one appointment can represent the active mutation context."
+    - "Multi-appointment source snapshots, delta components and parent mutation plan are replayable event-backed execution data, not long-lived business State."
+    - "Before processing client confirmation on a later turn, reconstruct the latest pending mutation plan from replayable events and fresh appointment reads; if exact reconstruction cannot be proven, invalidate confirmation and rebuild or hand off."
+    - "Conditional branch status and the trusted evidence that changed it are bounded replayable execution data; do not add a conditional-fallback State field."
+  blocking_rules:
+  - "Block mutation if source appointment identity or source appointment set is unresolved."
+  - "Block any write when expected_current_state_hash for its source appointment is missing or stale."
+  - "Block service replacement until the requested final service is normalized from current YClients-backed catalog data."
+  - "Block service-changing reschedule if the required adapter capability is unsupported or unknown."
+  - "Block preservation of old time/master/branch when fresh slot validation for the final service does not support that exact combination."
+  - "Block automatic compound execution until every component and dependency is known, current and client-confirmed."
+  - "Block success response after unknown_result until verification confirms the target state."
+  - "Block automatic swap of two occupied existing appointment slots when safe ordering requires temporarily releasing a slot and no atomic provider operation exists."
+  - "Block parallel/four-hands mutation, multi-person mutation, payment/prepayment mutation, refund/compensation and client-identity reassignment in this flow."
+  - "Block fallback cancellation when no-slot evidence is timeout, provider unavailable, failed, partial coverage without exhaustive proof, or any unknown result."
+  - "Block fallback cancellation until the client separately confirms booking-cancel for the exact refreshed source appointment."
+  - "Block replacement slot search while a hard excluded-master reference is unresolved/ambiguous or conflicts with another required master constraint."
+  handoff_triggers:
+  - "Ambiguous current appointment set cannot be resolved."
+  - "Required provider capability for the requested mutation is unsupported or unknown."
+  - "A compound mutation cannot be ordered without risking loss of a still-valid appointment or slot."
+  - "One or more atomic components are verified successful and a later component cannot be safely completed or verified."
+  - "Write result remains unknown after appointment-lookup verification."
+  - "Interrupted compound execution cannot reconstruct exact component status."
+  - "Human takeover or handoff_required becomes active."
+  - "Prepayment, refund, compensation, payment, complaint or urgent health issue appears."
+  - "Client requests another person's record or multiple recipients are involved."
+  - "Tool unavailable and final state cannot be safely verified."
+  - "Own-history excluded-master reference remains ambiguous/unavailable after the allowed clarification/read path or client identity conflicts."
+  - "Actual complaint/refund/compensation/medical/legal context accompanies the master exclusion; existing controlled handoff takes priority."
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  - POLICY_WRITE_ACTION_CONFIRMATION
+  - POLICY_WRITE_ACTION_IDEMPOTENCY
+  - POLICY_WRITE_ACTION_VERIFY_UNKNOWN_RESULT
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  - POLICY_NO_TECHNICAL_LANGUAGE_TO_CLIENT
+  local_forbidden_actions:
+  - "Do not infer the current appointment state from prior chat text when appointment-lookup can refresh it."
+  - "Do not silently relax a client's keep-same constraints."
+  - "Do not assume old slot duration or master compatibility remains valid after a service change."
+  - "Do not implement service replacement as cancel plus create when booking-reschedule can safely represent the same appointment change."
+  - "Do not cancel an existing valid appointment merely to make room for a replacement write unless an explicitly supported safe strategy exists."
+  - "Do not treat a failed slot-search, timeout, provider error, one rejected slot or ambiguous wording such as then I do not need it for now as cancellation authorization."
+  - "Do not prepare reschedule and fallback cancellation as two executable components of one plan."
+  - "Do not expose mutation-plan, component fingerprint, idempotency or tool terminology to the client."
+  - "Do not blind-retry any write after timeout or unknown_result."
+  - "Do not auto-rollback a verified successful component after partial compound success."
+  - "Do not continue automation after handoff_required or human_takeover_active."
+  runtime_output:
+    required:
+    - execution_status
+    - decision
+    - state_patch
+    - user_message_payload
+    optional:
+    - error_code
+    - handoff_packet
+  event_log_impact:
+    required_events:
+    - "module_run_completed or module_run_failed"
+    - "tool_call_completed or tool_call_failed if tool is used"
+    - "write_action_validation_passed before each provider write"
+    - "write_result_verified after unknown-result verification"
+    - "state_updated if state_patch is applied"
+    - "handoff_created if handoff_required"
+    - "error_recorded if error_code is returned"
+    mutation_plan_payload_rule: "When a parent mutation plan is prepared, module_run_completed must include mutation_plan_id or deterministic plan hash, source appointment ids/state hashes, component count, ordered atomic operation summaries and parent action type without storing model reasoning."
+  error_codes:
+  - PHONE_REQUIRED
+  - CLIENT_LOOKUP_FAILED
+  - APPOINTMENT_NOT_FOUND
+  - MULTIPLE_APPOINTMENTS
+  - NEW_SLOT_REQUIRED
+  - SLOT_SELECTION_CONSTRAINT_CONFLICT
+  - SLOT_SELECTION_FALLBACK_REQUIRES_PERMISSION
+  - SLOT_UNAVAILABLE
+  - CONFIRMATION_REQUIRED
+  - IDEMPOTENCY_KEY_MISSING
+  - CONFIRMATION_FINGERPRINT_MISMATCH
+  - CONFIRMATION_EXPIRED
+  - IDEMPOTENCY_SCOPE_INVALID
+  - WRITE_TIMEOUT_UNKNOWN_RESULT
+  - UNKNOWN_WRITE_RESULT
+  - RESCHEDULE_FAILED
+  - MUTATION_TARGET_UNRESOLVED
+  - MUTATION_SERVICE_UNRESOLVED
+  - MUTATION_PRESERVED_CONSTRAINT_UNAVAILABLE
+  - MUTATION_SERVICE_CHANGE_UNSUPPORTED
+  - MUTATION_PLAN_STALE
+  - MUTATION_PLAN_UNSAFE_ORDER
+  - MUTATION_PARTIAL_SUCCESS
+  - MUTATION_UNSUPPORTED
+  - TOOL_UNAVAILABLE
+  - MODULE_HANDOFF_REQUIRED
+  - PAST_VISIT_REFERENCE_UNRESOLVED
+prompt_behavior:
+  rules:
+  - "Confirm which existing appointment or appointments are being changed when ambiguity exists."
+  - "Describe the intended final visit state in ordinary client language."
+  - "When preserving time/master/branch is impossible after a service change, explain the practical conflict and offer the smallest relevant choice."
+  - "Before write action, summarize what stays and what changes."
+  - "For compound mutation, ask one confirmation covering the complete final state."
+  - "For conditional reschedule-or-cancel, if cancellation becomes eligible, ask a separate exact question naming the current appointment; do not reuse earlier reschedule consent."
+  - "Do not say any appointment was changed, added or cancelled before verified YClients success."
+test_cases:
+- id: reschedule_happy_path
+  input: "Перенесите запись на субботу"
+  expected: "lookup -> fresh slot search -> final-state confirmation -> booking-reschedule"
+- id: reschedule_ambiguous_record
+  input: "Перенесите запись"
+  expected: "ask which appointment"
+  expected_error_code: MULTIPLE_APPOINTMENTS
+- id: reschedule_without_confirmation
+  input: "Давайте 16:00"
+  expected: "request explicit confirmation"
+  expected_error_code: CONFIRMATION_REQUIRED
+- id: mutation_replace_service_keep_time_master
+  input: "Поменяйте педикюр на маникюр, время и мастера оставляем"
+  expected: "normalize new service -> validate same master/branch/time for new service -> confirm final state -> booking-reschedule if capability supported"
+- id: mutation_replace_service_old_slot_too_short
+  input: "Поменяйте экспресс-педикюр на SMART, время оставьте"
+  expected: "do not mutate old slot blindly; explain preserved time is unavailable and offer same-master other time or same-time other valid master"
+  expected_error_code: MUTATION_PRESERVED_CONSTRAINT_UNAVAILABLE
+- id: mutation_add_service_after_existing_anchor
+  input: "Маникюр завтра в 16 оставьте, можно добавить педикюр после него?"
+  expected: "keep existing appointment immutable -> search additional service after anchor -> confirm final state -> booking-create only for new appointment"
+- id: mutation_remove_separate_appointment
+  input: "Окрашивание отмените, стрижку в 12 оставьте"
+  expected: "resolve both appointments -> preserve haircut -> confirm cancellation of coloring only -> booking-cancel only for coloring"
+- id: mutation_change_one_component_of_multi_visit
+  input: "Ресницы и маникюр оставляем, брови теперь только окрашивание"
+  expected: "change only brow appointment/service after fresh validation; unrelated appointments remain untouched"
+- id: mutation_compound_keep_move_cancel
+  input: "Маникюр оставьте, педикюр перенесите, брови отмените"
+  expected: "one immutable parent mutation plan -> one final-state confirmation -> parent-bound atomic writes with revalidation between components"
+- id: mutation_service_change_capability_unknown
+  input: "Поменяйте услугу в этой же записи"
+  condition: "adapter capability booking_service_replacement_on_existing_appointment=unknown"
+  expected: "no provider write; controlled handoff"
+  expected_error_code: MUTATION_SERVICE_CHANGE_UNSUPPORTED
+- id: mutation_swap_two_existing_slots_non_atomic
+  input: "Маникюр 26-го и педикюр 4-го поменяйте датами местами"
+  condition: "safe execution would require releasing an occupied slot before the replacement is guaranteed"
+  expected: "controlled handoff; no automatic cancel/create sequence"
+  expected_error_code: MUTATION_PLAN_UNSAFE_ORDER
+- id: mutation_partial_success_no_rollback
+  input: "compound mutation with first component verified successful and later component unavailable"
+  expected: "MUTATION_PARTIAL_SUCCESS -> controlled handoff with exact completed/pending evidence; no automatic rollback"
+- id: mutation_cross_channel_stale_source
+  input: "client confirmed plan but appointment changed elsewhere before write"
+  expected: "preflight detects changed state hash -> invalidate plan/confirmation -> refresh and reconfirm"
+  expected_error_code: MUTATION_PLAN_STALE
+- id: mutation_four_hands_remains_handoff
+  input: "Поменяйте запись так, чтобы маникюр и педикюр сделали одновременно"
+  expected: "controlled handoff; parallel mutation is outside automated scope"
+  expected_error_code: MUTATION_UNSUPPORTED
+- id: reschedule_any_except_named_master
+  input: "Перенесите на пятницу к любому, только не к Яне"
+  expected: "preserve current appointment -> canonical excluded master constraint -> replacement slot search excludes Yana -> normal reschedule confirmation/write"
+- id: reschedule_except_last_visit_master
+  input: "Перенесите к любому, кроме мастера, у которого была в прошлый раз"
+  expected: "same reschedule intent resolves self completed history -> canonical exclusion -> replacement slot search; no appointment-check secondary intent"
+- id: reschedule_exclusion_history_ambiguous
+  input: "Перенесите, только не к мастеру из прошлого визита"
+  context: "referenced completed visit has multiple masters and wording cannot choose one"
+  expected: "clarify or controlled handoff; current appointment remains unchanged and no replacement search ignores the exclusion"
+  expected_error_code: PAST_VISIT_REFERENCE_UNRESOLVED
+- id: reschedule_conditional_cancel_preserves_exclusion
+  input: "Перенесите на завтра к любому кроме Яны, а если не получится, отмените"
+  expected: "N01 conditional search preserves excluded_master_ids; only complete no-slots in authorized non-Yana space may open the separate cancellation confirmation"
+- id: conditional_reschedule_or_cancel_slot_found
+  input: "Перенесите уход на завтра, а если не получится, отмените"
+  condition: "slot-search returns a valid acceptable slot"
+  expected: "preserve original -> offer/select slot -> explicit reschedule confirmation -> booking-reschedule only"
+- id: conditional_reschedule_or_cancel_empty
+  input: "Перенесите уход на завтра, а если не получится, отмените"
+  condition: "exact authorized search scope returns empty_result"
+  expected: "refresh original appointment -> ask exact cancellation question -> booking-cancel only after fresh explicit confirmation"
+- id: conditional_reschedule_or_cancel_timeout
+  input: "Перенесите уход на завтра, а если не получится, отмените"
+  condition: "slot-search timeout"
+  expected: "no inferred impossibility and no cancel branch execution; preserve original appointment"
+- id: conditional_reject_offered_slot
+  input: "Нет, это время не подойдет"
+  context: "conditional reschedule-or-cancel active; another authorized slot can still be searched"
+  expected: "continue primary reschedule branch; do not treat rejection as cancel confirmation"
+- id: conditional_poka_ne_nuzhno
+  input: "Тогда пока не нужно"
+  context: "conditional reschedule-or-cancel active after no suitable option"
+  expected: "ask whether to cancel the exact current appointment; do not call booking-cancel yet"
+- id: conditional_reschedule_success_stops_fallback
+  input: "conditional reschedule write succeeds"
+  expected: "close cancellation fallback; no continuation into cancel"
+human_notes:
+- "This intent keeps its stable ID for routing compatibility; reschedule is now one subtype of existing appointment mutation."
+- "The reusable execution lifecycle is specified by specs/core/existing_appointment_mutation.yaml."
+- "Provider writes remain atomic and Orchestrator-level; the intent never calls YClients adapters directly."
+- "No new State field is required: compound plan persistence uses replayable event payloads plus fresh YClients reads."
+- "Conditional reschedule-or-cancel reuses the same replayable execution model and does not create a secondary intent."
+changelog:
+- version: 1.6.0
+  date: '2026-09-28T00:00:00Z'
+  author: architect
+  reviewer: developer
+  changes: "Added hard excluded-master constraints, own-history reference resolution and N01-compatible preservation to replacement-slot search."
+  reason: "Make N04 work for reschedule without changing the current appointment until the normal confirmed write path succeeds."
+  impact: "Reuses existing read tools, slot constraints and mutation safety; no new intent or State context."
+- version: 1.5.0
+  date: '2026-09-15T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added conditional reschedule-or-cancel branch handling with source preservation, trusted empty-result gating, separate fallback confirmation and explicit fail-closed tool-error behavior."
+  reason: "Prevent cancellation from being triggered by timeout, one rejected slot, ambiguous wording or stale reschedule consent in real conditional client requests."
+  impact: "Reuses existing mutation extension and atomic tools; no new State context or intent."
+- version: 1.4.0
+  date: '2026-09-09T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Expanded reschedule into a safe existing-appointment mutation entrypoint covering service replacement, add/remove service, multi-record and compound changes with preserved-constraint validation and parent-plan confirmation."
+  reason: "Real client dialogs edit existing visits as mutable orders rather than only changing date/time; support these cases without new intents or unsafe implicit cancel/create behavior."
+  impact: "Adds orchestration paths and tests; provider writes remain the existing atomic booking-reschedule, booking-create and booking-cancel tools."
+- version: 1.3.0
+  date: '2026-06-29T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added shared.slot_selection_policy step and select_slot_strategy decision for new-slot selection during reschedule."
+  reason: "Coordinate hard/soft new-slot constraints, fallback and no-irrelevant-offer behavior in reschedule flow."
+- version: 1.1.0
+  date: '2026-06-22T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "KISS v2.1 refactor: unique spec ID, top-level runtime_contract."
+  reason: "Cross-spec audit CSA-001, CSA-002 fixes."

@@ -1,0 +1,231 @@
+id: welcome-eligibility-check
+version: 1.2.2
+type: shared-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Check whether client is eligible for a catalog-derived welcome condition before welcome booking.
+  source_spec: specs/modules/shared/welcome-eligibility-check.yaml
+  change_type: validation_schema_cleanup
+  updated: '2026-09-08T00:00:00Z'
+  notes: Quotes a human_notes entry containing a colon so YAML preserves the intended string; runtime behavior is unchanged.
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.welcome_eligibility_check
+  module_version: v2
+  package_name: promo_loyalty
+  runtime_function: check_welcome_eligibility
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Check whether client is eligible for a catalog-derived welcome condition before welcome booking.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - client_id_yclients or phone of service recipient
+    - requested_service_id or normalized requested service
+    - branch_id if branch is already selected
+    optional:
+    - service_catalog_snapshot
+    - derived_welcome_map
+    - visit_history
+    - public_promo_candidates
+    - loyalty_context
+  outputs:
+  - welcome_eligibility_status
+  - welcome_category_id
+  - welcome_service_id
+  - regular_service_id
+  - consumes_welcome
+  - available_condition_options
+  - reason
+  - client_message_payload
+  - state_patch
+  required_tools:
+  - service-catalog-read
+  - client-lookup-by-phone
+  - visit-history-read
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_STATE_RUNTIME
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Read the current YClients catalog for the relevant branch or all branches if branch is not selected.
+  - Build or read the derived_welcome_map from active, public and online-bookable catalog services.
+  - Mark a category welcome-active only if it contains a standalone active, public and online-bookable service with Welcome in its name.
+  - Exclude add-ons, surcharges, technical positions and non-standalone services from standalone welcome_service_id candidates even if their name contains Welcome.
+  - Classify only services inside the same welcome-active category against the welcome offer using category name, service name and service description.
+  - Set consumes_welcome=true only for a completed service that is a full service covered by the welcome offer.
+  - Set consumes_welcome=false for partial, add-on, removal, repair, design, consultation, technical or unrelated services.
+  - Never let a service from another category consume the welcome right for the current category, even if it is semantically close.
+  - If the client only asks for general welcome conditions, return a general informational payload and do not request phone or read visit history.
+  - If the client asks for price and service is in a welcome offer, return both regular price and conditional welcome price without claiming eligibility.
+  - For booking-context welcome checks, identify the service recipient by phone and read all matching YClients client cards across branches.
+  - Read completed visit history for all resolved client cards across branches.
+  - Check only completed visits in the same welcome category where the historical service maps to consumes_welcome=true.
+  - Count a historical completed service even if it is now archived, inactive, non-public or absent from online booking, when its stored category/name/description maps to the current welcome offer.
+  - Ignore cancelled appointments, no-shows, future appointments and incomplete visits.
+  - Return eligible when no completed consuming service exists in the category.
+  - Return not_eligible when at least one completed consuming service exists in the category.
+  - Return unknown when YClients, catalog data or history data required for the check is unavailable or cannot be validated.
+  - Return conflict when client identity, recipient, catalog mapping or history evidence conflicts.
+  - If eligible and a public online-bookable promo or loyalty option is also available, return available_condition_options and require client choice before final service selection.
+  - If eligible and no competing condition exists, select welcome_service_id automatically without asking whether to use welcome.
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - booking_context.welcome_eligibility_status
+    - booking_context.welcome_service_id
+    - booking_context.promo_applicability_status
+    - request_parameters_context.final_service_id
+    - client_context.client_id_yclients
+  blocking_rules:
+  - Block confirmed welcome claim in booking context until eligibility is verified through YClients catalog and visit history.
+  - Block welcome slot search if welcome_eligibility_status is unknown, conflict or missing.
+  - Block welcome slot search if welcome_service_id is missing, inactive, non-public or not online-bookable.
+  - Block use of a regular service_id when eligible welcome_service_id should be used and client has not refused welcome.
+  - Block automatic selection between welcome, another public promo and loyalty option; client must choose the condition.
+  - Block cross-category history from consuming the current welcome category right.
+  - Block phone request for general welcome information without booking or personal eligibility check.
+  handoff_triggers:
+  - Visit history conflict.
+  - Client disputes eligibility after one recipient or phone clarification.
+  - Recipient identity is unclear and affects eligibility.
+  - Required YClients catalog or visit history is unavailable for a mandatory welcome check.
+  - Welcome service mapping is ambiguous or welcome_service_id is unavailable where required.
+  - Client requests exception, manual discount or non-public promo.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  - POLICY_WELCOME_ELIGIBILITY_REQUIRED
+  - POLICY_LOYALTY_WRITE_FORBIDDEN
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  - Do not ask whether the client is new or whether they used the category as source of truth.
+  - Do not promise personal welcome eligibility before YClients history is checked.
+  - Do not use tenant-specific manual service lists for welcome eligibility in MVP.
+  - Do not make services from another category consume the current welcome right.
+  - Do not count cancellations, no-shows, future appointments or incomplete visits as consuming welcome.
+  - Do not combine welcome, promo and loyalty unless compatibility is explicitly confirmed by the source rule.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - tool_call_completed or tool_call_failed if service catalog, client lookup or visit history is used
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+    module_run_completed_payload:
+      required_when_derived_welcome_map_used:
+      - derived_welcome_map_version
+      - catalog_version or catalog_hash
+      - map_source with allowed values built or reused
+      - welcome_category_id
+      - consumes_welcome decision summary
+      rule: Do not introduce dedicated derived_welcome_map_built or derived_welcome_map_reused event types in MVP; keep map replay metadata inside module_run_completed payload.
+  error_codes:
+  - WELCOME_CHECK_REQUIRED
+  - WELCOME_UNVERIFIED
+  - WELCOME_NOT_ELIGIBLE
+  - WELCOME_SERVICE_UNAVAILABLE
+  - WELCOME_MAPPING_UNAVAILABLE
+  - WELCOME_CONFLICT
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+  - Use preliminary wording when eligibility or applicability is not verified.
+  - For general welcome questions, answer without phone request or history check.
+  - For price questions, show regular and conditional welcome price when the service belongs to a welcome offer.
+  - For booking, silently run eligibility when the requested service belongs to a welcome offer.
+  - If welcome is available and matches the request, present it as the available price and continue slot search.
+  - If welcome is unavailable and the client did not ask about it, continue with regular booking without emphasizing refusal.
+  - If welcome is unavailable and the client asked about it, explain briefly that the category was already used.
+  - If welcome cannot be checked, offer regular booking or handoff for administrator verification.
+  - If welcome and another active public online-bookable promo or loyalty option are available, ask the client to choose one.
+test_cases:
+- id: welcome_general_info_no_phone
+  input: Какие есть welcome условия?
+  expected: general rule, no phone request, no visit-history-read
+- id: welcome_price_show_both
+  input: Сколько стоит маникюр?
+  expected: regular price and conditional welcome price without confirmed eligibility claim
+- id: welcome_auto_check_booking
+  input: Хочу записаться на маникюр
+  expected: service normalized, phone requested only if absent, eligibility checked before slot search
+- id: welcome_eligible_same_category_no_history
+  input: no completed consuming visit in same category
+  expected: eligible with welcome_service_id
+- id: welcome_not_eligible_same_category_completed
+  input: completed regular manicure that maps to consumes_welcome=true
+  expected: not_eligible and regular_service_id
+- id: welcome_partial_service_does_not_consume
+  input: completed hair trim, removal, repair or design service in welcome-active category
+  expected: eligible if no full covered service exists
+- id: welcome_other_category_does_not_consume
+  input: completed Airtouch before complex-coloring welcome request
+  expected: eligible if no completed consuming service exists in complex-coloring category
+- id: welcome_cancelled_or_no_show_only
+  input: only cancelled or no-show records in category
+  expected: eligible if no completed consuming service exists
+- id: welcome_archived_completed_consumes
+  input: completed archived service in same category maps to current offer
+  expected: not_eligible
+- id: welcome_unknown_tool_unavailable
+  input: catalog or history unavailable
+  expected: WELCOME_UNVERIFIED and no welcome booking
+- id: welcome_dispute_after_check
+  input: client disputes YClients history
+  expected: one clarification for recipient or phone, then WELCOME_CONFLICT handoff if unresolved
+- id: welcome_promo_choice_required
+  input: welcome and active public online-bookable promo both available
+  expected: client is offered condition choice before service_id selection
+human_notes:
+- Runtime implementation should live in package promo_loyalty.check_welcome_eligibility.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+- Derived welcome map is automatically generated from YClients catalog and is not a hand-written tenant service map.
+- "Category isolation is a business rule: only same-category services can consume the same category welcome right."
+changelog:
+- version: 1.2.2
+  date: '2026-09-08T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'Quoted a human_notes entry containing a colon so YAML keeps the note as a string.'
+  reason: Fix schema validation without changing runtime behavior.
+  impact: 'Documentation-only parsing fix; no runtime contract change.'
+- version: 1.2.1
+  date: '2026-08-25T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'Aligned catalog-derived welcome replay logging with existing Event Schema by moving derived map metadata into module_run_completed payload.'
+  reason: Avoid new Event Schema event types for a narrow derived-map detail while preserving replay and auditability.
+  impact: 'No State schema change; event_schema.yaml change is not required.'
+- version: 1.2.0
+  date: '2026-08-25T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'Added catalog-derived welcome eligibility, same-category consuming-service rules, UX-safe eligibility statuses, promo-choice handling and replay metadata.'
+  reason: Support automatic welcome applicability without tenant-specific manual service maps while preserving YClients source of truth and fail-closed booking behavior.
+  impact: 'Updates welcome runtime contract and test coverage; no State schema expansion required.'
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.

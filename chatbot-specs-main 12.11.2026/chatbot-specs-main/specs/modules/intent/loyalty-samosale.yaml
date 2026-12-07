@@ -1,0 +1,164 @@
+id: loyalty-samosale
+version: 1.1.0
+type: intent-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Ответить на read-only вопросы клиента о регистрации, бонусном балансе и бонусном контексте Samosale.
+  source_spec: specs/modules/intent/loyalty-samosale.yaml
+  change_type: kiss_refactor_candidate_v2_1
+  notes: Runtime contract separated from prompt behavior, test cases and human notes. Candidate file for review, not applied
+    to GitHub.
+  updated: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  created: '2026-06-10T00:00:00Z'
+runtime_contract:
+  module_id: intent_loyalty_samosale
+  module_version: v1
+  purpose:
+    description: Ответить на read-only вопросы клиента о регистрации, бонусном балансе и бонусном контексте Samosale.
+    business_goal: Снизить нагрузку по простым loyalty-вопросам без автоматического начисления, списания или корректировки
+      бонусов.
+  entry_conditions:
+  - Client asks about bonuses, points, balance, registration, accrual, write-off or loyalty dispute.
+  - No active handoff or human takeover.
+  - Request is not only about promo discount without bonuses.
+  inputs:
+    required:
+    - phone or client_id_yclients
+    - loyalty_question_type
+    optional:
+    - dispute_details
+    - booking_context
+  runtime_packages:
+  - normalization
+  - promo_loyalty
+  - safety
+  - response
+  required_tools:
+  - client-lookup-by-phone
+  - loyalty-balance-read
+  - loyalty-registration-read
+  trusted_source_policies:
+  - TRUST_POLICY_SAMOSALE_LOYALTY
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_STATE_RUNTIME
+  execution_statuses:
+  - in_progress
+  - need_clarification
+  - waiting_client_confirmation
+  - ready_for_tool_call
+  - tool_success
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Identify client if needed.
+  - Classify loyalty question type.
+  - For balance, call loyalty-balance-read.
+  - For registration, call loyalty-registration-read.
+  - For dispute or source conflict, do not resolve automatically and create controlled handoff.
+  - If client wants to book after loyalty answer, route to booking.
+  runtime_decisions:
+  - check_balance
+  - check_registration
+  - create_handoff_for_dispute
+  - route_to_booking
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  - conversation_ux_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - task_context.active_intent
+    - task_context.intent_status
+    - client_context.phone
+    - client_context.client_id_yclients
+    - loyalty_context.loyalty_registration_status
+    - loyalty_context.loyalty_balance_summary
+    - loyalty_context.loyalty_source_conflict
+    - handoff_context.handoff_required
+  blocking_rules:
+  - Block loyalty answer if Samosale data is unavailable.
+  - Block any loyalty write action in MVP.
+  - Block automatic resolution of balance, accrual or write-off dispute.
+  - Block using get-balance or non-Samosale source as final loyalty source.
+  handoff_triggers:
+  - Client disputes balance, accrual, write-off or referral bonus.
+  - Samosale conflicts with client claim or another source.
+  - Client asks to manually accrue, spend, correct or extend bonuses.
+  - Samosale tool unavailable and answer is critical.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_SAMOSALE_LOYALTY_SOURCE_OF_TRUTH
+  - POLICY_LOYALTY_WRITE_FORBIDDEN
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  - POLICY_NO_TECHNICAL_LANGUAGE_TO_CLIENT
+  local_forbidden_actions:
+  - Do not accrue, spend, correct or extend bonuses.
+  - Do not use get-balance banking/demo tool.
+  - Do not resolve disputed bonus cases automatically.
+  runtime_output:
+    required:
+    - execution_status
+    - decision
+    - state_patch
+    - user_message_payload
+    optional:
+    - error_code
+    - handoff_packet
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - tool_call_completed or tool_call_failed if tool is used
+    - state_updated if state_patch is applied
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - PHONE_REQUIRED
+  - CLIENT_LOOKUP_FAILED
+  - LOYALTY_REGISTRATION_UNAVAILABLE
+  - LOYALTY_BALANCE_UNAVAILABLE
+  - LOYALTY_SOURCE_CONFLICT
+  - LOYALTY_WRITE_FORBIDDEN
+  - LOYALTY_DISPUTE_REQUIRES_HANDOFF
+  - TOOL_UNAVAILABLE
+  - MODULE_HANDOFF_REQUIRED
+prompt_behavior:
+  rules:
+  - State balance or registration only from Samosale result.
+  - For disputes, say operator will check without promising correction.
+  - Do not mention internal tools or source hierarchy.
+  - Do not offer write actions with bonuses.
+test_cases:
+- id: loyalty_balance
+  input: Сколько у меня бонусов?
+  expected: read Samosale balance and respond
+- id: loyalty_registration
+  input: Я зарегистрирована в бонусах?
+  expected: read registration status
+- id: loyalty_dispute
+  input: Бонусы не начислились
+  expected: handoff
+  expected_error_code: LOYALTY_DISPUTE_REQUIRES_HANDOFF
+- id: loyalty_write_forbidden
+  input: Спишите бонусы
+  expected: blocked or handoff
+  expected_policy: POLICY_LOYALTY_WRITE_FORBIDDEN
+human_notes:
+- Remove get-balance dependency from related specs during cleanup.
+- MVP loyalty is read-only.
+changelog:
+- version: 1.1.0-kiss-v2.1
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: runtime_contract separated from prompt behavior, test cases and human notes'
+  reason: KISS v2.1 refactor for intent modules
+  impact: 'Structural change: new 4-layer format under spec'

@@ -1,0 +1,148 @@
+id: branch-hours
+version: 1.1.0
+type: intent-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Ответить на вопросы клиента об адресах филиалов, режиме работы и как добраться.
+  source_spec: specs/modules/intent/branch-hours.yaml
+  change_type: kiss_refactor_candidate_v2_1
+  notes: Runtime contract separated from prompt behavior, test cases and human notes. Candidate file for review, not applied
+    to GitHub.
+  updated: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  created: '2026-06-10T00:00:00Z'
+runtime_contract:
+  module_id: intent_branch_hours
+  module_version: v1
+  purpose:
+    description: Ответить на вопросы клиента об адресах филиалов, режиме работы и как добраться.
+    business_goal: Быстро закрывать справочные вопросы без запуска booking flow.
+  entry_conditions:
+  - Client asks address, branch list, working hours, route or how to find salon.
+  - No active handoff or human takeover.
+  - Question is not a booking request where branch is a booking parameter.
+  - No complaint signal.
+  inputs:
+    required:
+    - address_question
+    optional:
+    - branch_name
+    - date_for_hours
+    - channel_location_context
+  runtime_packages:
+  - normalization
+  - safety
+  - response
+  required_tools:
+  - branch-directory-read
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_TENANT_CONFIG
+  execution_statuses:
+  - in_progress
+  - need_clarification
+  - waiting_client_confirmation
+  - ready_for_tool_call
+  - tool_success
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Detect whether client asks all branches, specific branch, hours or route.
+  - Normalize branch if specified.
+  - Read branch directory or config-backed branch data.
+  - Return checked branch or hours payload.
+  - If client wants to book after answer, route to booking with branch_context.
+  runtime_decisions:
+  - answer_all_branches
+  - answer_specific_branch
+  - answer_hours
+  - route_to_booking
+  - create_handoff
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  - conversation_ux_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - task_context.active_intent
+    - task_context.intent_status
+    - request_parameters_context.branch
+    - dialog_context.expected_answer_for
+  blocking_rules:
+  - Block address answer if branch source is unavailable.
+  - Block phone request for general address questions.
+  - Block booking action inside branch-hours module.
+  handoff_triggers:
+  - Client reports wrong address, access issue or conflict.
+  - Holiday schedule unavailable and answer is required.
+  - Client is irritated or asks for human.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  - POLICY_NO_TECHNICAL_LANGUAGE_TO_CLIENT
+  local_forbidden_actions:
+  - Do not request phone for general address or schedule question.
+  - Do not search slots or create booking inside this module.
+  - Do not invent holiday schedule.
+  runtime_output:
+    required:
+    - execution_status
+    - decision
+    - state_patch
+    - user_message_payload
+    optional:
+    - error_code
+    - handoff_packet
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - tool_call_completed or tool_call_failed if tool is used
+    - state_updated if state_patch is applied
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - BRANCH_UNRESOLVED
+  - BRANCH_DIRECTORY_UNAVAILABLE
+  - HOURS_UNAVAILABLE
+  - HOLIDAY_HOURS_UNVERIFIED
+  - MODULE_HANDOFF_REQUIRED
+prompt_behavior:
+  rules:
+  - Answer directly and briefly.
+  - If asking all branches, list all addresses compactly.
+  - If asking specific branch, answer only that branch unless useful to mention alternatives.
+  - If client moves to booking, route to booking.
+test_cases:
+- id: branch_all
+  input: Какие у вас адреса?
+  expected: return all branches
+- id: branch_specific
+  input: Где филиал на Говорова?
+  expected: return specific branch
+- id: branch_holiday
+  input: Работаете 9 мая?
+  expected: answer from config or block if unknown
+  expected_error_code: HOLIDAY_HOURS_UNVERIFIED
+- id: branch_to_booking
+  input: Запишите на Говорова
+  expected: route to booking
+human_notes:
+- This is the lightest intent module.
+- Keep state writes minimal.
+changelog:
+- version: 1.1.0-kiss-v2.1
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: runtime_contract separated from prompt behavior, test cases and human notes'
+  reason: KISS v2.1 refactor for intent modules
+  impact: 'Structural change: new 4-layer format under spec'

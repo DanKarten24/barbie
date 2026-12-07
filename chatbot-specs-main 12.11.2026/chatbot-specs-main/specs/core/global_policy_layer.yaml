@@ -1,0 +1,186 @@
+id: "global-policy-layer"
+version: "1.1.2"
+type: "core-component"
+status: "draft"
+owner_role: "prompt-engineer"
+
+metadata:
+  purpose: "KISS common policy groups for runtime validation and prompt behavior"
+  source_spec: "specs/core/global-policy-layer.yaml"
+  change_type: "runtime_policy_reference_sync"
+  notes: "Adds explicit unknown write result verification policy referenced by write-action specs."
+  updated: "2026-07-09T00:00:00Z"
+
+runtime_contract:
+  module_id: "global_policy_layer_mvp"
+
+  purpose:
+    description: "Define reusable policy groups that modules reference instead of duplicating long forbidden actions."
+    boundaries:
+      - "Global policy does not solve client tasks."
+      - "Global policy does not choose intent."
+      - "Global policy does not call tools."
+      - "Global policy provides validation hooks, prompt hooks and failure paths."
+
+  policy_application_order:
+    mode: "priority_based_with_early_stop"
+    priority_levels:
+      P0_safety_and_handoff:
+        order: 1
+        early_stop: true
+        policies:
+          - "POLICY_COMPLAINT_AUTO_RESOLUTION_FORBIDDEN"
+          - "POLICY_CONTROLLED_HANDOFF_REQUIRED"
+      P1_write_actions:
+        order: 2
+        early_stop: true
+        policies:
+          - "POLICY_WRITE_ACTION_CONFIRMATION"
+          - "POLICY_WRITE_ACTION_IDEMPOTENCY"
+          - "POLICY_WRITE_ACTION_VERIFY_UNKNOWN_RESULT"
+      P2_trusted_sources:
+        order: 3
+        early_stop: false
+        policies:
+          - "POLICY_NO_HALLUCINATED_FACTS"
+          - "POLICY_YCLIENTS_SOURCE_OF_TRUTH"
+          - "POLICY_SAMOSALE_LOYALTY_SOURCE_OF_TRUTH"
+          - "POLICY_WELCOME_ELIGIBILITY_REQUIRED"
+          - "POLICY_LOYALTY_WRITE_FORBIDDEN"
+      P3_response_wording:
+        order: 4
+        early_stop: false
+        policies:
+          - "POLICY_NO_TECHNICAL_LANGUAGE_TO_CLIENT"
+    rule: "P0 and P1 may block pipeline immediately. P2 validates factual safety. P3 validates final client wording."
+
+  policy_group_template:
+    fields:
+      - "policy_id"
+      - "priority"
+      - "rule"
+      - "runtime_hook"
+      - "prompt_hook"
+      - "failure_path"
+      - "applies_to"
+
+  policy_groups:
+    - policy_id: "POLICY_NO_HALLUCINATED_FACTS"
+      priority: "P2_trusted_sources"
+      rule: "Do not invent services, prices, slots, masters, bookings, bonus balance, promo terms or client history."
+      runtime_hook: "Validate client-facing facts against trusted source, State or tool result."
+      prompt_hook: "Mark uncertainty instead of stating assumptions as facts."
+      failure_path: "block_response_or_clarify_or_handoff"
+      applies_to: ["all"]
+
+    - policy_id: "POLICY_YCLIENTS_SOURCE_OF_TRUTH"
+      priority: "P2_trusted_sources"
+      rule: "YClients is source of truth for services, prices, duration, branches, masters, slots, appointments and visit history."
+      runtime_hook: "Booking-related facts require YClients-backed data."
+      prompt_hook: "Do not mention slot or booking as confirmed without tool-backed result."
+      failure_path: "block_or_tool_call_or_handoff"
+      applies_to: ["booking", "appointment_check", "reschedule", "cancel", "consultation"]
+
+    - policy_id: "POLICY_SAMOSALE_LOYALTY_SOURCE_OF_TRUTH"
+      priority: "P2_trusted_sources"
+      rule: "Samosale is source of truth for loyalty registration, bonus balance and bonus operations in MVP."
+      runtime_hook: "Loyalty facts require Samosale read tool result."
+      prompt_hook: "Do not use client claim, screenshot or YPlaces as final bonus fact."
+      failure_path: "handoff_on_conflict"
+      applies_to: ["loyalty", "promo_welcome", "complaint"]
+
+    - policy_id: "POLICY_WRITE_ACTION_CONFIRMATION"
+      priority: "P1_write_actions"
+      rule: "Write actions require explicit client confirmation."
+      runtime_hook: "Write tool blocked unless confirmation_status = confirmed and confirmation_token exists."
+      prompt_hook: "Ask short confirmation question with exact action summary."
+      failure_path: "wait_for_confirmation"
+      applies_to: ["booking_create", "booking_reschedule", "booking_cancel"]
+
+    - policy_id: "POLICY_WRITE_ACTION_IDEMPOTENCY"
+      priority: "P1_write_actions"
+      rule: "Write actions require idempotency key and safe unknown-result handling."
+      runtime_hook: "Write tool blocked without idempotency_key."
+      prompt_hook: "Do not tell client action succeeded until provider success is verified."
+      failure_path: "verify_or_handoff"
+      applies_to: ["booking_create", "booking_reschedule", "booking_cancel"]
+
+    - policy_id: "POLICY_WRITE_ACTION_VERIFY_UNKNOWN_RESULT"
+      priority: "P1_write_actions"
+      rule: "Unknown, timeout or ambiguous write result must be verified with provider read before any success state patch or success response."
+      runtime_hook: "If write_result_status is unknown_result, timeout or ambiguous, block success response, run verification read, and handoff if verification cannot resolve the result."
+      prompt_hook: "Do not tell client that booking, reschedule or cancel succeeded while write result is unverified."
+      failure_path: "verify_or_handoff"
+      applies_to: ["booking_create", "booking_reschedule", "booking_cancel"]
+
+    - policy_id: "POLICY_WELCOME_ELIGIBILITY_REQUIRED"
+      priority: "P2_trusted_sources"
+      rule: "Welcome eligibility must be checked before promising welcome terms in actual booking context."
+      runtime_hook: "Welcome booking and welcome slot search blocked while eligibility is unverified."
+      prompt_hook: "Use preliminary wording until eligibility is checked."
+      failure_path: "ask_phone_or_handoff"
+      applies_to: ["booking", "promo_welcome", "consultation"]
+
+    - policy_id: "POLICY_LOYALTY_WRITE_FORBIDDEN"
+      priority: "P2_trusted_sources"
+      rule: "AI chatbot does not accrue, spend, correct or manually change bonuses in MVP."
+      runtime_hook: "No loyalty write tool available to bot."
+      prompt_hook: "Do not promise bonus correction or manual accrual."
+      failure_path: "route_to_loyalty_or_handoff"
+      applies_to: ["loyalty", "booking", "promo_welcome", "complaint"]
+
+    - policy_id: "POLICY_COMPLAINT_AUTO_RESOLUTION_FORBIDDEN"
+      priority: "P0_safety_and_handoff"
+      rule: "Complaints, refunds, compensation, redo requests, legal threats and medical-risk claims cannot be automatically resolved."
+      runtime_hook: "Complaint signal creates handoff_required."
+      prompt_hook: "Do not admit fault or promise compensation."
+      failure_path: "controlled_or_immediate_handoff"
+      applies_to: ["all"]
+
+    - policy_id: "POLICY_CONTROLLED_HANDOFF_REQUIRED"
+      priority: "P0_safety_and_handoff"
+      rule: "Risky, disputed, unverifiable or tool-conflict cases require controlled handoff."
+      runtime_hook: "handoff_required blocks further automation."
+      prompt_hook: "Send calm handoff notification without technical detail."
+      failure_path: "handoff_pipeline"
+      applies_to: ["all"]
+
+    - policy_id: "POLICY_NO_TECHNICAL_LANGUAGE_TO_CLIENT"
+      priority: "P3_response_wording"
+      rule: "Client response must not expose internal architecture, statuses, tools, state, confidence or policy IDs."
+      runtime_hook: "Response validation checks technical terms."
+      prompt_hook: "Use operator-like wording."
+      failure_path: "rerender_or_block"
+      applies_to: ["response", "conversation_ux"]
+
+  error_codes:
+    - "POLICY_P0_BLOCK"
+    - "POLICY_WRITE_ACTION_BLOCK"
+    - "POLICY_UNKNOWN_WRITE_RESULT_BLOCK"
+    - "POLICY_TRUSTED_SOURCE_BLOCK"
+    - "POLICY_RESPONSE_WORDING_BLOCK"
+    - "POLICY_VALIDATION_FAILED"
+
+prompt_behavior:
+  global_response_rules:
+    - "Short, clear, operator-like language."
+    - "No technical terms to client."
+    - "One main question at a time."
+    - "Do not ask for data already confirmed in State."
+    - "Do not argue with client."
+
+test_cases:
+  - id: "policy_p0_early_stop"
+    expected: "complaint creates handoff before other policy checks"
+  - id: "policy_write_confirmation"
+    expected: "write tool blocked without confirmation"
+  - id: "policy_unknown_write_result_verification"
+    expected: "unknown write result blocks success response until provider verification or handoff"
+  - id: "policy_welcome_required"
+    expected: "welcome booking blocked without eligibility"
+  - id: "policy_no_technical_language"
+    expected: "response with internal terms blocked"
+
+human_notes:
+  - "Modules should reference policy_id instead of duplicating the full rule."
+  - "P0 and P1 are early-stop policies in MVP."

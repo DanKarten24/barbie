@@ -1,0 +1,168 @@
+id: next-best-question-builder
+version: 1.3.0
+type: shared-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Build one next question for the most important missing blocking parameter.
+  source_spec: specs/modules/shared/next-best-question-builder.yaml
+  change_type: expected_answer_lifecycle
+  updated: '2026-07-14T00:00:00Z'
+  notes: Emits only canonical expected_answer_for values and replaces the previous expectation when a new question is issued.
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.next_best_question_builder
+  module_version: v2
+  package_name: booking
+  runtime_function: build_next_question
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Build one next question for the most important missing blocking parameter.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - missing_required_fields
+    - active_intent
+    - state_summary
+    optional:
+    - suggested_options
+    - attempt_count
+  outputs:
+  - next_question
+  - expected_answer_for
+  - question_status
+  - state_patch
+  expected_answer_for_contract:
+    state_path: dialog_context.expected_answer_for
+    allowed_values:
+    - service
+    - service_choice
+    - service_composition
+    - date
+    - time_preference
+    - date_time_preference
+    - branch
+    - master
+    - phone
+    - slot_selection
+    - slot_confirmation
+    - confirmation
+    - clarification
+    source_mapping:
+      missing_service: service
+      missing_date_and_time: date_time_preference
+      missing_date: date
+      missing_time: time_preference
+      missing_branch: branch
+      missing_master: master
+      missing_phone: phone
+    replacement_rule: A newly issued system question replaces the prior expected_answer_for through validated state_patch.
+    ttl_source: related outbound_message_sent event
+  required_tools: []
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_TENANT_CONFIG
+  - TRUST_POLICY_STATE_RUNTIME
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Pick highest priority missing blocking parameter.
+  - Build one short client-safe question.
+  - If service is missing, ask service first and do not ask date/time/branch/master in the same message.
+  - If both date and time are missing, ask whether to search the nearest slot or a specific day/time.
+  - If branch is missing, ask whether a specific branch is preferred or any branch is acceptable.
+  - If master is missing, ask whether a specific master is preferred or any master of the service is acceptable.
+  - Add suggested options if available.
+  - Emit exactly one canonical expected_answer_for value matching the question.
+  - Replace, rather than append to, the previous expected_answer_for.
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - request_parameters_context.next_best_question
+    - dialog_context.expected_answer_for
+    - dialog_context.last_system_question
+  blocking_rules:
+  - Do not ask for data already confirmed in State.
+  - Do not ask multiple unrelated questions.
+  - Do not emit expected_answer_for outside State schema allowed_values.
+  - Do not preserve an older expected_answer_for after a replacement question is issued.
+  handoff_triggers:
+  - Repeated clarification failure.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  - POLICY_WRITE_ACTION_CONFIRMATION
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - NO_MISSING_FIELD
+  - QUESTION_BUILD_FAILED
+  - EXPECTED_ANSWER_BUILD_FAILED
+  - REPEATED_QUESTION_BLOCKED
+  - MAX_ATTEMPTS_REACHED
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+  - Preserve confirmed booking parameters and ask only for the next blocking field.
+test_cases:
+- id: ask_phone
+  input: phone missing
+  expected: ask phone
+- id: avoid_repeat
+  input: phone confirmed
+  expected: do not ask phone
+- id: emit_date_time_expectation
+  input: date and time missing
+  expected: one question with expected_answer_for=date_time_preference
+- id: replace_previous_expectation
+  input: new branch question after service answer
+  expected: expected_answer_for changes from service to branch through one validated state_patch
+- id: reject_unknown_expectation
+  input: builder tries to emit free-text expected answer type
+  expected: EXPECTED_ANSWER_BUILD_FAILED
+human_notes:
+- Runtime implementation should live in package booking.build_next_question.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+changelog:
+- version: 1.3.0
+  date: '2026-07-14T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: Added canonical expected_answer_for values, replacement semantics and TTL source requirements.
+  reason: Keep short-answer routing deterministic without adding new State fields.
+- version: 1.2.0
+  date: '2026-06-29T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added service-first question rule and slot-selection clarifications for missing date/time, branch and master."
+  reason: "Avoid multi-field questionnaire behavior while preserving next blocking question logic."
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.

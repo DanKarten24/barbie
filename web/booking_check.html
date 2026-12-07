@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Проверка YCLIENTS</title><link rel="stylesheet" href="/assets/panel.css"></head>
+<body>
+<main class="integration-settings">
+<nav><a href="/settings">Настройки</a> · <a href="/pilot">Тестовый диалог</a></nav>
+<h1>Проверка YCLIENTS</h1>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+{{if .Branches}}
+<form class="integration-form" method="post" action="/booking-check" autocomplete="off">
+<label>Филиал <select name="branch" required>{{range .Branches}}<option value="{{.ID}}" {{if eq .ID $.BranchID}}selected{{end}}>{{.Name}} · {{.Address}}</option>{{end}}</select></label>
+<button type="submit" name="action" value="catalog">Показать каталог</button>
+</form>
+{{else if not .Error}}<p>Для сети пока не привязаны филиалы YCLIENTS.</p>{{end}}
+{{if .BranchID}}
+<form class="integration-form" method="post" action="/booking-check" autocomplete="off">
+<input type="hidden" name="branch" value="{{.BranchID}}">
+<label>Услуга <select name="service"><option value="0">Выберите услугу</option>{{range .Services}}<option value="{{.ID}}" {{if eq .ID $.ServiceID}}selected{{end}}>{{.Name}} {{.Category}} {{with .PriceMin}}{{.}} ₽{{end}}</option>{{end}}</select></label>
+<label>Мастер <select name="master"><option value="0">Любой мастер</option>{{range .Masters}}<option value="{{.ID}}" {{if eq .ID $.MasterID}}selected{{end}}>{{.Name}} · {{.Specialization}}</option>{{end}}</select></label>
+<label>Дата начала <input type="date" name="date" value="{{.Date}}" required></label>
+<label>Дата окончания для расписания и записей <input type="date" name="end" value="{{.Date}}"></label>
+<label>Телефон тестового клиента <input type="tel" name="phone" maxlength="30" autocomplete="off"></label>
+<button type="submit" name="action" value="slots">Показать свободное время</button>
+<button type="submit" name="action" value="schedule">Показать расписание</button>
+<button type="submit" name="action" value="records">Показать записи</button>
+<button type="submit" name="action" value="history">Показать визиты</button>
+</form>
+{{end}}
+{{with .Slots}}<h2>Свободное время</h2><ul>{{range .}}<li>{{.StartAt.Format "02.01.2006 15:04 MST"}} · мастер {{.MasterID}}</li>{{end}}</ul>{{else}}{{if eq .Checked "slots"}}<p>Свободных окон нет.</p>{{end}}{{end}}
+{{with .WorkDays}}<h2>Расписание</h2><ul>{{range .}}<li>{{.Date}} · мастер {{.MasterID}}{{range .Hours}} · {{.Start}}–{{.End}}{{end}}</li>{{end}}</ul>{{else}}{{if eq .Checked "schedule"}}<p>Расписание за выбранный период пустое.</p>{{end}}{{end}}
+{{with .Appointments}}<h2>Записи клиента</h2><ul>{{range .}}<li>{{.StartAt.Format "02.01.2006 15:04 MST"}} · {{.MasterName}} {{range .Services}} · {{.Name}}{{end}}</li>{{end}}</ul>{{else}}{{if or (eq .Checked "records") (eq .Checked "history")}}<p>За выбранный период ничего не найдено.</p>{{end}}{{end}}
+<p>Trace ID <code>{{.Trace}}</code></p>
+</main>
+</body></html>
+

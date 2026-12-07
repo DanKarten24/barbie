@@ -1,0 +1,76 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
+	models := make(chan string, 6)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer test-key" {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		var request struct {
+			Model    string
+			Messages []struct{ Content string }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) != 2 {
+			http.Error(w, "bad body", 400)
+			return
+		}
+		if strings.Contains(request.Messages[1].Content, "+79991234567") || strings.Contains(request.Messages[1].Content, "person@example.test") {
+			t.Error("raw contact passed to model")
+		}
+		models <- request.Model
+		replies := map[string]string{
+			"text/router":     `{"Intent":"intent_booking_create","BranchID":7}`,
+			"text/extraction": `{"Intent":"intent_booking_create","ServiceID":3}`,
+			"text/advisor":    `{"Clarify":true}`,
+			"text/ux":         `{"Text":"Есть окно в 19:00."}`,
+			"text/invalid":    `{"Unexpected":true}`,
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]string{"content": replies[request.Model]}, "finish_reason": "stop"}},
+			"usage":   map[string]any{"prompt_tokens": 15, "completion_tokens": 12, "cost_rub": 0.2},
+		})
+	}))
+	defer server.Close()
+	model := polzaModel{config: pilotModelConfig{Router: "text/router", Extraction: "text/extraction", Orchestrator: "text/advisor", UX: "text/ux"},
+		token: "test-key", endpoint: server.URL, client: server.Client()}
+	ctx := context.Background()
+	input := pilotModelInput{Message: "номер +79991234567, person@example.test", Branches: []BookingBranch{{ID: 7}}, Services: []BookingService{{ID: 3}}}
+	d, usage, err := model.Route(ctx, pilotRouterInstruction, input)
+	if err != nil || d.BranchID != 7 || usage.InputTokens != 15 || usage.Cost == nil || *usage.Cost != 0.2 {
+		t.Fatalf("route=%+v usage=%+v error=%v", d, usage, err)
+	}
+	d, _, err = model.Route(ctx, pilotExtractionInstruction, input)
+	if err != nil || d.ServiceID != 3 {
+		t.Fatalf("extraction=%+v error=%v", d, err)
+	}
+	if clarify, _, err := model.Clarify(ctx, d, "slot"); err != nil || !clarify {
+		t.Fatalf("advice=%v error=%v", clarify, err)
+	}
+	draft := pilotDraftInput{Action: "offer_slots", Times: []string{"19:00"}}
+	if reply, _, err := model.Draft(ctx, draft); err != nil || reply != "Есть окно в 19:00." {
+		t.Fatalf("UX=%q error=%v", reply, err)
+	}
+	model.config.UX = ""
+	if _, _, err := model.Draft(ctx, draft); err == nil {
+		t.Fatal("router returned a routing response instead of a draft")
+	}
+	model.config.Router = "text/invalid"
+	if _, _, err = model.Route(ctx, pilotRouterInstruction, input); err == nil {
+		t.Fatal("unknown structured field accepted")
+	}
+	for _, want := range []string{"text/router", "text/extraction", "text/advisor", "text/ux", "text/router", "text/invalid"} {
+		if got := <-models; got != want {
+			t.Fatalf("model=%q want=%q", got, want)
+		}
+	}
+}

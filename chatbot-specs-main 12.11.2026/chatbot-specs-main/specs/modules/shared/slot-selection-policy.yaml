@@ -1,0 +1,414 @@
+id: slot-selection-policy
+version: 1.6.0
+type: shared-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Coordinate slot selection rules across normalization, booking, fallback and confirmation modules.
+  source_basis:
+  - "Updated Telegram and Instagram dialog history analysis"
+  - "Legacy slot-selection logic written before Spec-Driven Development"
+  change_type: hard_master_exclusion_constraints
+  updated: '2026-09-28T00:00:00Z'
+  notes: "Extends the N03 canonical constraint set with hard negative master exclusions that survive atomic search, ranking and fallback until explicitly changed by the client."
+  created: '2026-06-29T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.slot_selection_policy
+  module_version: v3
+  package_name: booking
+  runtime_function: select_slot_strategy
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Coordinate how booking and reschedule flows choose slot-search constraints, fallback direction and next safe action.
+    boundary: "Coordinator policy only. Does not call YClients, does not create booking, does not reschedule booking and does not render final client text."
+  inputs:
+    required:
+    - current_state
+    - active_intent
+    - request_parameters_context
+    optional:
+    - service_resolution_status
+    - date_resolution_status
+    - time_preference
+    - branch_constraint
+    - master_constraint
+    - service_bundle
+    - selected_appointment
+    - tenant_slot_selection_config
+    - allowed_branch_ids
+    - preferred_branch_ids
+    - excluded_dates
+    - linked_time_constraint
+    - linked_date_time_alternatives
+    - excluded_master_ids
+  outputs:
+  - slot_selection_strategy
+  - slot_search_constraints
+  - constraint_status
+  - fallback_policy
+  - next_module_hint
+  - state_patch
+  required_modules:
+  - shared.service_normalization
+  - shared.service_bundle_interpretation
+  - shared.date_normalization
+  - shared.time_preference_extraction
+  - shared.branch_normalization
+  - shared.master_normalization
+  - shared.booking_parameter_completeness_check
+  - shared.slot_search_request_builder
+  - shared.slot_candidate_prioritization
+  - shared.slot_offer_formatting
+  - shared.no_slot_fallback_logic
+  - shared.confirmation_step
+  required_tools: []
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_TENANT_CONFIG
+  - TRUST_POLICY_STATE_RUNTIME
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - "Collect normalized request parameters from State and upstream shared modules."
+  - "Classify client constraints into hard requirements, soft preferences, flexible constraints and unknown constraints."
+  - "Block slot search if canonical service data is incomplete: final_service_id is required for single_service_id and resolved_service_ids are required for multiple_service_ids."
+  - "Block slot search if date_search_scope is missing and the intent requires current availability search."
+  - "Build slot_search_constraints without converting ambiguous or soft values into hard filters."
+  - "Represent explicit branch subsets in allowed_branch_ids, soft branch subsets in preferred_branch_ids, global date exclusions in excluded_dates, hard negative master exclusions in excluded_master_ids and bounded OR branches in search_alternatives."
+  - "Use semantics GLOBAL_HARD AND (alternative_1 OR alternative_2 ...) AND GLOBAL_EXCLUSIONS; constraints inside one alternative are AND-ed and must stay linked."
+  - "For linked date/time wording such as today after 18:30 or tomorrow after 16:00, create separate search_alternatives and never flatten dates and times into independent global arrays."
+  - "When search_alternatives carry their own date/time constraints, do not duplicate those clause-local time requirements into a global filter that would constrain sibling alternatives."
+  - "Canonicalize excluded_master_ids as unique deterministically ordered canonical IDs before hashing; the set is a hard negative constraint, never a ranking preference."
+  - "Generate constraint_set_hash deterministically from the normalized executable constraint set; changes to any hard subset, excluded date, excluded master or alternative produce a new hash."
+  - "Reject a constraint set where a specific_master_required or same_master_required master_id is also present in excluded_master_ids with SLOT_SELECTION_CONSTRAINT_CONFLICT; ask one clarification instead of guessing."
+  - "A generic later phrase such as any master or whoever is faster does not remove an existing hard master exclusion; only explicit client permission to include that master rebuilds the constraint set without the ID."
+  - "Global excluded_master_ids applies to every component of a sequential package. Service-scoped negative master rules that cannot be represented exactly by the MVP structure require one clarification or controlled handoff; never widen them into a global exclusion or generic Boolean expression."
+  - "Send hard constraints to slot-search request only when they are confirmed."
+  - "Use soft constraints for ranking, not for unsafe filtering."
+  - "For canonical_selection_type=multiple_service_ids with visit_mode=single_day_sequential, treat service order as hard only when client wording or end-before constraint makes it explicit."
+  - "Treat service order permutation as a normal search strategy when order is flexible, not as last fallback."
+  - "For same-day sequential packages, require one branch for all component appointments and treat the first component start as package_start_at and the last component end as package_end_at."
+  - "Apply end-before constraints to package_end_at, not to an intermediate component end time."
+  - "Derive package optimization goal from client wording when explicit: earliest_start, earliest_finish, minimum_waiting or shortest_total_span; otherwise use balanced_default after hard and soft preference fit."
+  - "When service order or staff are flexible, evaluate valid alternatives before ranking and do not stop at the first feasible sequence."
+  - "For staff_group_constraints, copy validated subgroup rules into slot_search_constraints.sequential_package_constraints.staff_group_constraints."
+  - "Treat same_staff_required, specific_master_required and different_from_group_ids as hard subgroup constraints; treat same_staff_preferred and specific_master_preferred as explicit soft preferences."
+  - "Do not project a subgroup-specific master rule onto services outside that group."
+  - "Use waiting gap tiers for sequential service candidates: 0 minutes, 5-15 minutes, 20-30 minutes with explicit client permission, and over 30 minutes only as fallback."
+  - "If no exact slot exists, choose one fallback direction at a time and request permission before relaxing hard constraints."
+  - "Prevent slot offers that violate hard constraints or client wording such as only, strictly, exact, first, then, after, before or end before."
+  - "Return next_module_hint for slot-search-request-builder, next-best-question-builder, no-slot-fallback-logic or handoff."
+  bounded_search_constraint_policy:
+    semantics: "global_hard AND (search_alternatives OR one implicit base alternative) AND global_exclusions"
+    allowed_branch_ids: "Hard allowed set. Explicit A-or-B is a bounded subset and is never equivalent to any branch."
+    preferred_branch_ids: "Soft ranking set; when allowed_branch_ids exists, preferred ids must be a subset of the allowed set."
+    excluded_dates: "Global hard exclusions normalized to concrete ISO dates and applied after every date expansion."
+    excluded_master_ids: "Global hard negative master set. Every client-offerable standalone slot or package component must have a known master_id outside this set."
+    search_alternatives:
+      max_items: "bounded by runtime/tenant slot-search plan limit; no generic boolean expression engine in MVP"
+      item_fields:
+        - alternative_id
+        - source_message_id
+        - date_search_scope
+        - time_constraint
+        - allowed_branch_ids optional
+        - preference_type optional
+      rule: "A candidate satisfies the alternative layer when it matches at least one complete alternative; mixing fields from different alternatives is invalid."
+    constraint_set_hash: "Deterministic hash over canonical executable constraints, used to reject stale requests/candidates after a client parameter change."
+    clarification_rule: "If a client constraint cannot be represented as a bounded set of these alternatives, preserve known parameters and ask one main clarification question instead of widening or guessing."
+
+  constraint_model:
+    date_constraint_type:
+    - exact_required
+    - range_required
+    - preferred
+    - flexible
+    - unknown
+    time_constraint_type:
+    - exact_required
+    - range_required
+    - after_required
+    - before_required
+    - end_before_required
+    - preferred
+    - flexible
+    - unknown
+    branch_constraint_type:
+    - required
+    - preferred
+    - flexible
+    - unknown
+    - derived
+    master_constraint_type:
+    - specific_master_required
+    - same_master_required
+    - level_required
+    - level_preferred
+    - any_master
+    - unknown
+    service_order_constraint_type:
+    - explicit_required
+    - flexible
+    - unknown
+  slot_search_eligibility:
+    required_for_slot_search:
+    - canonical_service_selection
+    - final_service_id for single_service_id
+    - resolved_service_ids for multiple_service_ids
+    - date_search_scope
+    optional_constraints:
+    - time_preference
+    - branch_id
+    - master_id
+    - service_level_constraint
+    - service_bundle
+    - allowed_branch_ids
+    - preferred_branch_ids
+    - excluded_dates
+    - excluded_master_ids
+    - search_alternatives
+    - constraint_set_hash
+    rule: "Branch, master and time are constraints, not universal required fields. They may be absent when the client allows any valid option."
+  same_day_sequential_policy:
+    allowed_when:
+    - "one client"
+    - "same day"
+    - "true multiple_service_ids"
+    - "no parallel, four-hands or multi-person request"
+    order_rule: "If service order is flexible, search allowed permutations before treating the case as no slots."
+    waiting_gap_tiers:
+    - "0 minutes: best normal candidate"
+    - "5-15 minutes: normal sequential candidate"
+    - "20-30 minutes: fallback candidate that requires explicit client acceptance"
+    - "over 30 minutes: not a normal linked visit; offer only as fallback with alternatives"
+    write_policy:
+    - "same_staff_required single-appointment candidates may proceed to booking confirmation if booking-create supports the selected slot."
+    - "different_staff_allowed, different_staff_required and multiple-appointment sequential candidates may proceed as candidate_write_strategy=bot_bookable_package when every component slot is complete, current, same-branch and satisfies all hard constraints."
+    - "Different staff or multiple real appointments alone are not handoff reasons."
+    - "Hard staff_group_constraints must be satisfied before a sequential candidate may be bot-bookable."
+    - "A package that requires explicit acceptance of a relaxed waiting-gap constraint must not proceed to write confirmation until that acceptance is captured."
+  fallback_policy:
+    auto_expand:
+      date_auto_expand_days_default: 14
+      source: tenant_slot_selection_config
+      rule: "Date auto expansion is allowed only for flexible or soft date wording. Exact required date must not be expanded without client permission."
+    nearby_time:
+      nearby_time_tolerance_minutes_default: 60
+      source: tenant_slot_selection_config
+      rule: "Nearby time may be used only for soft time preference, never for hard exact or hard range constraint."
+    fallback_order:
+    - soft_time_adjustment
+    - date_range_expansion
+    - alternative_branch
+    - alternative_master
+    - alternative_master_level
+    - safe_handoff_or_waitlist_if_configured
+    one_parameter_at_a_time: true
+    hard_constraint_relaxation_requires_client_permission: true
+    bounded_constraint_rule: "Fallback must preserve allowed_branch_ids, excluded_dates, excluded_master_ids and search_alternatives. Expanding outside that search space or reintroducing an excluded master is a hard-constraint relaxation and requires explicit client permission followed by rebuilt constraints."
+    excluded_master_rule: "alternative_master and alternative_master_level may select only masters outside excluded_master_ids; if only excluded-master slots exist, treat the original constraint space as empty and ask permission before rebuilding constraints."
+    staff_group_rule: "Generic alternative-master fallback may change a concrete master only within each group's allowed policy; relaxing same_staff_required, specific_master_required or different_from_group_ids requires explicit client permission and rebuilt slot search."
+  no_irrelevant_offer_rules:
+  - "Do not offer morning when client has hard requirement after 19:00."
+  - "Do not offer another date when client has hard requirement for exact date."
+  - "Do not offer another branch when client said only a specific branch."
+  - "Do not offer a branch outside allowed_branch_ids when the client explicitly named an acceptable subset."
+  - "Do not offer a date present in excluded_dates."
+  - "Do not offer or rank a slot/package that uses a master_id present in excluded_master_ids."
+  - "Do not construct a candidate by combining the date from one search_alternative with the time constraint from another."
+  - "Do not offer another master when client said only a specific master or the same master."
+  - "Do not change explicit service order silently."
+  - "Do not present a 20-30 minute waiting gap as if services go immediately one after another."
+  - "Do not present a waiting gap over 30 minutes as a normal linked visit."
+  - "Do not say waitlist is available unless tenant config and tool support it."
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  - conversation_ux_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - request_parameters_context.slot_search_constraints
+    - request_parameters_context.next_best_question
+    - booking_context.slot_candidates
+    - dialog_context.expected_answer_for
+  blocking_rules:
+  - "Block slot search when canonical_service_selection is missing."
+  - "Block slot search when final_service_id is missing for single_service_id."
+  - "Block slot search when resolved_service_ids are missing for multiple_service_ids."
+  - "Block slot search when allowed_branch_ids, excluded_dates, excluded_master_ids, search_alternatives or constraint_set_hash fail canonical constraint validation."
+  - "Block slot search when a hard excluded-master reference is unresolved/ambiguous or when a required master is also excluded."
+  - "Block semantic widening of service-scoped negative master wording that the MVP constraint model cannot represent exactly; ask one clarification or hand off."
+  - "Block slot search when an explicit branch subset remains ambiguous or a linked alternative is missing its date/time association."
+  - "Block slot search when service duration depends on unresolved required service parameters."
+  - "Block unsafe fallback when only hard constraints remain and client has not allowed relaxation."
+  - "Block sequential package offer when explicit service order or end-before hard constraint would be violated."
+  - "Block normal offer for sequential candidates with waiting gap over 30 minutes."
+  - "Block sequential package write when any component slot is incomplete, expired, cross-branch, overlapping, violates a hard constraint or still requires unaccepted fallback permission."
+  - "Block write action if selected slot was produced before any client parameter change."
+  - "Block automation after handoff_required or human_takeover_active."
+  handoff_triggers:
+  - "Client insists on unavailable exact slot and does not allow fallback."
+  - "Constraint conflict cannot be resolved by one clarification."
+  - "Service bundle is outside MVP or requires non-standard manual coordination."
+  - "Client requests booking for another person or multiple people."
+  - "Client is irritated, complains or disputes conditions."
+  - "Tool layer is unavailable at slot-critical step."
+  local_forbidden_actions:
+  - "Do not call write tools directly from shared module."
+  - "Do not call slot-search directly from this coordinator."
+  - "Do not generate final client message directly."
+  - "Do not update State directly; return state_patch only."
+  - "Do not invent slots, prices, duration, masters or branch availability."
+  error_codes:
+  - SLOT_SELECTION_SERVICE_REQUIRED
+  - SLOT_SELECTION_DATE_REQUIRED
+  - SLOT_SELECTION_CONSTRAINT_CONFLICT
+  - SLOT_SELECTION_FALLBACK_REQUIRES_PERMISSION
+  - SLOT_SELECTION_HARD_CONSTRAINT_BLOCKED
+  - SLOT_SELECTION_UNSAFE_TO_AUTOMATE
+  - SLOT_CONSTRAINT_SET_INVALID
+prompt_behavior:
+  rules:
+  - "Ask one main question for the next blocking decision."
+  - "If service is missing, ask service first and do not ask date, time, branch or master in the same message."
+  - "If date and time are both missing, ask whether to search the nearest slot or a specific day or time."
+  - "If branch is missing, ask whether a specific branch is preferred or any branch is acceptable only when branch choice is blocking for safe search."
+  - "If master is missing, ask whether a specific master is preferred or any valid master is acceptable only when master choice is blocking for safe search."
+  - "Do not offer irrelevant slots without explaining the exact mismatch and asking permission."
+  - "Do not expose internal module, package, tool, state or policy names to client."
+test_cases:
+- id: slot_selection_two_services_flexible_order
+  input: "Хочу маникюр и брови завтра"
+  expected: "visit_mode=single_day_sequential, service_order_constraint_type=flexible, permutations allowed"
+- id: slot_selection_two_services_explicit_order
+  input: "Сначала маникюр, потом брови"
+  expected: "service_order_constraint_type=explicit_required, do not reorder silently"
+- id: slot_selection_two_services_wait_25
+  input: "Only sequential candidate has 25 minute waiting gap"
+  expected: "fallback candidate, explicit client acceptance required before booking confirmation"
+- id: slot_selection_multi_staff_bot_bookable
+  input: "sequential candidate requires different staff and all component slots are complete in one branch"
+  expected: "candidate may be marked bot_bookable_package; different staff alone does not trigger handoff"
+- id: slot_selection_package_end_before
+  input: "маникюр, брови и ресницы; нужно освободиться до 15:00"
+  expected: "package_end_at must be <= 15:00 for every client-offerable candidate"
+- id: slot_selection_staff_group_hard_not_relaxed
+  input: "окрашивание и стрижка у одного мастера, маникюр у любого; exact package not found"
+  expected: "fallback may vary the hair master but must keep coloring+haircut on the same master unless client permits relaxing that subgroup rule"
+- id: slot_selection_staff_group_preferred_is_soft
+  input: "маникюр и педикюр желательно у одного мастера"
+  expected: "same_staff_preferred affects ranking but does not remove otherwise valid candidates"
+- id: slot_selection_any_branch
+  input: "Можно в любой филиал, где быстрее"
+  expected: "branch_constraint_type=flexible, rank by earliest valid slot"
+- id: slot_selection_hard_branch
+  input: "Только на Гоголя, вечером"
+  expected: "branch_constraint_type=required, do not offer another branch without permission"
+- id: slot_selection_any_master
+  input: "К любому мастеру на маникюр"
+  expected: "master_constraint_type=any_master, no master hard filter"
+- id: slot_selection_same_master
+  input: "К ней же, как в прошлый раз"
+  expected: "master_constraint_type=same_master_required, require existing visit or appointment context"
+- id: slot_selection_after_19_hard
+  input: "Только после 19:00"
+  expected: "time_constraint_type=after_required, do not offer morning or afternoon slots"
+- id: slot_selection_no_date_time
+  input: "Хочу записаться на стрижку"
+  expected: "ask nearest slot or specific day/time, not a multi-field questionnaire"
+- id: slot_selection_no_exact_slot
+  input: "Сегодня вечером только к Ольге"
+  expected: "if no exact slot, request permission before relaxing date, time or master"
+- id: slot_selection_changed_parameters
+  input: "Да, но лучше на другой филиал"
+  expected: "invalidate previous selected_slot and confirmation fingerprint"
+- id: slot_selection_allowed_branch_subset
+  input: "На Сакко или Гоголя"
+  expected: "allowed_branch_ids contains exactly two branches; request is not any-branch"
+- id: slot_selection_linked_date_time_alternatives
+  input: "Сегодня после 18:30 или завтра после 16:00"
+  expected: "two linked search_alternatives; no today-after-16 or tomorrow-after-18:30 Cartesian mixing"
+- id: slot_selection_excluded_date
+  input: "В любой день, кроме ближайшей субботы"
+  expected: "excluded_dates contains the concrete Saturday and every effective search scope excludes it"
+- id: slot_selection_preferred_branch_subset
+  input: "Лучше Сакко или Гоголя, но если что можно любой"
+  expected: "preferred_branch_ids affects ranking without becoming a hard allowed set"
+- id: slot_selection_unrepresentable_bounded_constraint
+  input: "constraint relation cannot be represented by bounded alternatives within runtime limit"
+  expected: "need_clarification with one main question and known parameters preserved"
+- id: slot_selection_any_master_excluding_one
+  input: "К любому мастеру, кроме Яны"
+  expected: "master_constraint_type=any_master; excluded_master_ids contains Yana canonical ID as hard exclusion"
+- id: slot_selection_level_with_exclusion
+  input: "К любому топ-мастеру, кроме Яны"
+  expected: "level_required is preserved and Yana remains globally excluded"
+- id: slot_selection_positive_negative_master_conflict
+  input: "Только к Яне, но не к Яне"
+  expected_error_code: SLOT_SELECTION_CONSTRAINT_CONFLICT
+- id: slot_selection_generic_any_does_not_clear_exclusion
+  input: "Давайте любого"
+  context: "current constraint set already excludes Yana"
+  expected: "Yana remains excluded unless the client explicitly permits Yana"
+- id: slot_selection_service_scoped_negative_not_widened
+  input: "Маникюр не к Яне, а брови можно к ней"
+  expected: "need_clarification or controlled handoff if exact service-scoped exclusion is unsupported; do not convert to global exclusion"
+human_notes:
+- "This card is a policy coordinator, not a new intent, tool, adapter, state context or runtime package."
+- "Runtime implementation should live in package booking.select_slot_strategy."
+- "The policy uses existing normalization, slot search, ranking, fallback and confirmation modules as execution units."
+- "Dialog-history examples and legacy slot-selection logic are source material for tests and constraints, not a prompt-only replacement for backend orchestration."
+changelog:
+- version: 1.6.0
+  date: '2026-09-28T00:00:00Z'
+  author: architect
+  reviewer: developer
+  changes: "Added excluded_master_ids as a canonical hard-negative slot constraint, hash input, conflict rule and fallback boundary on top of N03 bounded constraints."
+  reason: "Honor any-master-except-X requests end-to-end without a new intent, State context or generic Boolean constraint engine."
+- version: 1.5.0
+  date: '2026-09-20T00:00:00Z'
+  author: architect
+  reviewer: developer
+  changes: "Added canonical bounded branch subsets, excluded dates, linked alternatives and constraint-set hashing for slot search."
+  reason: "Preserve exact client search semantics across normalization, search, ranking and fallback without introducing a generic boolean rules engine."
+- version: 1.4.0
+  date: '2026-09-04T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added hard and soft staff-group handling plus fallback protection for mixed-staff sequential packages."
+  reason: "Prevent generic master fallback from breaking client requirements that apply only to a subset of services."
+- version: 1.3.0
+  date: '2026-09-02T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Removed mandatory handoff for safe same-day sequential multi-staff packages and added package-level timing, optimization and write eligibility rules."
+  reason: "Allow operator-like autonomous booking of several sequential services while preserving hard constraints, explicit fallback acceptance and existing safety handoff triggers."
+- version: 1.2.0
+  date: '2026-07-08T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added Variant A MVP write boundary for same-day sequential multi-service candidates."
+  reason: "Allow safe slot search and offer for multi-staff sequences while preventing unsupported multi-appointment write actions through booking-create."
+- version: 1.1.0
+  date: '2026-07-08T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Added same-day sequential multi-service order and waiting-gap policy."
+  reason: "Allow normal operator-like search over flexible service order and short waiting gaps while requiring explicit acceptance for longer gaps."
+- version: 1.0.0
+  date: '2026-06-29T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: "Initial slot-selection coordinator contract based on updated dialog analysis and legacy slot-selection logic."
+  reason: "Make slot selection state-driven, validation-safe and replayable without creating a new runtime package."

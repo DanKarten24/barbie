@@ -1,0 +1,214 @@
+const toggle = document.querySelector(".toggle");
+
+toggle.addEventListener("click", () => {
+  const collapsed = document.body.classList.toggle("collapsed");
+  const label = collapsed ? "Развернуть меню" : "Свернуть меню";
+  toggle.setAttribute("aria-expanded", String(!collapsed));
+  toggle.setAttribute("aria-label", label);
+  toggle.title = label;
+});
+
+function watchAvatars(container) {
+  container.querySelectorAll(".dialog-avatar-image").forEach(image => {
+    image.addEventListener("error", () => { image.hidden = true; });
+    if (image.complete && !image.naturalWidth) image.hidden = true;
+  });
+}
+watchAvatars(document);
+
+const historyPane = document.querySelector(".chat-messages");
+if (historyPane) historyPane.scrollTop = historyPane.scrollHeight;
+
+async function readPage(params) {
+  const response = await fetch(location.pathname + "?" + new URLSearchParams(params), {cache: "no-store"});
+  if (!response.ok || response.redirected) throw new Error("history unavailable");
+  return response.json();
+}
+
+const streams = [{local: true, cursor: "", done: false}];
+const messages = new Map();
+let discovered = false;
+let visible = 20;
+let busy = false;
+let refreshing = false;
+let latestLocal = "";
+let failed = false;
+const older = historyPane?.querySelector(".older");
+const historyList = document.querySelector(".chat-history");
+advanceLatestLocal([...historyList?.querySelectorAll("[data-local]") || []].map(el => ({Local: el.dataset.local})));
+
+function remember(rows) {
+  let changed = false;
+  for (const row of rows || []) {
+    const id = JSON.stringify([row.Channel, row.ID]);
+    const previous = messages.get(id);
+    if (!previous || (row.Local && !previous.Local)) {
+      messages.set(id, row);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function sortTimestamp(value) {
+  return value.replace(/(?:\.(\d+))?Z$/, (_, fraction = "") => "." + fraction.padEnd(9, "0") + "Z");
+}
+
+function ordered() {
+  return [...messages.entries()].sort((a, b) =>
+    sortTimestamp(a[1].Timestamp).localeCompare(sortTimestamp(b[1].Timestamp)) || a[0].localeCompare(b[0]));
+}
+
+async function advance(stream) {
+  const page = await readPage(stream.local
+    ? {history: "local", before: stream.cursor}
+    : {history: "remote", source: stream.source, cursor: stream.cursor});
+  remember(page.Messages);
+  if (stream.local && !latestLocal) advanceLatestLocal(page.Messages);
+  stream.cursor = page.Next;
+  stream.done = !page.Next;
+  if (page.Messages?.length) {
+    stream.oldest = page.Messages.reduce((oldest, row) => {
+      const current = sortTimestamp(row.Timestamp);
+      return current < oldest ? current : oldest;
+    }, sortTimestamp(page.Messages[0].Timestamp));
+  }
+}
+
+function drawHistory() {
+  const atBottom = historyPane.scrollHeight - historyPane.scrollTop - historyPane.clientHeight < 40;
+  const anchor = [...historyList.querySelectorAll("article")].find(el =>
+    el.getBoundingClientRect().bottom > historyPane.getBoundingClientRect().top);
+  const top = anchor?.getBoundingClientRect().top;
+  const fragment = document.createDocumentFragment();
+  let day = "";
+  let replacement;
+  for (const [id, row] of ordered().slice(-visible)) {
+    const date = new Date(row.Timestamp).toLocaleDateString("ru-RU", {timeZone:"Europe/Moscow"});
+    if (date !== day) {
+      const label = document.createElement("div");
+      label.className = "chat-day";
+      label.textContent = day = date;
+      fragment.append(label);
+    }
+    const bubble = document.createElement("article");
+    bubble.className = "chat-bubble" + (row.Outgoing ? " outgoing" : "");
+    bubble.dataset.id = id;
+    bubble.setAttribute("aria-label", row.Outgoing ? "Исходящее" : "Входящее");
+    if (anchor?.dataset.id === id) replacement = bubble;
+    if (row.Sender) {
+      const sender = document.createElement("small");
+      sender.textContent = row.Sender;
+      bubble.append(sender);
+    }
+    const body = document.createElement("p");
+    body.textContent = row.Text;
+    bubble.append(body);
+    if (row.HasAttachments) {
+      const attachment = document.createElement("p");
+      attachment.className = "chat-attachment";
+      attachment.textContent = "Вложение в Umnico";
+      bubble.append(attachment);
+    }
+    const time = document.createElement("time");
+    time.dateTime = row.Timestamp;
+    time.textContent = row.Time;
+    bubble.append(time);
+    fragment.append(bubble);
+  }
+  if (messages.size) historyList.replaceChildren(fragment);
+  older.hidden = !failed && messages.size <= visible && streams.every(s => s.done);
+  older.textContent = failed ? "История загружена частично. Повторить" : "Показать предыдущие сообщения";
+  if (replacement && !atBottom) historyPane.scrollTop += replacement.getBoundingClientRect().top - top;
+  else historyPane.scrollTop = historyPane.scrollHeight;
+}
+
+async function loadHistory(more) {
+  if (busy || refreshing) return;
+  busy = true;
+  older.disabled = true;
+  if (more && !failed) visible += 20;
+  failed = false;
+  try {
+    if (!discovered) {
+      try {
+        const page = await readPage({history:"remote"});
+        for (const source of new Set(page.Sources || [])) streams.push({source, cursor:"", done:false});
+        discovered = true;
+      } catch { failed = true; }
+    }
+    // Each source has its own cursor. Cover the visible time range before rendering.
+    for (let round = 0; round < 8; round++) {
+      const boundary = ordered().at(-visible);
+      const pending = streams.filter(s => !s.done &&
+        (s.oldest === undefined || !boundary || s.oldest >= sortTimestamp(boundary[1].Timestamp)));
+      if (!pending.length) break;
+      const results = await Promise.allSettled(pending.map(advance));
+      if (results.some(r => r.status === "rejected")) { failed = true; break; }
+    }
+    drawHistory();
+  } finally {
+    older.disabled = false;
+    busy = false;
+  }
+}
+
+if (historyPane) {
+  older.onclick = () => loadHistory(true);
+  loadHistory(false);
+}
+
+function advanceLatestLocal(rows) {
+  for (const row of rows || []) {
+    if (row.Local && BigInt(row.Local) > BigInt(latestLocal)) latestLocal = row.Local;
+  }
+}
+
+const dialogList = document.querySelector(".dialog-list");
+dialogList?.addEventListener("click", event => {
+  const button = event.target.closest(".load-older-dialogs");
+  if (button) refreshDialogs(button);
+});
+
+async function refreshDialogs(button) {
+  if (document.hidden || (!button && busy) || refreshing) return;
+  if (button) button.disabled = true;
+  refreshing = true;
+  try {
+    const params = new URLSearchParams({list: ""});
+    if (dialogList.dataset.through !== "0") params.set("through", dialogList.dataset.through);
+    if (button) params.set("older", "");
+    const response = await fetch(location.pathname + "?" + params, {cache:"no-store"});
+    if (!response.ok || response.redirected) return;
+    const template = document.createElement("template");
+    template.innerHTML = await response.text();
+    const list = dialogList;
+    const next = template.content.querySelector(".dialog-list");
+    if (next) list.dataset.through = next.dataset.through;
+    if (next && list.innerHTML !== next.innerHTML) {
+      const scroll = list.scrollTop;
+      list.replaceChildren(...next.childNodes);
+      watchAvatars(list);
+      list.scrollTop = scroll;
+    }
+    if (!button && historyPane && latestLocal) {
+      for (let batch = 0; batch < 4; batch++) {
+        const recent = await readPage({history:"local", after:latestLocal});
+        const count = messages.size;
+        const changed = remember(recent.Messages);
+        advanceLatestLocal(recent.Messages);
+        if (changed) {
+          if (visible > 20 || historyPane.scrollTop + historyPane.clientHeight < historyPane.scrollHeight - 40)
+            visible += messages.size - count;
+          drawHistory();
+        }
+        if (!recent.Next) break;
+      }
+    }
+  } catch { /* Retry on the next refresh. */ }
+  finally {
+    if (button) button.disabled = false;
+    refreshing = false;
+  }
+}
+if (dialogList) setInterval(refreshDialogs, 10000);

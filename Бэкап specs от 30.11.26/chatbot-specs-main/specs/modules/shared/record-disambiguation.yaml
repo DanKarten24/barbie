@@ -1,0 +1,109 @@
+id: record-disambiguation
+version: 1.1.0
+type: shared-module
+status: draft
+owner_role: prompt-engineer
+metadata:
+  purpose: Ask client to choose between multiple matching records, services, branches, masters or appointments.
+  source_spec: specs/modules/shared/record-disambiguation.yaml
+  change_type: kiss_refactor_candidate_v2_1
+  updated: '2026-06-10T00:00:00Z'
+  notes: 4-layer KISS structure with package_name and runtime_function.
+  created: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+runtime_contract:
+  module_id: shared.record_disambiguation
+  module_version: v1
+  package_name: records
+  runtime_function: disambiguate_record
+  implementation_policy: logical_shared_module_backed_by_compact_package_function
+  purpose:
+    description: Ask client to choose between multiple matching records, services, branches, masters or appointments.
+    boundary: Shared module performs one reusable subtask and does not own the full client scenario.
+  inputs:
+    required:
+    - candidate_records
+    - disambiguation_target
+    optional:
+    - client_hint
+    - attempt_count
+  outputs:
+  - selected_record
+  - disambiguation_status
+  - next_question
+  - state_patch
+  required_tools: []
+  trusted_source_policies:
+  - TRUST_POLICY_YCLIENTS_OPERATIONAL
+  - TRUST_POLICY_STATE_RUNTIME
+  result_statuses:
+  - success
+  - need_clarification
+  - blocked
+  - handoff_required
+  - failed
+  runtime_flow:
+  - Limit options to safe count.
+  - Ask one clear choice question.
+  - Resolve selected record if client answer matches candidate.
+  state_read:
+  - client_context
+  - task_context
+  - dialog_context
+  - request_parameters_context
+  - booking_context
+  - loyalty_context
+  - handoff_context
+  state_write:
+    mode: validated_state_patch_only
+    fields:
+    - dialog_context.expected_answer_for
+    - request_parameters_context.missing_required_fields
+    - booking_context.selected_appointment
+  blocking_rules:
+  - Do not auto-pick among similar candidates.
+  - Block write action if target appointment remains ambiguous.
+  handoff_triggers:
+  - Ambiguity remains after max attempts.
+  - Client disputes records.
+  applied_policy_groups:
+  - POLICY_NO_HALLUCINATED_FACTS
+  - POLICY_YCLIENTS_SOURCE_OF_TRUTH
+  - POLICY_CONTROLLED_HANDOFF_REQUIRED
+  local_forbidden_actions:
+  - Do not call write tools directly from shared module.
+  - Do not generate final client message directly.
+  - Do not update State directly; return state_patch only.
+  event_log_impact:
+    required_events:
+    - module_run_completed or module_run_failed
+    - state_updated if state_patch is returned
+    - handoff_created if handoff_required
+    - error_recorded if error_code is returned
+  error_codes:
+  - NO_CANDIDATES
+  - MULTIPLE_CANDIDATES
+  - DISAMBIGUATION_FAILED
+  - MAX_ATTEMPTS_REACHED
+prompt_behavior:
+  rules:
+  - Do not expose internal module, package, tool, state or policy names to client.
+  - Return client-facing material only as validated payload, not as final message.
+test_cases:
+- id: two_appointments
+  input: 2 future appointments
+  expected: ask which
+- id: still_unclear
+  input: client says first maybe
+  expected: DISAMBIGUATION_FAILED
+human_notes:
+- Runtime implementation should live in package records.disambiguate_record.
+- Keep module_id stable and store version in module_version, not in module_id.
+- This shared spec is a contract and trace unit, not necessarily a separate service/class.
+changelog:
+- version: 1.1.0
+  date: '2026-06-10T00:00:00Z'
+  author: prompt-engineer
+  reviewer: developer
+  changes: 'KISS v2.1 refactor: shared module converted to logical contract with package_name and runtime_function.'
+  reason: Prevent implementation as many large independent modules while preserving trace and replay.
