@@ -143,6 +143,7 @@ func loadDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialo
 		}
 		dialog.Initials = dialogInitials(dialog.Name)
 		dialog.Source = channelBadge(source)
+		dialog.Avatar = dialogAvatarPath(dialog.dialogKey, dialog.Avatar)
 		dialog.Timestamp = when.UTC().Format(time.RFC3339)
 		dialog.Date = when.In(dialogTimeZone).Format("02.01 · 15:04")
 		dialog.Selected = dialog.dialogKey == selected
