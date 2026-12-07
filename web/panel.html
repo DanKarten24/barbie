@@ -51,8 +51,8 @@
         </select>
         <label for="polza-key">API-ключ</label>
         <input id="polza-key" name="polza_key" type="password" maxlength="8192" autocomplete="off" spellcheck="false"
-          aria-describedby="polza-key-status" {{if .LLM.KeyConfigured}}placeholder="••••••••"{{end}}>
-        <p id="polza-key-status" class="field-status">{{if .LLM.KeyConfigured}}Сохранён. Заполните, чтобы заменить.{{else}}Ключ не задан{{end}}</p>
+          {{if .LLM.KeyConfigured}}placeholder="••••••••"{{end}}>
+        {{if .PolzaBalance}}<p class="field-status">Баланс {{.PolzaBalance}}</p>{{end}}
         <div class="integration-actions">
           <button class="submit" type="submit">Сохранить</button>
           <button class="test-connection" type="submit" form="test-polza">Протестировать подключение</button>

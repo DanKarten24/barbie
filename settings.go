@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"net/http"
 	"strings"
+	"time"
 )
 
 const maxTokenBytes = 8192
@@ -60,7 +64,17 @@ func (s credentialStore) renderSettings(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s credentialStore) showSettings(w http.ResponseWriter, r *http.Request, current tenant, user account) {
-	s.renderSettings(w, r, current, user, http.StatusOK, panelPage{Saved: r.URL.Query().Get("saved") == "1"})
+	page := panelPage{Saved: r.URL.Query().Get("saved") == "1"}
+	token, err := s.load(r.Context(), current.ID, polzaToken)
+	if err == nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		page.PolzaBalance, err = readPolzaBalance(ctx, providerHTTPClient(), token)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		page.PolzaBalance = "недоступен"
+	}
+	s.renderSettings(w, r, current, user, http.StatusOK, page)
 }
 
 func (s credentialStore) saveSettings(w http.ResponseWriter, r *http.Request, current tenant, user account) {

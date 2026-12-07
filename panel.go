@@ -28,6 +28,7 @@ type panelPage struct {
 	Admin             bool
 	ManageDiagnostics bool
 	LLM               pilotModelConfig
+	PolzaBalance      string
 	Settings          bool
 	Error             string
 	Saved             bool

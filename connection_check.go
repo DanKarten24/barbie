@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -55,28 +57,32 @@ func checkYClients(ctx context.Context, client *http.Client, url, partner string
 	return nil
 }
 
-func checkPolza(ctx context.Context, client *http.Client, token string) error {
+func readPolzaBalance(ctx context.Context, client *http.Client, token string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, polzaBalanceURL, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	response, err := client.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return providerStatusError(response.StatusCode)
+		return "", providerStatusError(response.StatusCode)
 	}
 	var result struct {
 		Amount string `json:"amount"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&result); err != nil || result.Amount == "" {
-		return errors.New("Polza.ai did not confirm the connection")
+		return "", errors.New("Polza.ai did not confirm the connection")
 	}
-	return nil
+	amount, err := strconv.ParseFloat(result.Amount, 64)
+	if err != nil {
+		return "", errors.New("Polza.ai returned an invalid balance")
+	}
+	return strings.ReplaceAll(strconv.FormatFloat(amount, 'f', 2, 64), ".", ",") + " ₽", nil
 }
 
 func (s credentialStore) testConnection(umnico messagingFactory, client *http.Client) func(http.ResponseWriter, *http.Request, tenant, account) {
@@ -101,7 +107,7 @@ func (s credentialStore) testConnection(umnico messagingFactory, client *http.Cl
 			var token string
 			token, err = s.load(ctx, current.ID, polzaToken)
 			if err == nil {
-				err = checkPolza(ctx, client, token)
+				page.PolzaBalance, err = readPolzaBalance(ctx, client, token)
 			}
 		default:
 			http.NotFound(w, r)
