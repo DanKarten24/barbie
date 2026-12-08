@@ -21,6 +21,14 @@
     <section class="integration-settings">
       {{if .ManageDiagnostics}}<nav><a href="/diagnostics">Диагностика</a></nav>{{end}}
       <h1>Настройки</h1>
+      <section class="integration-form" aria-label="Режим работы диалогов">
+        <h2>Режим работы диалогов</h2>
+        <p>Доступный режим для каждого чата</p>
+        <label><input type="radio" disabled> Полная автоматизация</label>
+        <label><input type="radio" disabled> С согласованием операций</label>
+        <label><input type="radio" disabled> Полуавтоматический</label>
+        <label><input type="radio" checked disabled> Ручной</label>
+      </section>
       <form class="integration-form" id="debug" method="post" action="/settings/debug">
         <h2>Диагностика бота</h2>
         <button class="debug-switch" type="submit" role="switch" aria-checked="{{.PilotDebug}}" name="enabled" value="{{if .PilotDebug}}0{{else}}1{{end}}">
@@ -94,6 +102,7 @@
           <h2>{{.Name}}</h2>
         </header>
         <div class="chat-messages">
+          <iframe title="Пример ответа" loading="lazy" src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1" style="width:100%;height:13rem;border:0"></iframe>
           <button type="button" class="older" hidden>Показать предыдущие сообщения</button>
           <div class="chat-history">
             {{range $.Messages}}
@@ -140,4 +149,25 @@
   {{end}}
   {{if .MoreDialogs}}<button type="button" class="older load-older-dialogs">Загрузить старее</button>{{end}}
 </section>
+{{end}}
+
+{{define "dialog-preview"}}
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/panel.css"></head>
+<body>
+<section class="integration-form">
+  <strong>Пример ответа:</strong>
+  {{with .Turn}}<p>Предложение бота — {{if .State.Handoff}}передать оператору{{else}}{{range .Events}}{{if and (eq .Component "conversation-ux") (eq .Result "ok")}}{{.Reason}}{{end}}{{end}}{{end}}</p>{{end}}
+  {{if .Error}}<p>{{.Error}}</p>{{else}}<p>{{.Turn.Reply}}</p>
+  {{with .Turn.ReplyModel}}<small style="color:#64748b">{{.}} · {{$.Turn.TestTime}}</small>{{end}}
+  {{end}}
+  {{with .HistoryID}}<p><a href="/pilot?id={{.}}" target="_blank" rel="noopener">История примеров</a></p>{{end}}
+  {{if and .Debug .Turn.TraceID}}
+  <details><summary>Debug · {{.Turn.TraceID}}</summary>
+    {{range .Turn.Events}}<p>{{.Component}} · {{.Result}} · {{.Reason}} · {{.DurationMS}} мс{{if .Model}} · {{.Model}}{{end}}</p>{{end}}
+    {{range .Turn.Payloads}}<details><summary>Шаг {{.Event}} · запрос и ответ модели</summary><pre>{{.Request}}</pre><pre>{{.Response}}</pre></details>{{end}}
+  </details>
+  {{end}}
+</section>
+</body></html>
 {{end}}

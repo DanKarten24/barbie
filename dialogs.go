@@ -56,6 +56,10 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			serveHistory(w, r, db, credentials, current.ID, key)
 			return
 		}
+		if key.ConversationID != "" && r.URL.Query().Has("preview") {
+			showDialogPreview(w, r, db, credentials, current, user, key)
+			return
+		}
 		var through int64
 		limit := dialogPageSize
 		if q := r.URL.Query(); q.Has("list") && q.Get("through") != "" {
@@ -349,4 +353,88 @@ func (api umnicoMessaging) readHistory(ctx context.Context, signingKey []byte, t
 		page.Next = result.Cursor.String()
 	}
 	return page, nil
+}
+
+type dialogPreviewContextKey struct{}
+
+type dialogPreviewLine struct {
+	Role string
+	Text string
+}
+
+func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, credentials credentialStore, current tenant, user account, key dialogKey) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	page := struct {
+		Error string
+		Turn pilotTurn
+ HistoryID string
+		Debug bool
+	}{}
+	defer func() {
+		_ = panelTemplates.ExecuteTemplate(w, "dialog-preview", page)
+	}()
+	messages, err := loadDialogMessages(ctx, db, current.ID, key, 0, 0)
+	if err != nil {
+		page.Error = "История диалога недоступна."
+		return
+	}
+	if len(messages) == 0 {
+		page.Error = "В диалоге пока нет сообщений."
+		return
+	}
+	last := messages[len(messages)-1]
+	if last.Outgoing || strings.TrimSpace(last.Text) == "" {
+		page.Error = "Пример появится после входящего текстового сообщения."
+		return
+	}
+	model, err := credentials.pilotModel(ctx, current.ID)
+	if err != nil {
+		page.Error = "Проверьте настройки языковой модели."
+		return
+	}
+	page.Debug, err = pilotDebugEnabled(ctx, db, current.ID)
+	if err != nil {
+		page.Error = "Настройки Debug недоступны."
+		return
+	}
+	history := make([]dialogPreviewLine, 0, 12)
+	for _, message := range messages[max(0, len(messages)-13):len(messages)-1] {
+		if strings.TrimSpace(message.Text) == "" {
+			continue
+		}
+		role := "client"
+		if message.Outgoing {
+			role = "operator"
+		}
+		history = append(history, dialogPreviewLine{role, modelText(message.Text)})
+	}
+	encodedKey, _ := json.Marshal(key)
+	digest := sha256.Sum256(append([]byte("dialog-preview:"), encodedKey...))
+	id := fmt.Sprintf("%x", digest[:16])
+	var version int64
+	err = db.QueryRowContext(ctx, `
+		SELECT version FROM pilot_conversations WHERE tenant_id=$1 AND login=$2 AND id=$3
+	`, current.ID, user.Login, id).Scan(&version)
+	if err != nil && err != sql.ErrNoRows {
+		page.Error = "История примеров недоступна."
+		return
+	}
+	if version > 0 {
+		page.HistoryID = id
+	}
+	trace := pilotID()
+	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
+	ctx = context.WithValue(ctx, bookingTraceKey{}, trace)
+	page.Turn = pilotRun(ctx, credentials.booking(current.ID), model, pilotState{Version: version}, modelText(last.Text), trace, time.Now(), page.Debug && user.Role == "admin")
+	if err := savePilotTurn(ctx, db, current.ID, user.Login, id, "yclients", version, page.Turn); err != nil {
+		page.Error = "Не удалось сохранить пример в истории. Откройте диалог повторно."
+		return
+	}
+	page.HistoryID = id
+	if page.Turn.DraftFailed {
+		page.Error = "Модель не сформировала подходящий черновик."
+	}
 }

@@ -115,6 +115,7 @@ type pilotTurn struct {
 	Message     string
 	Reply       string
 	DraftFailed bool
+ CreatedAt time.Time
 	Intent      string
 	State       pilotState
 	Events      []pilotEvent
@@ -141,7 +142,7 @@ func draftTimesMatch(reply string, times []string) bool {
 
 func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, previous pilotState, message, trace string, now time.Time, detailed bool) (turn pilotTurn) {
 	started := time.Now()
-	turn = pilotTurn{TraceID: trace, Message: message, State: previous}
+	turn = pilotTurn{TraceID: trace, Message: message, State: previous, CreatedAt: now}
 	traceLog := &pilotTrace{turn: &turn, debug: detailed}
 	ctx = context.WithValue(ctx, pilotTraceContextKey{}, traceLog)
 	state := &turn.State
@@ -507,4 +508,20 @@ func pilotValidate(in pilotModelInput, d pilotDecision) error {
 		}
 	}
 	return nil
+}
+
+func (turn pilotTurn) ReplyModel() string {
+	for _, event := range turn.Events {
+		if event.Component == "Conversation UX" && event.Model != "" {
+			return event.Model
+		}
+	}
+	return ""
+}
+
+func (turn pilotTurn) TestTime() string {
+	if turn.CreatedAt.IsZero() {
+		return ""
+	}
+	return turn.CreatedAt.In(dialogTimeZone).Format("02.01.2006 15:04:05 МСК")
 }
