@@ -214,7 +214,7 @@
 <body class="preview-page">
 <section class="integration-form preview-panel">
   <div class="chat-example-mode">
-    {{if not .Turn.State.Handoff}}{{with .Turn.ReplyActionLabel}}<strong>{{.}}</strong>{{end}}{{end}}
+    {{with .Turn.ReplyActionLabel}}<strong>{{.}}</strong>{{end}}
     {{if and .Debug .Turn.TraceID}}
     <button id="open-preview-debug" class="preview-debug-button" type="button" aria-label="Открыть Debug" title="Открыть Debug" aria-haspopup="dialog"><span aria-hidden="true">☷</span></button>
     {{end}}
