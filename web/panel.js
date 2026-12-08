@@ -27,6 +27,8 @@ async function readPage(params) {
 
 const streams = [{local: true, cursor: "", done: false}];
 const messages = new Map();
+const messageAliases = new Map();
+const historyIdentities = new Map();
 let discovered = false;
 let visible = 20;
 let busy = false;
@@ -40,7 +42,23 @@ advanceLatestLocal([...historyList?.querySelectorAll("[data-local]") || []].map(
 function remember(rows) {
   let changed = false;
   for (const row of rows || []) {
-    const id = JSON.stringify([row.Channel, row.ID]);
+    const sourceKey = JSON.stringify([row.Channel, row.ID]);
+    // Umnico can repeat the same lead message through multiple linked sources.
+    // Require the provider ID and matching message facts before joining different channels.
+    const identity = JSON.stringify([row.ID, sortTimestamp(row.Timestamp), !!row.Outgoing,
+      row.Text, !!row.HasAttachments]);
+    const matchingKey = historyIdentities.get(identity);
+    const matching = messages.get(matchingKey);
+    const alias = messageAliases.get(sourceKey);
+    let id = alias ?? sourceKey;
+    if (alias) {
+      const known = messages.get(alias);
+      if (row.Local && known?.Local && known.Channel !== row.Channel) id = sourceKey;
+    } else if (matching && !(row.Local && matching.Local && matching.Channel !== row.Channel)) {
+      id = matchingKey;
+    }
+    messageAliases.set(sourceKey, id);
+    if (!matchingKey) historyIdentities.set(identity, id);
     const previous = messages.get(id);
     if (!previous || (row.Local && !previous.Local)) {
       messages.set(id, row);

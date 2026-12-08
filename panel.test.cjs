@@ -17,7 +17,7 @@ test("history overlap and webhook copies share identity, equal text does not", (
   const run = panel();
   run(`
     const row = {Channel: "9", ID: "40", Text: "Да", Timestamp: "2026-12-07T10:00:00Z"};
-    remember([row, row, {...row, ID: "41"}, {...row, Channel: "10"}]);
+    remember([row, row, {...row, ID: "41"}, {...row, Channel: "10", Timestamp: "2026-12-07T10:00:01Z"}]);
     remember([{...row, Local: "9007199254740995", Sender: "operator"}]);
     remember([row]);
   `);
@@ -40,4 +40,17 @@ test("ordering preserves submillisecond provider timestamps", () => {
     ]);
   `);
   assert.equal(run("ordered().map(entry => entry[1].ID).join(',')"), "2,1");
+});
+
+test("linked Umnico sources show one copy of the same provider message", () => {
+  const run = panel();
+  run(`
+    const original = {Channel:"user_1400198057", ID:"69413", Local:"99",
+      Outgoing:false, Text:"Гоголя, либо Сакко", Timestamp:"2026-12-08T10:51:44Z"};
+    const other = {...original, Channel:"user_1111188966", Local:""};
+    remember([other, {...original, Local:""}, original, other]);
+    remember([{...other, ID:"69414"}]);
+  `);
+  assert.equal(run("messages.size"), 2);
+  assert.equal(run("ordered().find(([,row]) => row.ID === '69413')[1].Local"), "99");
 });
