@@ -244,3 +244,8 @@ nav .settings { margin-top: auto; }
 
 .chat-example-mode { color: #64748b; font-size: 13px; font-weight: 400; margin-bottom: 6px; }
 .chat-bubble.bot-example { background: #e8f7ed; }
+
+.bot-example-heading { color: #64748b; font-size: 12px; text-align: right; margin-bottom: 4px; }
+.bot-example-model { display: inline-block; font-size: 12px; color: #64748b; }
+.bot-example-model summary { cursor: pointer; }
+.bot-example-model small { display: block; width: max-content; margin-top: 3px; padding: 4px 8px; border-radius: 4px; background: #334155; color: #fff; }
