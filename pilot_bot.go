@@ -163,6 +163,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	draft := pilotDraftInput{Message: modelText(message)}
 	defer func() {
+		if state.Handoff != nil {
+			return
+		}
 		draft.Branch, draft.Service, draft.Date = state.Branch.Name, state.Service.Name, state.Date
 		if draft.DiscussPrice {
 			draft.PriceMin, draft.PriceMax = state.Service.PriceMin, state.Service.PriceMax
