@@ -249,3 +249,7 @@ nav .settings { margin-top: auto; }
 .bot-example-model { display: inline-block; font-size: 12px; color: #64748b; }
 .bot-example-model summary { cursor: pointer; }
 .bot-example-model small { display: block; width: max-content; margin-top: 3px; padding: 4px 8px; border-radius: 4px; background: #334155; color: #fff; }
+
+.chat-example-mode { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.preview-debug-button { border: 0; border-radius: 4px; background: transparent; color: #475569; font-size: 19px; line-height: 1; padding: 4px 8px; cursor: pointer; }
+.preview-debug-button:hover, .preview-debug-button:focus-visible { background: #e2e8f0; }

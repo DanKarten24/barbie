@@ -163,7 +163,12 @@
 <html lang="ru"><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/panel.css"></head>
 <body>
 <section class="integration-form">
-  <div class="chat-example-mode">Ручной режим</div>
+  <div class="chat-example-mode">
+    <span>Ручной режим</span>
+    {{if and .Debug .Turn.TraceID}}
+    <button id="open-preview-debug" class="preview-debug-button" type="button" aria-label="Открыть Debug" title="Открыть Debug" aria-haspopup="dialog"><span aria-hidden="true">☷</span></button>
+    {{end}}
+  </div>
   <div class="bot-example-heading">Бот{{with .Turn.ReplyActionLabel}} · <strong>{{.}}</strong>{{end}}</div>
   <article class="chat-bubble bot-example">
     {{if .Error}}<p>{{.Error}}</p>{{else}}<p>{{.Turn.Reply}}</p>
@@ -171,8 +176,11 @@
     {{end}}
   </article>
   {{if and .Debug .Turn.TraceID}}
-  <details class="debug-details">
-    <summary><strong>Debug</strong></summary>
+  <dialog id="preview-debug" class="pilot-journal" aria-labelledby="preview-debug-title">
+    <header class="pilot-turn-header">
+      <h2 id="preview-debug-title">Debug</h2>
+      <form method="dialog"><button class="test-connection" aria-label="Закрыть" type="submit">×</button></form>
+    </header>
     <p><small>Trace ID {{.Turn.TraceID}}</small></p>
     {{range .Turn.Events}}
     <details class="debug-details">
@@ -187,7 +195,20 @@
       <p><strong>Ответ</strong></p><pre class="pilot-payload">{{.Response}}</pre>
     </details>
     {{end}}
-  </details>
+  </dialog>
+  <script>
+    const debugButton = document.getElementById("open-preview-debug");
+    debugButton.addEventListener("click", () => {
+      const host = window.parent.document;
+      const dialog = host.importNode(document.getElementById("preview-debug"), true);
+      host.body.append(dialog);
+      dialog.addEventListener("close", () => {
+        dialog.remove();
+        debugButton.focus();
+      }, { once: true });
+      dialog.showModal();
+    });
+  </script>
   {{end}}
 </section>
 </body></html>
