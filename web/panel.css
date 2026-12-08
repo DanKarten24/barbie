@@ -243,10 +243,18 @@ nav .settings { margin-top: auto; }
 .debug-details + .debug-details { margin-top: 6px; }
 
 .chat-example-mode { color: #64748b; font-size: 13px; font-weight: 400; margin-bottom: 6px; }
-.chat-bubble.bot-example { background: #e8f7ed; }
+.chat-bubble.bot-example { background: #e8f7ed; border-radius: 0; }
+.preview-refresh { text-decoration: none; }
 
 .bot-example-model { display: block; box-sizing: content-box; max-width: min(560px, 90%); padding-inline: 12px; text-align: right; font-size: 12px; color: #64748b; }
 
 .chat-example-mode { display: flex; justify-content: flex-start; align-items: center; gap: 8px; }
 .preview-debug-button { border: 0; border-radius: 4px; background: transparent; color: #475569; font-size: 19px; line-height: 1; padding: 4px 8px; cursor: pointer; }
 .preview-debug-button:hover, .preview-debug-button:focus-visible { background: #e2e8f0; }
+
+.preview-loading { display: flex; align-items: center; gap: 8px; padding: 8px 12px; color: #64748b; font-size: 13px; }
+.preview-loading[hidden] { display: none; }
+.preview-loading:not([hidden]) + .chat-example { visibility: hidden; }
+.preview-loading > span { width: 14px; height: 14px; border: 2px solid #cbd5e1; border-top-color: #15803d; border-radius: 50%; animation: preview-spin .8s linear infinite; }
+@keyframes preview-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .preview-loading > span { animation: none; } }

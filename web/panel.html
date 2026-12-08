@@ -122,7 +122,8 @@
             {{end}}
           </div>
         </div>
-        {{if $.ShowDialogPreview}}<iframe title="Пример ответа" loading="lazy" src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1" class="chat-example"></iframe>{{end}}
+        {{if $.ShowDialogPreview}}<div id="preview-loading" class="preview-loading" role="status"><span aria-hidden="true"></span>Формируем ответ…</div>
+        <iframe onload="document.getElementById('preview-loading').hidden = true" title="Пример ответа" loading="lazy" src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1" class="chat-example"></iframe>{{end}}
       </section>
       {{end}}
     </section>
@@ -168,6 +169,7 @@
     {{if and .Debug .Turn.TraceID}}
     <button id="open-preview-debug" class="preview-debug-button" type="button" aria-label="Открыть Debug" title="Открыть Debug" aria-haspopup="dialog"><span aria-hidden="true">☷</span></button>
     {{end}}
+    <a class="preview-debug-button preview-refresh" href="?preview=1" onclick="const status = window.parent.document.getElementById('preview-loading'); if (status) { if (!status.hidden) return false; status.hidden = false; }" aria-label="Сформировать ответ заново" title="Сформировать ответ заново"><span aria-hidden="true">↻</span></a>
     <span style="margin-left:auto">Ручной режим</span>
   </div>
   <article class="chat-bubble bot-example">
