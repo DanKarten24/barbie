@@ -164,11 +164,11 @@
 <body>
 <section class="integration-form">
   <div class="chat-example-mode">
-    <span>Ручной режим</span>
-    <span>Бот{{with .Turn.ReplyActionLabel}} · <strong>{{.}}</strong>{{end}}</span>
+    {{with .Turn.ReplyActionLabel}}<strong>{{.}}</strong>{{end}}
     {{if and .Debug .Turn.TraceID}}
     <button id="open-preview-debug" class="preview-debug-button" type="button" aria-label="Открыть Debug" title="Открыть Debug" aria-haspopup="dialog"><span aria-hidden="true">☷</span></button>
     {{end}}
+    <span style="margin-left:auto">Ручной режим</span>
   </div>
   <article class="chat-bubble bot-example">
     {{if .Error}}<p>{{.Error}}</p>{{else}}<p>{{.Turn.Reply}}</p>
