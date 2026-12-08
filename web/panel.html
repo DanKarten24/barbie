@@ -122,7 +122,7 @@
             {{end}}
           </div>
         </div>
-        {{if $.ShowDialogPreview}}<div id="preview-loading" class="preview-loading" role="status"><span aria-hidden="true"></span>Формируем ответ…</div>
+        {{if $.ShowDialogPreview}}<div id="preview-loading" class="preview-loading" role="status" aria-label="Генерация ответа"><span aria-hidden="true"></span></div>
         <iframe onload="document.getElementById('preview-loading').hidden = true" title="Пример ответа" loading="lazy" src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1" class="chat-example"></iframe>{{end}}
       </section>
       {{end}}
