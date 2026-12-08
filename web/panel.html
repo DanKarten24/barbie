@@ -23,12 +23,10 @@
       <h1>Настройки</h1>
       <form class="integration-form" id="debug" method="post" action="/settings/debug">
         <h2>Диагностика бота</h2>
-        <label for="pilot-debug">Debug</label>
-        <select id="pilot-debug" name="enabled">
-          <option value="0" {{if not .PilotDebug}}selected{{end}}>Выключен</option>
-          <option value="1" {{if .PilotDebug}}selected{{end}}>Включён</option>
-        </select>
-        <div class="integration-actions"><button class="submit" type="submit">Сохранить</button></div>
+        <button class="debug-switch" type="submit" role="switch" aria-checked="{{.PilotDebug}}" name="enabled" value="{{if .PilotDebug}}0{{else}}1{{end}}">
+          <span class="debug-switch-track" aria-hidden="true"></span>
+          <span>Debug</span>
+        </button>
       </form>
       {{if .Saved}}<p class="saved" role="status">Изменения сохранены</p>{{end}}
       {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}

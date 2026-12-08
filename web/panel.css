@@ -224,3 +224,9 @@ nav .settings { margin-top: auto; }
 .pilot-journal-steps > li { padding: 10px 0; border-bottom: 1px solid #dee3eb; }
 .pilot-journal-steps p { margin: 4px 0; }
 .pilot-payload { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: #eef1f7; border-radius: 6px; }
+.debug-switch { display: inline-flex; align-items: center; justify-self: start; gap: 8px; padding: 6px 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.debug-switch:focus-visible { outline: 2px solid #2563eb; outline-offset: 4px; }
+.debug-switch-track { position: relative; width: 36px; height: 20px; border-radius: 999px; background: #64748b; }
+.debug-switch-track::before { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
+.debug-switch[aria-checked="true"] .debug-switch-track { background: #2563eb; }
+.debug-switch[aria-checked="true"] .debug-switch-track::before { transform: translateX(16px); }
