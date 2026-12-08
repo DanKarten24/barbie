@@ -258,3 +258,6 @@ nav .settings { margin-top: auto; }
 .preview-loading > span { width: 14px; height: 14px; border: 2px solid #cbd5e1; border-top-color: #15803d; border-radius: 50%; animation: preview-spin .8s linear infinite; }
 @keyframes preview-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .preview-loading > span { animation: none; } }
+
+.preview-page, .preview-panel.integration-form, .preview-loading { background: #faf4e8; }
+.preview-panel.integration-form { border-radius: 0; }

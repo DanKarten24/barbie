@@ -162,8 +162,8 @@
 {{define "dialog-preview"}}
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/panel.css"></head>
-<body>
-<section class="integration-form">
+<body class="preview-page">
+<section class="integration-form preview-panel">
   <div class="chat-example-mode">
     {{with .Turn.ReplyActionLabel}}<strong>{{.}}</strong>{{end}}
     {{if and .Debug .Turn.TraceID}}
