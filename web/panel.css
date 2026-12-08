@@ -171,7 +171,7 @@ nav .settings { margin-top: auto; }
 .dialog-preview-line { display: flex; align-items: center; gap: 6px; color: #596679; font-size: 13px; }
 .channel-icon { flex: 0 0 15px; width: 15px; height: 15px; object-fit: contain; }
 .dialog-date { color: #677386; font-size: 11px; white-space: nowrap; }
-.chat { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+.chat { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
 .chat-header {
   display: flex;
   align-items: center;
@@ -238,7 +238,8 @@ nav .settings { margin-top: auto; }
 .model-found { color: #15803d; }
 .model-missing { color: #b91c1c; }
 
-.chat-example { width: 100%; height: 12rem; border: 0; border-top: 1px solid #e6eaf0; background: #fff; }
+.chat-preview-dock { position: relative; height: 8rem; min-width: 0; grid-row: 3; border-top: 1px solid #e6eaf0; background: #fff; }
+.chat-example { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
 .debug-details summary { cursor: pointer; }
 .debug-details + .debug-details { margin-top: 6px; }
 
@@ -252,12 +253,12 @@ nav .settings { margin-top: auto; }
 .preview-debug-button { border: 0; border-radius: 4px; background: transparent; color: #475569; font-size: 19px; line-height: 1; padding: 4px 8px; cursor: pointer; }
 .preview-debug-button:hover, .preview-debug-button:focus-visible { background: #e2e8f0; }
 
-.preview-loading { display: flex; align-items: center; gap: 8px; padding: 8px 12px; color: #64748b; font-size: 13px; }
+.preview-loading { position: absolute; inset: 0; display: grid; place-items: center; background: #fff; }
 .preview-loading[hidden] { display: none; }
 .preview-loading:not([hidden]) + .chat-example { visibility: hidden; }
 .preview-loading > span { width: 14px; height: 14px; border: 2px solid #cbd5e1; border-top-color: #15803d; border-radius: 50%; animation: preview-spin .8s linear infinite; }
 @keyframes preview-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .preview-loading > span { animation: none; } }
 
-.preview-page, .preview-panel.integration-form, .preview-loading { background: #faf4e8; }
-.preview-panel.integration-form { border-radius: 0; }
+.preview-page { margin: 0; background: #fff; }
+.preview-panel.integration-form { margin: 0; border: 0; border-radius: 0; background: #fff; }

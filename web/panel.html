@@ -122,8 +122,8 @@
             {{end}}
           </div>
         </div>
-        {{if $.ShowDialogPreview}}<div id="preview-loading" class="preview-loading" role="status" aria-label="Генерация ответа"><span aria-hidden="true"></span></div>
-        <iframe onload="document.getElementById('preview-loading').hidden = true" title="Пример ответа" loading="lazy" src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1" class="chat-example"></iframe>{{end}}
+        {{if $.ShowDialogPreview}}<div class="chat-preview-dock"><div id="preview-loading" class="preview-loading" role="status" aria-label="Генерация ответа"><span aria-hidden="true"></span></div>
+        <iframe onload="document.getElementById('preview-loading').hidden = true" title="Пример ответа" src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1" class="chat-example"></iframe></div>{{end}}
       </section>
       {{end}}
     </section>
