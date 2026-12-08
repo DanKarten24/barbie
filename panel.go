@@ -73,7 +73,6 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	mux.Handle("POST /login", withTenant(db, domain, signIn(db, domain, dummyHash)))
 	mux.Handle("GET /{$}", requireAccount(db, domain, true, false, showDialogs(db, credentials)))
 	mux.Handle("GET /dialogs/{provider}/{account}/{conversation}", requireAccount(db, domain, true, false, showDialogs(db, credentials)))
-	mux.Handle("GET /dialogs/{provider}/{account}/{conversation}/avatar", requireAccount(db, domain, false, false, showDialogAvatar(db, providerHTTPClient())))
 	pilot := requireAccount(db, domain, true, true, showPilot(db, credentials))
 	bookingCheck := requireAccount(db, domain, true, true, showBookingCheck(credentials))
 	mux.Handle("GET /pilot", pilot)

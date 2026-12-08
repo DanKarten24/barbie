@@ -2,11 +2,8 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
-	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -113,81 +110,12 @@ func safeAvatarURL(raw string) string {
 		return ""
 	}
 	host := strings.ToLower(address.Hostname())
-	for _, suffix := range []string{"selstorage.ru", "umnico.com", "umnico-cdn.com"} {
+	for _, suffix := range []string{"selstorage.ru", "umnico.com", "umnico-cdn.com", "storage.googleapis.com", "vkuserphoto.ru", "userapi.com", "cdninstagram.com", "i.oneme.ru", "pps.whatsapp.net"} {
 		if host == suffix || strings.HasSuffix(host, "."+suffix) {
 			return address.String()
 		}
 	}
 	return ""
-}
-
-const maxDialogAvatarBytes = 2 << 20
-
-func dialogAvatarPath(key dialogKey, storedURL string) string {
-	if safeAvatarURL(storedURL) == "" {
-		return ""
-	}
-	version := sha256.Sum256([]byte(storedURL))
-	return fmt.Sprintf("/dialogs/%s/%s/%s/avatar?v=%x",
-		url.PathEscape(key.Provider), url.PathEscape(key.AccountID), url.PathEscape(key.ConversationID), version[:8])
-}
-
-func showDialogAvatar(db *sql.DB, client *http.Client) func(http.ResponseWriter, *http.Request, tenant, account) {
-	return func(w http.ResponseWriter, r *http.Request, current tenant, _ account) {
-		var storedURL string
-		err := db.QueryRowContext(r.Context(), `
-			SELECT avatar_url FROM dialog_profiles
-			WHERE tenant_id = $1 AND provider = $2 AND account_id = $3 AND conversation_id = $4
-		`, current.ID, r.PathValue("provider"), r.PathValue("account"), r.PathValue("conversation")).Scan(&storedURL)
-		if errors.Is(err, sql.ErrNoRows) {
-			http.NotFound(w, r)
-			return
-		}
-		if err != nil {
-			http.Error(w, "avatar unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		address := safeAvatarURL(storedURL)
-		if address == "" {
-			http.NotFound(w, r)
-			return
-		}
-		serveAvatarImage(w, r, client, address)
-	}
-}
-
-func serveAvatarImage(w http.ResponseWriter, r *http.Request, client *http.Client, address string) {
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, address, nil)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	response, err := client.Do(req)
-	if err != nil {
-		http.Error(w, "avatar unavailable", http.StatusBadGateway)
-		return
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		http.Error(w, "avatar unavailable", http.StatusBadGateway)
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, maxDialogAvatarBytes+1))
-	if err != nil || len(data) > maxDialogAvatarBytes {
-		http.Error(w, "avatar unavailable", http.StatusBadGateway)
-		return
-	}
-	contentType := http.DetectContentType(data)
-	switch contentType {
-	case "image/jpeg", "image/png", "image/gif", "image/webp":
-		w.Header().Set("Content-Type", contentType)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Cache-Control", "private, max-age=3600")
-		w.Header().Add("Vary", "Cookie")
-		_, _ = w.Write(data)
-	default:
-		http.Error(w, "unsupported avatar format", http.StatusBadGateway)
-	}
 }
 
 type sourceBadge struct {
