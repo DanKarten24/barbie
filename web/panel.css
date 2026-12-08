@@ -247,7 +247,7 @@ nav .settings { margin-top: auto; }
 .chat-bubble.bot-example { background: #e8f7ed; }
 .preview-refresh { text-decoration: none; }
 
-.bot-example-model { display: block; box-sizing: content-box; max-width: min(560px, 90%); padding-inline: 6px; text-align: right; font-size: 12px; color: #64748b; }
+.bot-example-model { display: block; box-sizing: content-box; max-width: min(560px, 90%); text-indent: 0; position: relative; inset-inline-end: 16px; text-align: right; font-size: 12px; color: #64748b; }
 
 .chat-example-mode { display: flex; justify-content: flex-start; align-items: center; gap: 8px; }
 .preview-debug-button { border: 0; border-radius: 4px; background: transparent; color: #475569; font-size: 19px; line-height: 1; padding: 4px 8px; cursor: pointer; }
