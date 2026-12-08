@@ -95,6 +95,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			}
 			labelDialogSenders(page.Messages, current.Name)
 		}
+		page.ShowDialogPreview = canPreviewDialog(page.Messages)
 		renderPanel(w, "panel.html", http.StatusOK, page)
 	}
 }
@@ -372,6 +373,14 @@ type dialogPreviewLine struct {
 	Text string
 }
 
+func canPreviewDialog(messages []dialogMessage) bool {
+	if len(messages) == 0 {
+		return false
+	}
+	last := messages[len(messages)-1]
+	return !last.Outgoing && strings.TrimSpace(last.Text) != ""
+}
+
 func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, credentials credentialStore, current tenant, user account, key dialogKey) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -380,7 +389,6 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	page := struct {
 		Error string
 		Turn pilotTurn
- HistoryID string
 		Debug bool
 	}{}
 	defer func() {
@@ -391,15 +399,10 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		page.Error = "История диалога недоступна."
 		return
 	}
-	if len(messages) == 0 {
-		page.Error = "В диалоге пока нет сообщений."
+	if !canPreviewDialog(messages) {
 		return
 	}
 	last := messages[len(messages)-1]
-	if last.Outgoing || strings.TrimSpace(last.Text) == "" {
-		page.Error = "Пример появится после входящего текстового сообщения."
-		return
-	}
 	model, err := credentials.pilotModel(ctx, current.ID)
 	if err != nil {
 		page.Error = "Проверьте настройки языковой модели."
@@ -432,9 +435,6 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		page.Error = "История примеров недоступна."
 		return
 	}
-	if version > 0 {
-		page.HistoryID = id
-	}
 	trace := pilotID()
 	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
 	ctx = context.WithValue(ctx, bookingTraceKey{}, trace)
@@ -443,7 +443,6 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		page.Error = "Не удалось сохранить пример в истории. Откройте диалог повторно."
 		return
 	}
-	page.HistoryID = id
 	if page.Turn.DraftFailed {
 		page.Error = "Модель не сформировала подходящий черновик."
 	}

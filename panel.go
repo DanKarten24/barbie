@@ -43,6 +43,7 @@ type panelPage struct {
 	MoreDialogs       bool
 	SelectedDialog    *dialogSummary
 	Messages          []dialogMessage
+	ShowDialogPreview bool
 }
 
 func renderPanel(w http.ResponseWriter, name string, status int, page panelPage) {

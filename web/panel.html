@@ -109,7 +109,6 @@
           <h2>{{.Name}}</h2>
         </header>
         <div class="chat-messages">
-          <iframe title="Пример ответа" loading="lazy" src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1" style="width:100%;height:13rem;border:0"></iframe>
           <button type="button" class="older" hidden>Показать предыдущие сообщения</button>
           <div class="chat-history">
             {{range $.Messages}}
@@ -123,6 +122,7 @@
             {{end}}
           </div>
         </div>
+        {{if $.ShowDialogPreview}}<iframe title="Пример ответа" loading="lazy" src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1" class="chat-example"></iframe>{{end}}
       </section>
       {{end}}
     </section>
@@ -164,15 +164,27 @@
 <body>
 <section class="integration-form">
   <strong>Пример ответа:</strong>
-  {{with .Turn}}<p>Предложение бота — {{if .State.Handoff}}передать оператору{{else}}{{range .Events}}{{if and (eq .Component "conversation-ux") (eq .Result "ok")}}{{.Reason}}{{end}}{{end}}{{end}}</p>{{end}}
+  {{if .Turn.State.Handoff}}<p><strong>Предложение бота</strong> · передать оператору</p>{{else}}{{range .Turn.Events}}{{if and (eq .Component "conversation-ux") (eq .Result "ok")}}<p><strong>Предложение бота</strong> · {{.Reason}}</p>{{end}}{{end}}{{end}}
   {{if .Error}}<p>{{.Error}}</p>{{else}}<p>{{.Turn.Reply}}</p>
   {{with .Turn.ReplyModel}}<small style="color:#64748b">{{.}} · {{$.Turn.TestTime}}</small>{{end}}
   {{end}}
-  {{with .HistoryID}}<p><a href="/pilot?id={{.}}" target="_blank" rel="noopener">История примеров</a></p>{{end}}
   {{if and .Debug .Turn.TraceID}}
-  <details><summary>Debug · {{.Turn.TraceID}}</summary>
-    {{range .Turn.Events}}<p>{{.Component}} · {{.Result}} · {{.Reason}} · {{.DurationMS}} мс{{if .Model}} · {{.Model}}{{end}}</p>{{end}}
-    {{range .Turn.Payloads}}<details><summary>Шаг {{.Event}} · запрос и ответ модели</summary><pre>{{.Request}}</pre><pre>{{.Response}}</pre></details>{{end}}
+  <details class="debug-details">
+    <summary><strong>Debug</strong></summary>
+    <p><small>Trace ID {{.Turn.TraceID}}</small></p>
+    {{range .Turn.Events}}
+    <details class="debug-details">
+      <summary><strong>{{.Component}}</strong> · {{if .HTTPStatus}}HTTP {{.HTTPStatus}}{{else}}{{.Result}}{{end}}</summary>
+      <p>{{.Reason}} · {{.DurationMS}} мс{{if .Model}} · {{.Model}}{{end}}</p>
+    </details>
+    {{end}}
+    {{range .Turn.Payloads}}
+    <details class="debug-details">
+      <summary title="Открыть запрос и ответ модели"><span aria-hidden="true">ⓘ</span> Данные модели · шаг {{.Event}}</summary>
+      <p><strong>Запрос</strong></p><pre class="pilot-payload">{{.Request}}</pre>
+      <p><strong>Ответ</strong></p><pre class="pilot-payload">{{.Response}}</pre>
+    </details>
+    {{end}}
   </details>
   {{end}}
 </section>

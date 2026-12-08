@@ -27,17 +27,17 @@
 <ol class="pilot-journal-steps">
 {{range $index, $event := .Events}}
 <li>
-  <strong>{{.Component}}</strong>{{with .Model}} · <code>{{.}}</code>{{end}}
-  <p>{{.Reason}} · {{.Result}} · {{.DurationMS}} мс{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}</p>
+  <details class="debug-details"><summary><strong>{{.Component}}</strong> · {{if .HTTPStatus}}HTTP {{.HTTPStatus}}{{else}}{{.Result}}{{end}}</summary>{{with .Model}}<p><code>{{.}}</code></p>{{end}}
+  <p>{{.Reason}} · {{.DurationMS}} мс</p>
   {{with .Tokens}}<p>{{.InputTokens}} токенов на входе · {{.OutputTokens}} на выходе{{with .Cost}} · {{.}} ₽{{end}}</p>{{end}}
   {{if .HasPayload}}
   <div class="integration-actions">
-    <button class="test-connection" type="button" data-payload="/pilot/debug?id={{$.ID}}&amp;version={{$version}}&amp;event={{$index}}" data-field="Request">Запрос в LLM</button>
-    <button class="test-connection" type="button" data-payload="/pilot/debug?id={{$.ID}}&amp;version={{$version}}&amp;event={{$index}}" data-field="Response">Ответ LLM</button>
+    <button class="test-connection" type="button" data-payload="/pilot/debug?id={{$.ID}}&amp;version={{$version}}&amp;event={{$index}}" data-field="Request" aria-label="Запрос в LLM" title="Запрос в LLM">↗</button>
+    <button class="test-connection" type="button" data-payload="/pilot/debug?id={{$.ID}}&amp;version={{$version}}&amp;event={{$index}}" data-field="Response" aria-label="Ответ LLM" title="Ответ LLM">↙</button>
   </div>
   <pre class="pilot-payload" hidden aria-live="polite"></pre>
   {{end}}
-</li>
+</details></li>
 {{end}}
 </ol>
 <p><strong>Итог</strong> {{if .DraftFailed}}Черновик не сформирован.{{else}}{{.Reply}}{{end}}</p>
