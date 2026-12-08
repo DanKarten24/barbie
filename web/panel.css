@@ -241,3 +241,6 @@ nav .settings { margin-top: auto; }
 .chat-example { width: 100%; height: 12rem; border: 0; border-top: 1px solid #e6eaf0; background: #fff; }
 .debug-details summary { cursor: pointer; }
 .debug-details + .debug-details { margin-top: 6px; }
+
+.chat-example-mode { color: #64748b; font-size: 13px; font-weight: 400; margin-bottom: 6px; }
+.chat-bubble.bot-example { background: #e8f7ed; }

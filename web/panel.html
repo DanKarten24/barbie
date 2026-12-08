@@ -163,11 +163,14 @@
 <html lang="ru"><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/panel.css"></head>
 <body>
 <section class="integration-form">
-  <strong>Пример ответа:</strong>
-  {{if .Turn.State.Handoff}}<p><strong>Предложение бота</strong> · передать оператору</p>{{else}}{{range .Turn.Events}}{{if and (eq .Component "conversation-ux") (eq .Result "ok")}}<p><strong>Предложение бота</strong> · {{.Reason}}</p>{{end}}{{end}}{{end}}
-  {{if .Error}}<p>{{.Error}}</p>{{else}}<p>{{.Turn.Reply}}</p>
-  {{with .Turn.ReplyModel}}<small style="color:#64748b">{{.}} · {{$.Turn.TestTime}}</small>{{end}}
-  {{end}}
+  <div class="chat-example-mode">Ручной режим</div>
+  <article class="chat-bubble bot-example">
+    <small>Бот</small>
+    {{with .Turn.ReplyActionLabel}}<p><strong>{{.}}</strong></p>{{end}}
+    {{if .Error}}<p>{{.Error}}</p>{{else}}<p>{{.Turn.Reply}}</p>
+    {{with .Turn.ReplyModel}}<small style="color:#64748b">{{.}} · {{$.Turn.TestTime}}</small>{{end}}
+    {{end}}
+  </article>
   {{if and .Debug .Turn.TraceID}}
   <details class="debug-details">
     <summary><strong>Debug</strong></summary>

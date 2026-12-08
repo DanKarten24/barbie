@@ -525,3 +525,32 @@ func (turn pilotTurn) TestTime() string {
 	}
 	return turn.CreatedAt.In(dialogTimeZone).Format("02.01.2006 15:04:05 МСК")
 }
+
+func (turn pilotTurn) ReplyActionLabel() string {
+	if turn.State.Handoff != nil {
+		return "Передать оператору"
+	}
+	for _, event := range turn.Events {
+		if event.Component == "conversation-ux" && event.Result == "ok" {
+			return pilotActionLabels[event.Reason]
+		}
+	}
+	return ""
+}
+
+var pilotActionLabels = map[string]string{
+	"clarify_intent":         "Уточнить запрос клиента",
+	"clarify_slot":           "Уточнить выбранное время",
+	"ask_branch":             "Уточнить филиал",
+	"ask_service":            "Уточнить услугу",
+	"ask_master":             "Уточнить мастера",
+	"ask_date":               "Уточнить дату",
+	"answer_price":           "Сообщить стоимость",
+	"offer_slots":            "Предложить свободное время",
+	"ask_confirmation":      "Запросить подтверждение записи",
+	"confirmed_in_test_only": "Зафиксировать тестовое подтверждение",
+	"no_slots":               "Предложить выбрать другую дату",
+	"master_unavailable":     "Предложить другого мастера",
+	"test_handoff":           "Передать оператору",
+	"awaiting_operator":      "Дождаться оператора",
+}
