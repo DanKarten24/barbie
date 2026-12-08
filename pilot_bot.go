@@ -104,6 +104,10 @@ type pilotEvent struct {
 	DurationMS int64
 	Result     string
 	Reason     string
+	Model      string      `json:",omitempty"`
+	HTTPStatus int         `json:",omitempty"`
+	HasPayload bool        `json:",omitempty"`
+	Tokens     *pilotUsage `json:",omitempty"`
 }
 
 type pilotTurn struct {
@@ -115,6 +119,7 @@ type pilotTurn struct {
 	State       pilotState
 	Events      []pilotEvent
 	Usage       pilotUsage
+	Payloads    []pilotPayload `json:"-"`
 }
 
 var pilotDraftClock = regexp.MustCompile(`\b(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\b`)
@@ -137,11 +142,13 @@ func draftTimesMatch(reply string, times []string) bool {
 func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, previous pilotState, message, trace string, now time.Time, detailed bool) (turn pilotTurn) {
 	started := time.Now()
 	turn = pilotTurn{TraceID: trace, Message: message, State: previous}
+	traceLog := &pilotTrace{turn: &turn, debug: detailed}
+	ctx = context.WithValue(ctx, pilotTraceContextKey{}, traceLog)
 	state := &turn.State
 	state.Version++
 	state.SpecsVersion, state.Mode = pilotSpecsVersion, "draft_only"
 	addEvent := func(component, result, reason string, started time.Time) {
-		turn.Events = append(turn.Events, pilotEvent{component, time.Since(started).Milliseconds(), result, reason})
+		turn.Events = append(turn.Events, pilotEvent{Component: component, DurationMS: time.Since(started).Milliseconds(), Result: result, Reason: reason})
 	}
 	recordUsage := func(usage pilotUsage) {
 		turn.Usage.InputTokens += usage.InputTokens

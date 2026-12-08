@@ -216,3 +216,11 @@ nav .settings { margin-top: auto; }
 .chat-day { align-self: center; }
 .older { display: block; margin: 0 auto 12px; padding: 6px 12px; color: #345376; background: transparent; border: 0; cursor: pointer; }
 .older[hidden] { display: none; }
+.pilot-turn-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.pilot-turn-header > p { margin: 0; }
+.pilot-turn-header button { padding: 6px 12px; }
+.pilot-journal { box-sizing: border-box; width: min(760px, calc(100% - 24px)); max-height: 85dvh; padding: 20px; border: 1px solid #c5ceda; border-radius: 12px; }
+.pilot-journal::backdrop { background: rgb(20 30 48 / 55%); }
+.pilot-journal-steps > li { padding: 10px 0; border-bottom: 1px solid #dee3eb; }
+.pilot-journal-steps p { margin: 4px 0; }
+.pilot-payload { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: #eef1f7; border-radius: 6px; }

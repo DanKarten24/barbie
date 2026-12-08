@@ -157,10 +157,15 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 				http.Error(w, "Проверьте настройки моделей для этой сети", http.StatusServiceUnavailable)
 				return
 			}
+			debug, err := pilotDebugEnabled(ctx, db, current.ID)
+			if err != nil {
+				http.Error(w, "Настройки Debug недоступны", 503)
+				return
+			}
 			detailed := diagnosticsEnabled(ctx, db)
 			traceCtx := context.WithValue(ctx, bookingTraceKey{}, requestID)
 			traceCtx = context.WithValue(traceCtx, diagnosticsContextKey{}, detailed)
-			turn := pilotRun(traceCtx, booking, model, state, message, requestID, time.Now(), detailed)
+			turn := pilotRun(traceCtx, booking, model, state, message, requestID, time.Now(), debug)
 			err = savePilotTurn(ctx, db, current.ID, user.Login, id, page.Source, version, turn)
 			if errors.Is(err, errPilotConflict) {
 				if existsErr := db.QueryRowContext(ctx, `
@@ -242,6 +247,19 @@ func savePilotTurn(ctx context.Context, db *sql.DB, tenantID int64, login, id, s
 	`, tenantID, login, id, turn.State.Version, turn.TraceID, raw)
 	if err != nil {
 		return err
+	}
+	if len(turn.Payloads) > 0 {
+		payloads, err := json.Marshal(turn.Payloads)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO pilot_turn_debug (tenant_id,login,conversation_id,version,payloads)
+			VALUES ($1,$2,$3,$4,$5)
+		`, tenantID, login, id, turn.State.Version, payloads)
+		if err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

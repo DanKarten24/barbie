@@ -7,16 +7,42 @@
 <h1>Тестовый диалог</h1>
 {{range .Turns}}
 <article class="integration-form">
+<header class="pilot-turn-header">
+  <p>Ход {{.State.Version}}</p>
+  <button type="button" class="test-connection" data-journal="journal-{{.TraceID}}" aria-label="Открыть журнал хода" title="Журнал хода">☰</button>
+</header>
 <p><strong>Вы</strong> {{.Message}}</p>
 {{if .DraftFailed}}<p role="status">Модель не сформировала черновик. Повторите сообщение.</p>{{else}}<p><strong>Бот</strong> {{.Reply}}</p>{{end}}
 <p>Намерение {{.Intent}} · Шаг {{.State.Step}} · Версия {{.State.Version}}</p>
-<details><summary>Состояние и проверки</summary>
+<dialog class="pilot-journal" id="journal-{{.TraceID}}" aria-labelledby="heading-{{.TraceID}}">
+<header class="pilot-turn-header">
+  <h2 id="heading-{{.TraceID}}">Журнал хода {{.State.Version}}</h2>
+  <form method="dialog"><button class="test-connection" type="submit">Закрыть</button></form>
+</header>
 <p>Trace ID <code>{{.TraceID}}</code> · Specs {{.State.SpecsVersion}} · Режим {{.State.Mode}}</p>
 <dl><dt>Филиал</dt><dd>{{.State.Branch.Name}}</dd><dt>Услуга</dt><dd>{{.State.Service.Name}}</dd><dt>Мастер</dt><dd>{{.State.Master.Name}}</dd><dt>Дата</dt><dd>{{.State.Date}}</dd><dt>Ожидание</dt><dd>{{range .State.Pending}}{{.}} {{end}}</dd><dt>Подтверждённое предложение</dt><dd>{{.State.ConfirmedOfferID}}</dd></dl>
 {{with .State.Handoff}}<p>{{.Reason}}. {{.Summary}}</p>{{end}}
 {{with .Usage}}{{if or .InputTokens .OutputTokens .Cost}}<p>Токены {{.InputTokens}} на входе, {{.OutputTokens}} на выходе{{with .Cost}} · стоимость {{.}} ₽{{end}}</p>{{end}}{{end}}
-<ul>{{range .Events}}<li>{{.Component}} · {{.Result}} · {{.Reason}} · {{.DurationMS}} мс</li>{{end}}</ul>
-</details>
+{{$version := .State.Version}}
+<ol class="pilot-journal-steps">
+{{range $index, $event := .Events}}
+<li>
+  <strong>{{.Component}}</strong>{{with .Model}} · <code>{{.}}</code>{{end}}
+  <p>{{.Reason}} · {{.Result}} · {{.DurationMS}} мс{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}</p>
+  {{with .Tokens}}<p>{{.InputTokens}} токенов на входе · {{.OutputTokens}} на выходе{{with .Cost}} · {{.}} ₽{{end}}</p>{{end}}
+  {{if .HasPayload}}
+  <div class="integration-actions">
+    <button class="test-connection" type="button" data-payload="/pilot/debug?id={{$.ID}}&amp;version={{$version}}&amp;event={{$index}}" data-field="Request">Запрос в LLM</button>
+    <button class="test-connection" type="button" data-payload="/pilot/debug?id={{$.ID}}&amp;version={{$version}}&amp;event={{$index}}" data-field="Response">Ответ LLM</button>
+  </div>
+  <pre class="pilot-payload" hidden aria-live="polite"></pre>
+  {{end}}
+</li>
+{{end}}
+</ol>
+<p><strong>Итог</strong> {{if .DraftFailed}}Черновик не сформирован.{{else}}{{.Reply}}{{end}}</p>
+<p><strong>Следующий шаг</strong> {{if .State.Step}}{{.State.Step}}{{else}}Ожидание сообщения{{end}}</p>
+</dialog>
 </article>
 {{end}}
 <form class="integration-form" method="post" action="/pilot">
@@ -29,5 +55,25 @@
 <button type="submit">Получить черновик ответа</button>
 </form>
 </main>
+<script>
+for (const button of document.querySelectorAll("[data-journal]")) {
+  button.addEventListener("click", () => document.getElementById(button.dataset.journal).showModal());
+}
+for (const button of document.querySelectorAll("[data-payload]")) {
+  button.addEventListener("click", async () => {
+    const target = button.closest("li").querySelector("pre");
+    target.hidden = false;
+    target.textContent = "Загрузка…";
+    try {
+      const response = await fetch(button.dataset.payload, {cache: "no-store"});
+      if (!response.ok) throw new Error();
+      const payload = await response.json();
+      target.textContent = payload[button.dataset.field] || "Текст отсутствует.";
+    } catch {
+      target.textContent = "Данные недоступны или истёк срок хранения.";
+    }
+  });
+}
+</script>
 </body></html>
 

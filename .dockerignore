@@ -29,5 +29,6 @@
 !pilot_bot.go
 !diagnostics.go
 !pilot_llm.go
+!pilot_debug.go
 !web/icons/
 !web/icons/*.svg

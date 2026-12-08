@@ -48,6 +48,11 @@ func (s credentialStore) renderSettings(w http.ResponseWriter, r *http.Request, 
 	}
 	model.KeyConfigured = configured[polzaToken]
 	page.LLM = model
+	page.PilotDebug, err = pilotDebugEnabled(r.Context(), s.db, current.ID)
+	if err != nil {
+		http.Error(w, "Настройки Debug недоступны", http.StatusServiceUnavailable)
+		return
+	}
 	forms := integrationForms()
 	for i := range forms {
 		for j := range forms[i].Fields {

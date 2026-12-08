@@ -43,6 +43,9 @@ var llmSettingsMigration string
 //go:embed migrations/012_require_llm_provider.sql
 var requireLLMProviderMigration string
 
+//go:embed migrations/013_pilot_debug.sql
+var pilotDebugMigration string
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -56,7 +59,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY)"); err != nil {
 		return err
 	}
-	for index, migration := range []string{tenantsMigration, panelMigration, credentialsMigration, messagingMigration, incomingMessagesMigration, dialogProfilesMigration, messagesMigration, yclientsBranchesMigration, pilotDialogsMigration, diagnosticsMigration, llmSettingsMigration, requireLLMProviderMigration} {
+	for index, migration := range []string{tenantsMigration, panelMigration, credentialsMigration, messagingMigration, incomingMessagesMigration, dialogProfilesMigration, messagesMigration, yclientsBranchesMigration, pilotDialogsMigration, diagnosticsMigration, llmSettingsMigration, requireLLMProviderMigration, pilotDebugMigration} {
 		version := index + 1
 		var applied bool
 		err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)", version).Scan(&applied)

@@ -74,3 +74,29 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		}
 	}
 }
+func TestPilotTracePayloadsRequireDebugAndMaskContacts(t *testing.T) {
+	for _, debug := range []bool{false, true} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []any{map[string]any{"message": map[string]string{"content": `{"Text":"dev@example.test secret-test-key"}`}}},
+			})
+		}))
+		turn := pilotTurn{}
+		ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: &turn, debug: debug})
+		model := polzaModel{config: pilotModelConfig{Router: "test/model"}, token: "secret-test-key", endpoint: server.URL, client: server.Client()}
+		_, _, err := model.Draft(ctx, pilotDraftInput{Action: "clarify_intent"})
+		server.Close()
+		if err != nil || len(turn.Events) != 1 || turn.Events[0].Model != "test/model" || turn.Events[0].HTTPStatus != 200 {
+			t.Fatalf("unexpected basic trace: %+v, %v", turn.Events, err)
+		}
+		if (len(turn.Payloads) > 0) != debug || turn.Events[0].HasPayload != debug {
+			t.Fatalf("payload capture mismatch, Debug=%v", debug)
+		}
+		if debug {
+			p := turn.Payloads[0]
+			if !strings.Contains(p.Request, "clarify_intent") || !strings.Contains(p.Response, "[email]") || strings.Contains(p.Response, "secret-test-key") {
+				t.Fatal("request or response trace is missing or unredacted")
+			}
+		}
+	}
+}

@@ -49,6 +49,16 @@ func (b yclientsBooking) request(ctx context.Context, operation, path string, q 
 			fields = append(fields, "requires_user_token", privileged, "result_count", total)
 		}
 		slog.InfoContext(ctx, "yclients read", fields...)
+		if journal, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace); journal != nil {
+			result := "ok"
+			if err != nil {
+				result = err.Error()
+			}
+			journal.append(pilotEvent{
+				Component: "YCLIENTS", Reason: operation, Result: result, HTTPStatus: status,
+				DurationMS: time.Since(started).Milliseconds(),
+			}, "", "")
+		}
 	}()
 	partner, err := b.token(ctx, yclientsPartner)
 	if err != nil {

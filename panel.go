@@ -27,6 +27,7 @@ type panelPage struct {
 	Login             string
 	Admin             bool
 	ManageDiagnostics bool
+	PilotDebug        bool
 	LLM               pilotModelConfig
 	PolzaBalance      string
 	Settings          bool
@@ -77,12 +78,14 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	bookingCheck := requireAccount(db, domain, true, true, showBookingCheck(credentials))
 	mux.Handle("GET /pilot", pilot)
 	mux.Handle("POST /pilot", pilot)
+	mux.Handle("GET /pilot/debug", requireAccount(db, domain, false, true, showPilotPayload(db)))
 	mux.Handle("GET /booking-check", bookingCheck)
 	mux.Handle("POST /booking-check", bookingCheck)
 	diagnostics := requireAccount(db, domain, true, true, showDiagnostics(db))
 	mux.Handle("GET /diagnostics", diagnostics)
 	mux.Handle("POST /diagnostics", diagnostics)
 	mux.Handle("GET /settings", requireAccount(db, domain, true, true, credentials.showSettings))
+	mux.Handle("POST /settings/debug", requireAccount(db, domain, true, true, savePilotDebugSetting(db)))
 	mux.Handle("POST /settings/llm", requireAccount(db, domain, true, true, credentials.saveLLMSettings))
 	mux.Handle("POST /settings/{provider}", requireAccount(db, domain, true, true, credentials.saveSettings))
 	mux.Handle("POST /settings/{provider}/test", requireAccount(db, domain, true, true,

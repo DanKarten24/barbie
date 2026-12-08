@@ -1,0 +1,142 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+type pilotTraceContextKey struct{}
+
+type pilotPayload struct {
+	Event    int
+	Request  string
+	Response string
+}
+
+type pilotTrace struct {
+	turn  *pilotTurn
+	debug bool
+}
+
+func pilotDebugEnabled(ctx context.Context, db *sql.DB, tenantID int64) (bool, error) {
+	var enabled bool
+	err := db.QueryRowContext(ctx, "SELECT enabled FROM tenant_debug_settings WHERE tenant_id=$1", tenantID).Scan(&enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return enabled, err
+}
+
+func savePilotDebugSetting(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, account) {
+	return func(w http.ResponseWriter, r *http.Request, current tenant, user account) {
+		r.Body = http.MaxBytesReader(w, r.Body, 1024)
+		if r.ParseForm() != nil {
+			http.Error(w, "Некорректная форма", 400)
+			return
+		}
+		value := r.PostForm.Get("enabled")
+		if value != "1" && value != "0" {
+			http.Error(w, "Выберите режим Debug", 400)
+			return
+		}
+		_, err := db.ExecContext(r.Context(), `
+			INSERT INTO tenant_debug_settings(tenant_id,enabled,changed_by) VALUES ($1,$2,$3)
+			ON CONFLICT (tenant_id) DO UPDATE SET enabled=EXCLUDED.enabled,changed_by=EXCLUDED.changed_by,changed_at=now()
+		`, current.ID, value == "1", user.Login)
+		if err != nil {
+			http.Error(w, "Настройка Debug недоступна", 503)
+			return
+		}
+		slog.InfoContext(r.Context(), "pilot debug setting changed", "tenant_id", current.ID, "enabled", value == "1")
+		http.Redirect(w, r, "/settings?saved=1#debug", http.StatusSeeOther)
+	}
+}
+
+func (t *pilotTrace) append(event pilotEvent, request, response string) {
+	index := len(t.turn.Events)
+	event.HasPayload = t.debug && (request != "" || response != "")
+	t.turn.Events = append(t.turn.Events, event)
+	if event.HasPayload {
+		t.turn.Payloads = append(t.turn.Payloads, pilotPayload{index, limitDebugText(request), limitDebugText(response)})
+	}
+}
+
+func redactModelDebug(value, token string) string {
+	if token != "" {
+		value = strings.ReplaceAll(value, token, "[redacted]")
+	}
+	return modelText(value)
+}
+
+func showPilotPayload(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, account) {
+	return func(w http.ResponseWriter, r *http.Request, current tenant, user account) {
+		id := r.URL.Query().Get("id")
+		version, versionErr := strconv.ParseInt(r.URL.Query().Get("version"), 10, 64)
+		index, indexErr := strconv.Atoi(r.URL.Query().Get("event"))
+		if !validPilotID(id) || versionErr != nil || version < 1 || indexErr != nil || index < 0 {
+			http.NotFound(w, r)
+			return
+		}
+		var raw []byte
+		err := db.QueryRowContext(r.Context(), `
+			SELECT payloads FROM pilot_turn_debug
+			WHERE tenant_id=$1 AND login=$2 AND conversation_id=$3 AND version=$4 AND expires_at>now()
+		`, current.ID, user.Login, id, version).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		var payloads []pilotPayload
+		if err != nil || json.Unmarshal(raw, &payloads) != nil {
+			http.Error(w, "Данные Debug недоступны", 503)
+			return
+		}
+		for _, payload := range payloads {
+			if payload.Event == index {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Cache-Control", "no-store")
+				_ = json.NewEncoder(w).Encode(payload)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}
+}
+
+func limitDebugText(value string) string {
+	const limit = 128 << 10
+	if len(value) <= limit {
+		return value
+	}
+	end := limit
+	for !utf8.RuneStart(value[end]) {
+		end--
+	}
+	return value[:end] + "\n[сокращено]"
+}
+
+func runPilotDebugCleanup(ctx context.Context, db *sql.DB) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, err := db.ExecContext(queryCtx, "DELETE FROM pilot_turn_debug WHERE expires_at <= now()")
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			slog.WarnContext(ctx, "pilot debug cleanup failed")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
