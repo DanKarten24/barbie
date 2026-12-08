@@ -69,3 +69,15 @@ func TestUmnicoHistoryRequests(t *testing.T) {
 		t.Fatalf("requests = %q, want %q", requests, want)
 	}
 }
+
+func TestLabelDialogSendersUsesStudioForReplies(t *testing.T) {
+	messages := []dialogMessage{
+		{Sender: "akosterev"},
+		{Sender: "akosterev", Outgoing: true},
+		{Outgoing: true},
+	}
+	labelDialogSenders(messages, "Barbie Studio")
+	if messages[0].Sender != "akosterev" || messages[1].Sender != "Barbie Studio" || messages[2].Sender != "Barbie Studio" {
+		t.Fatalf("unexpected sender labels: %+v", messages)
+	}
+}

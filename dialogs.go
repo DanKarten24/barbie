@@ -53,7 +53,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 				http.NotFound(w, r)
 				return
 			}
-			serveHistory(w, r, db, credentials, current.ID, key)
+			serveHistory(w, r, db, credentials, current, key)
 			return
 		}
 		if key.ConversationID != "" && r.URL.Query().Has("preview") {
@@ -93,6 +93,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 				http.Error(w, "Диалог недоступен", http.StatusServiceUnavailable)
 				return
 			}
+			labelDialogSenders(page.Messages, current.Name)
 		}
 		renderPanel(w, "panel.html", http.StatusOK, page)
 	}
@@ -226,7 +227,15 @@ type historyPage struct {
 	Next     string
 }
 
-func serveHistory(w http.ResponseWriter, r *http.Request, db *sql.DB, credentials credentialStore, tenantID int64, key dialogKey) {
+func labelDialogSenders(messages []dialogMessage, studioName string) {
+	for index := range messages {
+		if messages[index].Outgoing {
+			messages[index].Sender = studioName
+		}
+	}
+}
+
+func serveHistory(w http.ResponseWriter, r *http.Request, db *sql.DB, credentials credentialStore, current tenant, key dialogKey) {
 	q := r.URL.Query()
 	var page historyPage
 	var err error
@@ -246,7 +255,7 @@ func serveHistory(w http.ResponseWriter, r *http.Request, db *sql.DB, credential
 				return
 			}
 		}
-		page.Messages, err = loadDialogMessages(r.Context(), db, tenantID, key, before, after)
+		page.Messages, err = loadDialogMessages(r.Context(), db, current.ID, key, before, after)
 		if len(page.Messages) == 20 {
 			page.Next = page.Messages[0].Local
 			if after > 0 {
@@ -254,7 +263,7 @@ func serveHistory(w http.ResponseWriter, r *http.Request, db *sql.DB, credential
 			}
 		}
 	} else {
-		page, err = readProviderHistory(r.Context(), credentials, tenantID, key, q.Get("source"), q.Get("cursor"))
+		page, err = readProviderHistory(r.Context(), credentials, current.ID, key, q.Get("source"), q.Get("cursor"))
 	}
 	if err != nil {
 		http.Error(w, "history unavailable", 502)
@@ -262,6 +271,7 @@ func serveHistory(w http.ResponseWriter, r *http.Request, db *sql.DB, credential
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, no-store")
+	labelDialogSenders(page.Messages, current.Name)
 	json.NewEncoder(w).Encode(page)
 }
 
