@@ -262,3 +262,6 @@ nav .settings { margin-top: auto; }
 
 .preview-page { margin: 0; background: #fff; }
 .preview-panel.integration-form { margin: 0; border: 0; border-radius: 0; background: #fff; }
+
+.preview-resize { position: absolute; z-index: 1; inset: 0 0 auto; height: 8px; cursor: ns-resize; touch-action: none; }
+.preview-resize::after { content: ""; display: block; width: 32px; height: 3px; margin: 2px auto 0; border-radius: 2px; background: #94a3b8; }

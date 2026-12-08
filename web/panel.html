@@ -122,8 +122,57 @@
             {{end}}
           </div>
         </div>
-        {{if $.ShowDialogPreview}}<div class="chat-preview-dock"><div id="preview-loading" class="preview-loading" role="status" aria-label="Генерация ответа"><span aria-hidden="true"></span></div>
-        <iframe onload="document.getElementById('preview-loading').hidden = true" title="Пример ответа" src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1" class="chat-example"></iframe></div>{{end}}
+        {{if $.ShowDialogPreview}}<div class="chat-preview-dock"><div class="preview-resize" role="separator" aria-label="Высота панели бота" aria-orientation="horizontal" tabindex="0"></div><div id="preview-loading" class="preview-loading" role="status" aria-label="Генерация ответа"><span aria-hidden="true"></span></div>
+        <iframe onload="document.getElementById('preview-loading').hidden = true" title="Пример ответа" src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1" class="chat-example"></iframe></div>
+        <script>
+          (() => {
+            const handle = document.querySelector(".preview-resize");
+            const dock = handle.parentElement;
+            const key = "barbie_preview_height";
+            const saved = document.cookie.match(/(?:^|;\s*)barbie_preview_height=(\d+)(?:;|$)/);
+            let preferred = saved ? Number(saved[1]) : dock.offsetHeight;
+            let drag;
+            const apply = () => {
+              const max = Math.floor(window.innerHeight / 2);
+              const min = Math.min(96, max);
+              const height = Math.min(max, Math.max(min, preferred));
+              dock.style.height = height + "px";
+              handle.setAttribute("aria-valuemin", min);
+              handle.setAttribute("aria-valuemax", max);
+              handle.setAttribute("aria-valuenow", height);
+            };
+            const save = () => {
+              preferred = dock.clientHeight;
+              document.cookie = key + "=" + preferred + "; Path=/; Max-Age=31536000; SameSite=Lax" +
+                (location.protocol === "https:" ? "; Secure" : "");
+            };
+            handle.addEventListener("pointerdown", event => {
+              if (event.button !== 0 || drag) return;
+              handle.setPointerCapture(event.pointerId);
+              drag = { id: event.pointerId, y: event.clientY, height: dock.clientHeight };
+            });
+            handle.addEventListener("pointermove", event => {
+              if (drag?.id !== event.pointerId) return;
+              preferred = drag.height + drag.y - event.clientY;
+              apply();
+            });
+            handle.addEventListener("lostpointercapture", event => {
+              if (drag?.id !== event.pointerId) return;
+              drag = undefined;
+              save();
+            });
+            handle.addEventListener("keydown", event => {
+              if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+              event.preventDefault();
+              preferred = dock.clientHeight + (event.key === "ArrowUp" ? 16 : -16);
+              apply();
+              save();
+            });
+            window.addEventListener("resize", apply);
+            apply();
+          })();
+        </script>
+        {{end}}
       </section>
       {{end}}
     </section>
