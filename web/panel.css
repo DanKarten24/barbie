@@ -245,11 +245,8 @@ nav .settings { margin-top: auto; }
 .chat-example-mode { color: #64748b; font-size: 13px; font-weight: 400; margin-bottom: 6px; }
 .chat-bubble.bot-example { background: #e8f7ed; }
 
-.bot-example-heading { color: #64748b; font-size: 12px; text-align: right; margin-bottom: 4px; }
 .bot-example-model { display: inline-block; font-size: 12px; color: #64748b; }
-.bot-example-model summary { cursor: pointer; }
-.bot-example-model small { display: block; width: max-content; margin-top: 3px; padding: 4px 8px; border-radius: 4px; background: #334155; color: #fff; }
 
-.chat-example-mode { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.chat-example-mode { display: flex; justify-content: flex-start; align-items: center; gap: 8px; }
 .preview-debug-button { border: 0; border-radius: 4px; background: transparent; color: #475569; font-size: 19px; line-height: 1; padding: 4px 8px; cursor: pointer; }
 .preview-debug-button:hover, .preview-debug-button:focus-visible { background: #e2e8f0; }
