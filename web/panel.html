@@ -80,13 +80,21 @@
         <h2>Модели компонентов</h2>
         <input type="hidden" name="provider" value="{{.LLM.Provider}}">
         <label for="llm-router">Маршрутизация (Router)</label>
-        <input id="llm-router" name="router" value="{{.LLM.Router}}" maxlength="160" spellcheck="false" required>
+        <div class="model-field"><input id="llm-router" name="router" value="{{.LLM.Router}}" maxlength="160" spellcheck="false" required>
+          {{with .LLM.Router}}{{if not $.ModelCatalog}}<span aria-label="Каталог недоступен" title="Каталог Polza.ai недоступен">—</span>{{else if index $.ModelCatalog .}}<span class="model-found" aria-label="Модель найдена" title="Модель найдена в каталоге Polza.ai">✓</span>{{else}}<span class="model-missing" aria-label="Модель не найдена" title="Модель не найдена в каталоге Polza.ai">✕</span>{{end}}{{end}}
+        </div>
         <label for="llm-extraction">Нормализация данных</label>
-        <input id="llm-extraction" name="extraction" value="{{.LLM.Extraction}}" maxlength="160" spellcheck="false">
+        <div class="model-field"><input id="llm-extraction" name="extraction" value="{{.LLM.Extraction}}" maxlength="160" spellcheck="false">
+          {{with .LLM.Extraction}}{{if not $.ModelCatalog}}<span aria-label="Каталог недоступен" title="Каталог Polza.ai недоступен">—</span>{{else if index $.ModelCatalog .}}<span class="model-found" aria-label="Модель найдена" title="Модель найдена в каталоге Polza.ai">✓</span>{{else}}<span class="model-missing" aria-label="Модель не найдена" title="Модель не найдена в каталоге Polza.ai">✕</span>{{end}}{{end}}
+        </div>
         <label for="llm-orchestrator">Управление сценарием (Orchestrator)</label>
-        <input id="llm-orchestrator" name="orchestrator" value="{{.LLM.Orchestrator}}" maxlength="160" spellcheck="false">
+        <div class="model-field"><input id="llm-orchestrator" name="orchestrator" value="{{.LLM.Orchestrator}}" maxlength="160" spellcheck="false">
+          {{with .LLM.Orchestrator}}{{if not $.ModelCatalog}}<span aria-label="Каталог недоступен" title="Каталог Polza.ai недоступен">—</span>{{else if index $.ModelCatalog .}}<span class="model-found" aria-label="Модель найдена" title="Модель найдена в каталоге Polza.ai">✓</span>{{else}}<span class="model-missing" aria-label="Модель не найдена" title="Модель не найдена в каталоге Polza.ai">✕</span>{{end}}{{end}}
+        </div>
         <label for="llm-ux">Формулировка ответов (Conversation UX)</label>
-        <input id="llm-ux" name="ux" value="{{.LLM.UX}}" maxlength="160" spellcheck="false">
+        <div class="model-field"><input id="llm-ux" name="ux" value="{{.LLM.UX}}" maxlength="160" spellcheck="false">
+          {{with .LLM.UX}}{{if not $.ModelCatalog}}<span aria-label="Каталог недоступен" title="Каталог Polza.ai недоступен">—</span>{{else if index $.ModelCatalog .}}<span class="model-found" aria-label="Модель найдена" title="Модель найдена в каталоге Polza.ai">✓</span>{{else}}<span class="model-missing" aria-label="Модель не найдена" title="Модель не найдена в каталоге Polza.ai">✕</span>{{end}}{{end}}
+        </div>
         <div class="integration-actions"><button class="submit" type="submit">Сохранить</button></div>
       </form>
     </section>

@@ -79,6 +79,9 @@ func (s credentialStore) showSettings(w http.ResponseWriter, r *http.Request, cu
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		page.PolzaBalance = "недоступен"
 	}
+	catalogCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	page.ModelCatalog = readPolzaModelCatalog(catalogCtx, providerHTTPClient())
 	s.renderSettings(w, r, current, user, http.StatusOK, page)
 }
 

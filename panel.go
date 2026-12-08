@@ -30,6 +30,7 @@ type panelPage struct {
 	PilotDebug        bool
 	LLM               pilotModelConfig
 	PolzaBalance      string
+ ModelCatalog map[string]bool
 	Settings          bool
 	Error             string
 	Saved             bool

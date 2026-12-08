@@ -333,3 +333,29 @@ func (m polzaModel) complete(ctx context.Context, component, model, instruction 
 	}
 	return usage, nil
 }
+
+func readPolzaModelCatalog(ctx context.Context, client *http.Client) map[string]bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://polza.ai/api/v1/models", nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	var catalog struct {
+		Data []struct{ ID string }
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&catalog); err != nil || len(catalog.Data) == 0 {
+		return nil
+	}
+	models := make(map[string]bool, len(catalog.Data))
+	for _, model := range catalog.Data {
+		models[model.ID] = true
+	}
+	return models
+}
