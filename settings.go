@@ -77,11 +77,13 @@ func (s credentialStore) showSettings(w http.ResponseWriter, r *http.Request, cu
 		page.PolzaBalance, err = readPolzaBalance(ctx, providerHTTPClient(), token)
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		page.PolzaBalance = "недоступен"
+		recordAlert(s.db,current.ID,"Polza.ai","Не удалось получить баланс")
+page.PolzaBalance = "недоступен"
 	}
 	catalogCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	page.ModelCatalog = readPolzaModelCatalog(catalogCtx, providerHTTPClient())
+if page.ModelCatalog==nil {recordAlert(s.db,current.ID,"Polza.ai","Недоступен каталог моделей")}
 	s.renderSettings(w, r, current, user, http.StatusOK, page)
 }
 

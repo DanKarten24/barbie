@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+"strconv"
 	"strings"
 	"time"
 )
@@ -255,10 +256,25 @@ When DiscussPrice is true, give the supplied range or fixed price in rubles. If 
 }
 
 func (m polzaModel) complete(ctx context.Context, component, model, instruction string, input, dest any) (usage pilotUsage, err error) {
-	started := time.Now()
-	trace, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace)
-	event := pilotEvent{Component: component, Model: model, Reason: "Polza.ai · chat/completions"}
-	var requestText, responseText string
+	for n:=0;n<3;n++ {
+ if ctx.Err()!=nil{return usage,ctx.Err()}
+ attempt,cancel:=context.WithTimeout(ctx,10*time.Second)
+ delay:=time.Second<<n
+ retry:=false
+ usage,err=m.completeAttempt(attempt,component,model,instruction,input,dest,&retry,&delay,n+1)
+ cancel()
+ if err==nil || !retry || n==2{return usage,err}
+ if deadline,ok:=ctx.Deadline();ok && time.Until(deadline)<=delay{return usage,err}
+ select{case <-ctx.Done():return usage,ctx.Err();case <-time.After(delay):}
+}
+return usage,err
+}
+
+func (m polzaModel) completeAttempt(ctx context.Context,component,model,instruction string,input,dest any,retry *bool,delay *time.Duration,number int)(usage pilotUsage,err error){
+ started := time.Now()
+ trace, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace)
+ event := pilotEvent{Attempt:number,Component: component, Model: model, Reason: "Polza.ai · chat/completions"}
+var requestText, responseText string
 	if trace != nil {
 		defer func() {
 			event.DurationMS = time.Since(started).Milliseconds()
@@ -295,15 +311,21 @@ func (m polzaModel) complete(ctx context.Context, component, model, instruction 
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := m.client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
+		*retry=true
+if ctx.Err() != nil {
 			return usage, ctx.Err()
 		}
-		return usage, errors.New("LLM provider unavailable")
+		if errors.Is(err,context.DeadlineExceeded){return usage,context.DeadlineExceeded}
+return usage, errors.New("LLM provider unavailable")
 	}
 	defer resp.Body.Close()
 	event.HTTPStatus = resp.StatusCode
 	if resp.StatusCode != http.StatusOK {
-		return usage, fmt.Errorf("LLM provider HTTP %d", resp.StatusCode)
+		code:=resp.StatusCode
+*retry=code==408 || code==429 || code>=500
+v:=resp.Header.Get("Retry-After")
+if seconds,x:=strconv.ParseUint(v,10,32);x==nil {*delay=max(*delay,time.Duration(seconds)*time.Second)} else if until,x:=http.ParseTime(v);x==nil {*delay=max(*delay,time.Until(until))}
+return usage, fmt.Errorf("LLM provider HTTP %d", resp.StatusCode)
 	}
 	var reply struct {
 		Choices []struct {
@@ -317,7 +339,10 @@ func (m polzaModel) complete(ctx context.Context, component, model, instruction 
 		}
 	}
 	if err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&reply); err != nil {
-		return usage, errors.New("LLM provider response invalid")
+		var timed interface{Timeout() bool}
+*retry=errors.Is(err,io.ErrUnexpectedEOF)||errors.Is(err,io.EOF)||(errors.As(err,&timed)&&timed.Timeout())
+if ctx.Err()!=nil{return usage,ctx.Err()}
+return usage, errors.New("LLM provider response invalid")
 	}
 	usage = pilotUsage{reply.Usage.Prompt, reply.Usage.Completion, reply.Usage.Cost}
 	if trace != nil && trace.debug && len(reply.Choices) > 0 {

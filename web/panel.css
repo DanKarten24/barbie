@@ -265,3 +265,9 @@ nav .settings { margin-top: auto; }
 
 .preview-resize { position: absolute; z-index: 1; inset: 0 0 auto; height: 8px; cursor: ns-resize; touch-action: none; }
 .preview-resize::after { content: ""; display: block; width: 32px; height: 3px; margin: 2px auto 0; border-radius: 2px; background: #94a3b8; }
+
+.alerts { padding: 20px; overflow: auto; height: 100%; }
+.alerts table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.alerts th, .alerts td { text-align: left; vertical-align: top; padding: 12px; border-bottom: 1px solid #dfe5ec; }
+.alerts th { background: #f5f7fa; }
+.alerts code { font-size: 12px; overflow-wrap: anywhere; }

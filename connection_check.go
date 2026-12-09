@@ -130,6 +130,7 @@ func (s credentialStore) testConnection(umnico messagingFactory, client *http.Cl
 		default:
 			page.ConnectionMessage = "Не удалось проверить подключение. Повторите попытку позже"
 		}
-		s.renderSettings(w, r, current, user, http.StatusOK, page)
+		if !page.ConnectionOK {recordAlert(s.db,current.ID,page.CheckedProvider,page.ConnectionMessage)}
+s.renderSettings(w, r, current, user, http.StatusOK, page)
 	}
 }

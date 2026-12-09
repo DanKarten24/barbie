@@ -392,7 +392,8 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		Debug bool
 	}{}
 	defer func() {
-		_ = panelTemplates.ExecuteTemplate(w, "dialog-preview", page)
+		if page.Error!="" {recordAlert(db,current.ID,"Предпросмотр",page.Error)}
+_ = panelTemplates.ExecuteTemplate(w, "dialog-preview", page)
 	}()
 	messages, err := loadDialogMessages(ctx, db, current.ID, key, 0, 0)
 	if err != nil {

@@ -24,6 +24,9 @@ var panelTemplates = template.Must(template.ParseFS(panelFiles, "web/*.html"))
 const passwordCost = 12
 
 type panelPage struct {
+ Alerts bool
+ Rows []alertRow
+ Next int
 	Login             string
 	Admin             bool
 	ManageDiagnostics bool
@@ -86,7 +89,8 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	diagnostics := requireAccount(db, domain, true, true, showDiagnostics(db))
 	mux.Handle("GET /diagnostics", diagnostics)
 	mux.Handle("POST /diagnostics", diagnostics)
-	mux.Handle("GET /settings", requireAccount(db, domain, true, true, credentials.showSettings))
+	mux.Handle("GET /alerts",requireAccount(db,domain,true,true,showAlerts(db)))
+mux.Handle("GET /settings", requireAccount(db, domain, true, true, credentials.showSettings))
 	mux.Handle("POST /settings/debug", requireAccount(db, domain, true, true, savePilotDebugSetting(db)))
 	mux.Handle("POST /settings/llm", requireAccount(db, domain, true, true, credentials.saveLLMSettings))
 	mux.Handle("POST /settings/{provider}", requireAccount(db, domain, true, true, credentials.saveSettings))

@@ -32,3 +32,4 @@
 !pilot_debug.go
 !web/icons/
 !web/icons/*.svg
+!alerts.go

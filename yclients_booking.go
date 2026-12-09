@@ -58,6 +58,7 @@ func (b yclientsBooking) request(ctx context.Context, operation, path string, q 
 				Component: "YCLIENTS", Reason: operation, Result: result, HTTPStatus: status,
 				DurationMS: time.Since(started).Milliseconds(),
 			}, "", "")
+} else if err!=nil && b.store.db!=nil {recordAlert(b.store.db,b.tenantID,"YCLIENTS",operation+" · "+err.Error())
 		}
 	}()
 	partner, err := b.token(ctx, yclientsPartner)

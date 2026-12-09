@@ -50,7 +50,7 @@ func runDialogProfiles(ctx context.Context, db *sql.DB, credentials credentialSt
 	}
 }
 
-func refreshDialogProfile(ctx context.Context, db *sql.DB, credentials credentialStore, client *http.Client) error {
+func refreshDialogProfile(ctx context.Context, db *sql.DB, credentials credentialStore, client *http.Client) (failure error) {
 	var job dialogProfileJob
 	// Claim an eligible profile before calling the external API, so multiple workers cannot refresh it together.
 	err := db.QueryRowContext(ctx, `
@@ -70,7 +70,8 @@ func refreshDialogProfile(ctx context.Context, db *sql.DB, credentials credentia
 	if err != nil {
 		return err
 	}
-	token, err := credentials.load(ctx, job.tenantID, umnicoToken)
+	defer func(){if failure!=nil {recordAlert(db,job.tenantID,"Umnico","Не удалось обновить профиль диалога")}}()
+token, err := credentials.load(ctx, job.tenantID, umnicoToken)
 	if err != nil {
 		return err
 	}

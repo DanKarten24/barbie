@@ -73,7 +73,7 @@ func withTenant(db *sql.DB, domain string, next func(http.ResponseWriter, *http.
 			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		next(w, r, current)
+		watchTenant(db,current.ID,w,r,func(out http.ResponseWriter){next(out,r,current)})
 	}
 }
 

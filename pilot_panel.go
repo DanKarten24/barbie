@@ -209,7 +209,16 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 
 var errPilotConflict = errors.New("pilot state version conflict")
 
-func savePilotTurn(ctx context.Context, db *sql.DB, tenantID int64, login, id, source string, expected int64, turn pilotTurn) error {
+func savePilotTurn(ctx context.Context, db *sql.DB, tenantID int64, login, id, source string, expected int64, turn pilotTurn) (failure error) {
+ // Preserve diagnostic failures even when a cancelled or conflicting turn cannot be saved.
+ defer func(){
+  if failure==nil{return}
+  for _,event:=range turn.Events{
+   if event.Result=="error" || ((event.Model!="" || event.Component=="YCLIENTS" || event.Tokens!=nil) && event.Result!="ok"){
+    recordAlert(db,tenantID,event.Component,event.Result+" · "+event.Reason+" · Trace ID "+turn.TraceID)
+   }
+  }
+ }()
 	state, err := json.Marshal(turn.State)
 	if err != nil {
 		return err
