@@ -5,8 +5,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -95,6 +97,52 @@ func TestInterruptedAdvisorStopsTurn(t *testing.T) {
 	for _, e := range turn.Events {
 		if e.Component == "service-catalog-read" || e.Component == "conversation-ux" || e.Component == "handoff" || e.Component == "orchestrator-model" {
 			t.Fatalf("cascade: %+v", e)
+		}
+	}
+}
+
+type attemptTransport func(*http.Request) (*http.Response, error)
+
+func (f attemptTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func TestTenAttemptsAndMinuteCap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		calls := 0
+		m := polzaModel{endpoint: "https://example.invalid", client: &http.Client{Transport: attemptTransport(func(*http.Request) (*http.Response, error) {
+			calls++
+			return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
+		})}}
+		turn := &pilotTurn{}
+		ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: turn})
+		_, err := m.complete(ctx, "Router", "test", "", nil, &struct{}{})
+		if err == nil || calls != 10 || time.Since(start) != 243*time.Second || len(turn.Events) != 10 {
+			t.Fatalf("calls=%d delay=%s err=%v", calls, time.Since(start), err)
+		}
+		for i, e := range turn.Events {
+			if e.Exhausted != (i == 9) {
+				t.Fatal("incorrect escalation")
+			}
+		}
+	})
+}
+
+func TestImportantLinkAndLogGroup(t *testing.T) {
+	row := alertRow{ID: 42, Trace: "abc", Selected: true, Unread: true, Important: true}
+	for _, tc := range []struct {
+		page panelPage
+		want []string
+	}{
+		{panelPage{Admin: true, Alerts: true, Rows: []alertRow{row}}, []string{"/logs?id=42#log-42", "data-alert=\"42\"", "alarm-dot"}},
+		{panelPage{Admin: true, Logs: true, SingleLog: true, Groups: []logGroup{{Trace: "abc", Rows: []alertRow{row}}}}, []string{"log-selected", "id=\"log-42\"", "<code>abc</code>"}},
+	} {
+		w := httptest.NewRecorder()
+		if err := panelTemplates.ExecuteTemplate(w, "panel.html", tc.page); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(w.Body.String(), want) {
+				t.Errorf("missing %s", want)
+			}
 		}
 	}
 }

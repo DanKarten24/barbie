@@ -145,13 +145,17 @@ func (s credentialStore) pilotModel(ctx context.Context, tenantID int64) (pilotM
 		if config.Extraction == "" {
 			config.Extraction = config.Router
 		}
-		return polzaModel{config: config, token: token, endpoint: polzaChatURL, client: providerHTTPClient()}, nil
+		return polzaModel{db: s.db, tenantID: tenantID, config: config, token: token, endpoint: polzaChatURL, client: providerHTTPClient()}, nil
 	default:
 		return nil, errors.New("unsupported LLM provider")
 	}
 }
 
+const maxModelAttempts = 10
+
 type polzaModel struct {
+	db       *sql.DB
+	tenantID int64
 	config   pilotModelConfig
 	token    string
 	endpoint string
@@ -256,7 +260,7 @@ When DiscussPrice is true, give the supplied range or fixed price in rubles. If 
 }
 
 func (m polzaModel) complete(ctx context.Context, component, model, instruction string, input, dest any) (usage pilotUsage, err error) {
-	for n := 0; n < 3; n++ {
+	for n := 0; n < maxModelAttempts; n++ {
 		if ctx.Err() != nil {
 			return usage, ctx.Err()
 		}
@@ -265,9 +269,10 @@ func (m polzaModel) complete(ctx context.Context, component, model, instruction 
 		retry := false
 		usage, err = m.completeAttempt(attempt, component, model, instruction, input, dest, &retry, &delay, n+1)
 		cancel()
-		if err == nil || !retry || n == 2 {
+		if err == nil || !retry || n+1 == maxModelAttempts {
 			return usage, err
 		}
+		delay = min(delay, time.Minute)
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
 			return usage, err
 		}
@@ -293,6 +298,14 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 				event.Result = err.Error()
 			}
 			event.Tokens = &usage
+			if err != nil && !errors.Is(err, context.Canceled) {
+				event.Exhausted = number == maxModelAttempts
+				if m.db != nil {
+					event.LogID = logModelFailure(m.db, m.tenantID, trace.turn.TraceID, event)
+				}
+			} else if err == nil && number > 1 && m.db != nil {
+				markRecovered(m.db, m.tenantID, trace.turn.TraceID, component, model)
+			}
 			trace.append(event, requestText, responseText)
 		}()
 	}

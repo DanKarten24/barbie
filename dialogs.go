@@ -384,8 +384,12 @@ func canPreviewDialog(messages []dialogMessage) bool {
 func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, credentials credentialStore, current tenant, user account, key dialogKey) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
 	defer cancel()
+	trace := pilotID()
+	if out, ok := w.(*statusWriter); ok {
+		trace = out.trace
+	}
 	reported := false
 	page := struct {
 		Error string
@@ -397,7 +401,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 			return
 		}
 		if page.Error != "" && !reported {
-			writeTraceAlert(db, current.ID, "Предпросмотр", page.Error, caller(0), page.Turn.TraceID)
+			writeTraceAlert(db, current.ID, "Предпросмотр", page.Error, caller(0), trace)
 		}
 		renderChecked(w, "dialog-preview", page)
 	}()
@@ -442,7 +446,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		page.Error = "История примеров недоступна."
 		return
 	}
-	trace := pilotID()
+
 	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
 	ctx = context.WithValue(ctx, bookingTraceKey{}, trace)
 	page.Turn = pilotRun(ctx, credentials.booking(current.ID), model, pilotState{Version: version}, modelText(last.Text), trace, time.Now(), page.Debug && user.Role == "admin")

@@ -38,10 +38,10 @@ func writeTraceAlert(db *sql.DB, id int64, component, detail, location, trace st
 
 type statusWriter struct {
 	http.ResponseWriter
-	status            int
-	message, location string
-	db                *sql.DB
-	tenant            int64
+	status                   int
+	message, location, trace string
+	db                       *sql.DB
+	tenant                   int64
 }
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -52,17 +52,17 @@ func (w *statusWriter) WriteHeader(n int) {
 	w.ResponseWriter.WriteHeader(n)
 }
 func watchTenant(db *sql.DB, id int64, w http.ResponseWriter, r *http.Request, next func(http.ResponseWriter)) {
-	out := &statusWriter{ResponseWriter: w, db: db, tenant: id}
+	out := &statusWriter{ResponseWriter: w, db: db, tenant: id, trace: pilotID()}
 	defer func() {
 		if v := recover(); v != nil {
-			writeAlert(db, id, r.Pattern, fmt.Sprintf("Внутренняя ошибка приложения (%T)", v), caller(2))
+			writeTraceAlert(db, id, r.Pattern, fmt.Sprintf("Внутренняя ошибка приложения (%T)", v), caller(2), out.trace)
 			panic(v)
 		}
 		if out.status >= 400 {
 			if out.message == "" {
 				out.message = http.StatusText(out.status)
 			}
-			writeAlert(db, id, r.Pattern, fmt.Sprintf("HTTP %d · %s", out.status, out.message), out.location)
+			writeTraceAlert(db, id, r.Pattern, fmt.Sprintf("HTTP %d · %s", out.status, out.message), out.location, out.trace)
 		}
 	}()
 	next(out)
@@ -99,69 +99,172 @@ func panelError(w http.ResponseWriter, message string, status int, causes ...err
 func renderChecked(w http.ResponseWriter, name string, data any) {
 	if err := panelTemplates.ExecuteTemplate(w, name, data); err != nil {
 		if out, ok := w.(*statusWriter); ok {
-			writeAlert(out.db, out.tenant, "Шаблон "+name, fmt.Sprintf("Ошибка вывода (%T)", err), caller(1))
+			writeTraceAlert(out.db, out.tenant, "Шаблон "+name, fmt.Sprintf("Ошибка вывода (%T)", err), caller(1), out.trace)
 		}
 	}
 }
 
-type alertRow struct{ Time, Component, Detail, Trace, Outcome, Location string }
+func logModelFailure(db *sql.DB, tenant int64, trace string, e pilotEvent) int64 {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	location := fmt.Sprintf("%d мс", e.DurationMS)
+	if e.HTTPStatus != 0 {
+		location = fmt.Sprintf("HTTP %d · %s", e.HTTPStatus, location)
+	}
+	var id int64
+	err := db.QueryRowContext(ctx, `INSERT INTO app_alerts(tenant_id,component,detail,location,trace,result,model,attempt,important)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, tenant, e.Component, e.Reason, location, trace, e.Result, e.Model, strconv.Itoa(e.Attempt), e.Exhausted).Scan(&id)
+	if err != nil {
+		log.Printf("model log unavailable tenant=%d trace=%s attempt=%d", tenant, trace, e.Attempt)
+	}
+	return id
+}
+func markRecovered(db *sql.DB, tenant int64, trace, component, model string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := db.ExecContext(ctx, `UPDATE app_alerts SET recovered=true WHERE tenant_id=$1 AND trace=$2 AND component=$3 AND model=$4 AND NOT important`, tenant, trace, component, model)
+	if err != nil {
+		writeTraceAlert(db, tenant, "Логи", "Не удалось отметить успешный повтор", caller(0), trace)
+	}
+}
+
+type alertRow struct {
+	ID                                                int64
+	Time, Component, Detail, Trace, Outcome, Location string
+	Important, Unread, Selected, Recovered            bool
+}
+type logGroup struct {
+	Key, Trace, Time, Summary string
+	Rows                      []alertRow
+	Important, Recovered      bool
+}
 
 const alertQuery = `
-SELECT to_char(created_at AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI:SS'),
- component,detail,trace,result,model,attempt,recovered,location
- FROM app_alerts WHERE tenant_id=$1 OR tenant_id IS NULL
- ORDER BY created_at DESC,id DESC LIMIT 51 OFFSET $2`
+WITH visible AS (
+ SELECT a.*,CASE WHEN $2 OR trace='' THEN 'row:'||id ELSE 'trace:'||trace END AS g
+ FROM app_alerts a WHERE (tenant_id=$1 OR tenant_id IS NULL) AND (NOT $2 OR important)
+ AND ($5::text='' OR trace=$5)
+), groups_page AS (
+ SELECT g,max(id) latest FROM visible
+ WHERE $3::bigint=0 OR g=(SELECT g FROM visible WHERE id=$3)
+ GROUP BY g ORDER BY latest DESC LIMIT 51 OFFSET $4
+)
+SELECT a.id,to_char(created_at AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI:SS'),
+ component,detail,trace,result,model,attempt,recovered,location,important,a.g,
+ important AND NOT EXISTS(SELECT 1 FROM alert_reads WHERE tenant_id=$1 AND login=$6 AND log_id=a.id)
+ FROM visible a JOIN groups_page p ON p.g=a.g ORDER BY p.latest DESC,a.id`
 
 func showAlerts(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, account) {
 	return func(w http.ResponseWriter, r *http.Request, t tenant, u account) {
 		w.Header().Set("Cache-Control", "no-store")
-		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		q := r.URL.Query()
+		offset, _ := strconv.Atoi(q.Get("offset"))
 		offset = max(offset, 0)
-		rows, err := db.QueryContext(r.Context(), alertQuery, t.ID, offset)
-		fail := func() { panelError(w, "Журнал недоступен", 503) }
+		id, _ := strconv.ParseInt(q.Get("id"), 10, 64)
+		important := r.URL.Path == "/alerts"
+		p := panelPage{Alerts: important, Logs: !important, Admin: true, Login: u.Login, SingleLog: id > 0, TraceFilter: q.Get("trace")}
+		rows, err := db.QueryContext(r.Context(), alertQuery, t.ID, important, id, offset, p.TraceFilter, u.Login)
 		if err != nil {
-			fail()
+			panelError(w, "Журнал недоступен", 503, err)
 			return
 		}
 		defer rows.Close()
-		p := panelPage{Alerts: true, Admin: true, Login: u.Login}
 		for rows.Next() {
 			var a alertRow
-			var result, model, n string
-			var recovered bool
-			if rows.Scan(&a.Time, &a.Component, &a.Detail, &a.Trace, &result, &model, &n, &recovered, &a.Location) != nil {
-				fail()
+			var result, model, n, key string
+			if err := rows.Scan(&a.ID, &a.Time, &a.Component, &a.Detail, &a.Trace, &result, &model, &n, &a.Recovered, &a.Location, &a.Important, &key, &a.Unread); err != nil {
+				panelError(w, "Ошибка чтения журнала", 503, err)
 				return
 			}
-			if len(p.Rows) == 50 {
-				p.Next = offset + 50
-				break
+			if len(p.Groups) == 0 || p.Groups[len(p.Groups)-1].Key != key {
+				if len(p.Groups) == 50 {
+					p.Next = offset + 50
+					break
+				}
+				p.Groups = append(p.Groups, logGroup{Key: key, Trace: a.Trace})
 			}
+			a.Selected = id == a.ID
 			if result != "" {
 				reason := a.Detail
 				a.Detail = (pilotEvent{Component: a.Component, Reason: reason, Result: result}).Explanation()
-				if reason != "" {
-					a.Detail += " · " + reason
+				switch result {
+				case "context canceled":
+					a.Detail = "Запрос отменён"
+				case "LLM provider HTTP 500", "LLM provider HTTP 502", "LLM provider HTTP 503", "LLM provider HTTP 504":
+					a.Detail = "Ошибка на стороне провайдера модели"
+				case "LLM provider unavailable":
+					a.Detail = "Нет соединения с провайдером модели"
+				case "LLM provider HTTP 429", "rate_limited":
+					a.Detail = "Превышен лимит запросов"
+				case "error":
+					if debugReasons[reason] == "" {
+						a.Detail = "Ошибка обработки"
+					}
 				}
-				if result == "error" && debugReasons[reason] == "" {
-					a.Detail = "Ошибка обработки · " + reason
-				}
+				a.Location = reason + " · " + a.Location
 				if model != "" {
 					a.Component += " · " + model
 				}
 				if n != "" {
 					a.Outcome = "Попытка " + n
 				}
-				if recovered && n != "" {
+				if a.Recovered {
 					a.Outcome += " · Повтор помог"
 				}
+				if a.Important {
+					a.Detail = "За 10 попыток не удалось получить пригодный ответ. " + a.Detail
+				}
 			}
+			g := &p.Groups[len(p.Groups)-1]
+			if len(g.Rows) == 0 || a.Important || a.Selected {
+				g.Summary = a.Component + " · " + a.Detail
+			}
+			g.Time = a.Time
+			g.Important = g.Important || a.Important
+			g.Recovered = g.Recovered || a.Recovered
+			g.Rows = append(g.Rows, a)
 			p.Rows = append(p.Rows, a)
 		}
-		if rows.Err() != nil {
-			fail()
+		if err := rows.Err(); err != nil {
+			panelError(w, "Ошибка чтения журнала", 503, err)
 			return
 		}
 		renderPanel(w, "panel.html", 200, p)
+	}
+}
+
+func alertStatus(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, account) {
+	return func(w http.ResponseWriter, r *http.Request, t tenant, u account) {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Method == http.MethodPost {
+			r.Body = http.MaxBytesReader(w, r.Body, 4096)
+			if r.ParseForm() != nil || len(r.PostForm["id"]) > 50 {
+				panelError(w, "Некорректный список", 400)
+				return
+			}
+			ids := []int64{}
+			for _, v := range r.PostForm["id"] {
+				id, err := strconv.ParseInt(v, 10, 64)
+				if err != nil {
+					panelError(w, "Некорректный номер", 400)
+					return
+				}
+				ids = append(ids, id)
+			}
+			_, err := db.ExecContext(r.Context(), `INSERT INTO alert_reads(tenant_id,login,log_id)
+ SELECT $1,$2,id FROM app_alerts WHERE (tenant_id=$1 OR tenant_id IS NULL) AND important AND id=ANY($3::bigint[]) ON CONFLICT DO NOTHING`, t.ID, u.Login, ids)
+			if err != nil {
+				panelError(w, "Не удалось отметить прочитанные алерты", 503, err)
+				return
+			}
+		}
+		var unread bool
+		err := db.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM app_alerts a WHERE (tenant_id=$1 OR tenant_id IS NULL) AND important AND NOT EXISTS(SELECT 1 FROM alert_reads WHERE tenant_id=$1 AND login=$2 AND log_id=a.id))`, t.ID, u.Login).Scan(&unread)
+		if err != nil {
+			panelError(w, "Не удалось проверить алерты", 503, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, unread)
 	}
 }

@@ -100,7 +100,9 @@ const pilotExtractionInstruction = pilotRouterInstruction + " Use the supplied c
 var pilotIntents = []string{"intent_booking_create", "intent_booking_reschedule", "intent_booking_cancel", "intent_appointment_check", "intent_consultation", "intent_branch_hours", "intent_loyalty_samosale", "intent_promo_welcome", "intent_complaint_postservice", "handoff", "unknown"}
 
 type pilotEvent struct {
-	Attempt    int `json:",omitempty"`
+	LogID      int64 `json:",omitempty"`
+	Exhausted  bool  `json:",omitempty"`
+	Attempt    int   `json:",omitempty"`
 	Component  string
 	DurationMS int64
 	Result     string
@@ -171,7 +173,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if draft.DiscussPrice {
 			draft.PriceMin, draft.PriceMax = state.Service.PriceMin, state.Service.PriceMax
 		}
-		draftCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+		draftCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 		defer cancel()
 		start := time.Now()
 		reply, usage, err := model.Draft(draftCtx, draft)
@@ -231,7 +233,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 
 	route := func(in pilotModelInput, instruction, component string) (pilotDecision, error) {
-		modelCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+		modelCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 		defer cancel()
 		start := time.Now()
 		d, usage, err := model.Route(modelCtx, instruction, in)
@@ -259,7 +261,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	turn.Intent = d.Intent
 	advisor, advisory := model.(pilotOutputAdvisor)
 	if advisory && d.Intent == "intent_booking_create" && !d.Confirm {
-		adviceCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+		adviceCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 		start := time.Now()
 		clarify, usage, err := advisor.Clarify(adviceCtx, d, previous.Step)
 		cancel()

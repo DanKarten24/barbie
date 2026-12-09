@@ -76,7 +76,7 @@ func validPilotID(id string) bool {
 
 func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, *http.Request, tenant, account) {
 	return func(w http.ResponseWriter, r *http.Request, current tenant, user account) {
-		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
 		defer cancel()
 		page := pilotPage{RequestID: pilotID()}
 		id := r.URL.Query().Get("id")
@@ -163,6 +163,9 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 				return
 			}
 			detailed := diagnosticsEnabled(ctx, db)
+			if out, ok := w.(*statusWriter); ok {
+				out.trace = requestID
+			}
 			traceCtx := context.WithValue(ctx, bookingTraceKey{}, requestID)
 			traceCtx = context.WithValue(traceCtx, diagnosticsContextKey{}, detailed)
 			turn := pilotRun(traceCtx, booking, model, state, message, requestID, time.Now(), debug)
@@ -223,6 +226,9 @@ func savePilotTurn(ctx context.Context, db *sql.DB, tenantID int64, login, id, s
 			return
 		}
 		for _, event := range turn.Events {
+			if event.LogID != 0 {
+				continue
+			}
 			if event.Result == "error" || ((event.Model != "" || event.Component == "YCLIENTS" || event.Tokens != nil) && event.Result != "ok") {
 				writeTraceAlert(db, tenantID, event.Component, event.Result+" · "+event.Reason, caller(0), turn.TraceID)
 			}

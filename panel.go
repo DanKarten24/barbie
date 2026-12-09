@@ -25,6 +25,10 @@ const passwordCost = 12
 
 type panelPage struct {
 	Alerts            bool
+	Logs              bool
+	SingleLog         bool
+	Groups            []logGroup
+	TraceFilter       string
 	Rows              []alertRow
 	Next              int
 	Login             string
@@ -93,6 +97,9 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	diagnostics := requireAccount(db, domain, true, true, showDiagnostics(db))
 	mux.Handle("GET /diagnostics", diagnostics)
 	mux.Handle("POST /diagnostics", diagnostics)
+	mux.Handle("GET /logs", requireAccount(db, domain, true, true, showAlerts(db)))
+	mux.Handle("GET /alerts/unread", requireAccount(db, domain, false, true, alertStatus(db)))
+	mux.Handle("POST /alerts/read", requireAccount(db, domain, false, true, alertStatus(db)))
 	mux.Handle("GET /alerts", requireAccount(db, domain, true, true, showAlerts(db)))
 	mux.Handle("GET /settings", requireAccount(db, domain, true, true, credentials.showSettings))
 	mux.Handle("POST /settings/debug", requireAccount(db, domain, true, true, savePilotDebugSetting(db)))

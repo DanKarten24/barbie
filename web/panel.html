@@ -3,25 +3,60 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{if .Alerts}}Алерты{{else if .Settings}}Настройки{{else}}Диалоги{{end}}</title>
+  <title>{{if .Alerts}}Алерты{{else if .Logs}}Логи{{else if .Settings}}Настройки{{else}}Диалоги{{end}}</title>
   <link rel="stylesheet" href="/assets/panel.css">
   <script defer src="/assets/panel.js"></script>
 </head>
 <body class="panel">
+  {{if .Admin}}<script>
+  document.addEventListener("DOMContentLoaded", () => {
+    const dot = document.getElementById("alarm-dot");
+    const pending = new URLSearchParams();
+    document.querySelectorAll("[data-alert]").forEach(row => pending.append("id",row.dataset.alert));
+    let busy=false;
+    async function check() {
+      if (busy || document.hidden) return;
+      busy=true;
+      try {
+        const mark=pending.has("id");
+        const response=await fetch(mark?"/alerts/read":"/alerts/unread",mark?{method:"POST",body:pending}:{});
+        if (!response.ok) return;
+        const unread=await response.json();
+        pending.delete("id");
+        dot.hidden=!unread;
+        dot.closest("a").setAttribute("aria-label",unread?"Алерты, есть непрочитанные":"Алерты");
+      } catch { /* Retry on the next poll. */ } finally {busy=false;}
+    }
+    check();
+    setInterval(check,15000);
+    document.addEventListener("visibilitychange",check);
+  });
+  </script>{{end}}
   <aside class="sidebar">
     <button class="toggle" type="button" aria-controls="sidebar-menu" aria-expanded="true" aria-label="Свернуть меню" title="Свернуть меню"><span aria-hidden="true">☰</span></button>
     <nav id="sidebar-menu" aria-label="Меню">
-      <a href="/" title="Диалоги" aria-label="Диалоги" {{if not (or .Settings .Alerts)}}aria-current="page"{{end}}><span aria-hidden="true">▤</span><span class="label">Диалоги</span></a>
-      {{if .Admin}}<a class="settings" href="/alerts" title="Алерты" aria-label="Алерты" {{if .Alerts}}aria-current="page"{{end}}><span aria-hidden="true">⚠</span><span class="label">Алерты</span></a><a href="/settings" title="Настройки" aria-label="Настройки" {{if .Settings}}aria-current="page"{{end}}><span aria-hidden="true">⚙</span><span class="label">Настройки</span></a>{{end}}
+      <a href="/" title="Диалоги" aria-label="Диалоги" {{if not (or .Settings .Alerts .Logs)}}aria-current="page"{{end}}><span aria-hidden="true">▤</span><span class="label">Диалоги</span></a>
+      {{if .Admin}}<a class="settings" href="/alerts" title="Алерты" aria-label="Алерты" {{if .Alerts}}aria-current="page"{{end}}><span class="alarm-icon" aria-hidden="true">⚠<i id="alarm-dot" hidden></i></span><span class="label">Алерты</span></a><a href="/logs" title="Логи" aria-label="Логи" {{if .Logs}}aria-current="page"{{end}}><span aria-hidden="true">☷</span><span class="label">Логи</span></a><a href="/settings" title="Настройки" aria-label="Настройки" {{if .Settings}}aria-current="page"{{end}}><span aria-hidden="true">⚙</span><span class="label">Настройки</span></a>{{end}}
     </nav>
   </aside>
   <header class="topbar"><span class="profile">{{.Login}}</span></header>
-  <main aria-label="{{if .Alerts}}Алерты{{else if .Settings}}Настройки{{else}}Диалоги{{end}}">
+  <main aria-label="{{if .Alerts}}Алерты{{else if .Logs}}Логи{{else if .Settings}}Настройки{{else}}Диалоги{{end}}">
     {{if .Alerts}}
     <section class="alerts"><h1>Алерты</h1>
-    <table><thead><tr><th>Время (МСК)</th><th>Источник</th><th>Что случилось</th><th>Детали</th><th>Повтор</th><th>Trace ID</th></tr></thead>
-    <tbody>{{range .Rows}}<tr><td>{{.Time}}</td><td>{{.Component}}</td><td>{{.Detail}}</td><td>{{.Location}}</td><td>{{.Outcome}}</td><td><code>{{.Trace}}</code></td></tr>{{else}}<tr><td colspan="6">Ошибок нет</td></tr>{{end}}</tbody></table>
-    {{if .Next}}<a href="/alerts?offset={{.Next}}">Более ранние ошибки →</a>{{end}}</section>
+    <table><thead><tr><th>Время (МСК)</th><th>Источник</th><th>Что случилось</th><th>Подробности</th></tr></thead>
+    <tbody>{{range .Rows}}<tr data-alert="{{.ID}}"><td>{{if .Unread}}<strong class="alarm-new">Новое</strong> {{end}}{{.Time}}</td><td>{{.Component}}</td><td>{{.Detail}}</td><td><a href="/logs?id={{.ID}}#log-{{.ID}}">Открыть в логах →</a></td></tr>{{else}}<tr><td colspan="4">Важных событий пока нет</td></tr>{{end}}</tbody></table>
+    {{if .Next}}<a href="/alerts?offset={{.Next}}">Ранее →</a>{{end}}</section>
+    {{else if .Logs}}
+    <section class="alerts"><h1>Логи</h1>
+    <form class="trace-search" action="/logs"><input name="trace" aria-label="Trace ID" placeholder="Поиск по Trace ID" value="{{.TraceFilter}}"><button>Найти</button>{{if or .SingleLog .TraceFilter .Next}}<a href="/logs">Все логи</a>{{end}}</form>
+    {{range .Groups}}
+    <details class="log-group" {{if or $.SingleLog $.TraceFilter}}open{{end}}>
+      <summary><time>{{.Time}} МСК</time> {{if .Important}}<strong class="alarm-new">Алерт</strong>{{else if .Recovered}}<strong class="retry-ok">Повтор помог</strong>{{end}} {{.Summary}} <small>Записей · {{len .Rows}}</small></summary>
+      {{if .Trace}}<p>Trace ID <code>{{.Trace}}</code></p>{{end}}
+      <table><thead><tr><th>Время (МСК)</th><th>Источник</th><th>Что случилось</th><th>Детали</th><th>Повтор</th></tr></thead>
+      <tbody>{{range .Rows}}<tr id="log-{{.ID}}" {{if .Selected}}class="log-selected"{{end}}><td>{{.Time}}</td><td>{{.Component}}</td><td>{{.Detail}}</td><td>{{.Location}}</td><td>{{.Outcome}}</td></tr>{{end}}</tbody></table>
+    </details>{{else}}<p>Записей не найдено</p>{{end}}
+    {{if .Next}}<a href="/logs?offset={{.Next}}">Ранее →</a>{{end}}</section>
     {{else if .Settings}}
     <section class="integration-settings">
       {{if .ManageDiagnostics}}<nav><a href="/diagnostics">Диагностика</a></nav>{{end}}

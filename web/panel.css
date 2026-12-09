@@ -271,3 +271,16 @@ nav .settings { margin-top: auto; }
 .alerts th, .alerts td { text-align: left; vertical-align: top; padding: 12px; border-bottom: 1px solid #dfe5ec; }
 .alerts th { background: #f5f7fa; }
 .alerts code { font-size: 12px; overflow-wrap: anywhere; }
+.alarm-icon { position: relative; }
+#alarm-dot { position:absolute; right:-6px; top:-2px; width:9px; height:9px; border-radius:50%; background:#db303c; box-shadow:0 0 0 2px white; }
+.alarm-new { color:#b42331; }
+.retry-ok { color:#187249; }
+.trace-search { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:18px; }
+.trace-search input { width:min(340px,100%); padding:9px; border:1px solid #cbd4df; border-radius:6px; }
+.log-group { border-bottom:1px solid #dfe5ec; overflow-wrap:anywhere; }
+.log-group summary { padding:14px 8px; cursor:pointer; font-size:14px; }
+.log-group summary:hover { background:#f5f7fa; }
+.log-group time,.log-group small { color:#566780; margin:0 10px; }
+.log-group p { padding:0 10px; font-size:13px; }
+.log-group .log-selected { background:#fff1cd; box-shadow:inset 3px 0 #d89218; }
+.trace-search input { margin-bottom:0; }
