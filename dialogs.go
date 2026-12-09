@@ -386,14 +386,18 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
+	reported := false
 	page := struct {
 		Error string
 		Turn  pilotTurn
 		Debug bool
 	}{}
 	defer func() {
-		if page.Error != "" {
-			recordAlert(db, current.ID, "Предпросмотр", page.Error)
+		if r.Context().Err() != nil {
+			return
+		}
+		if page.Error != "" && !reported {
+			writeTraceAlert(db, current.ID, "Предпросмотр", page.Error, caller(0), page.Turn.TraceID)
 		}
 		renderChecked(w, "dialog-preview", page)
 	}()
@@ -442,11 +446,41 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
 	ctx = context.WithValue(ctx, bookingTraceKey{}, trace)
 	page.Turn = pilotRun(ctx, credentials.booking(current.ID), model, pilotState{Version: version}, modelText(last.Text), trace, time.Now(), page.Debug && user.Role == "admin")
-	if err := savePilotTurn(ctx, db, current.ID, user.Login, id, "yclients", version, page.Turn); err != nil {
+	if ctx.Err() != nil {
+		reported = true
+		logInterruptedTurn(db, current.ID, page.Turn, ctx.Err())
+		if r.Context().Err() == nil {
+			page.Turn = pilotTurn{}
+			page.Error = "Истекло время подготовки ответа. Попробуйте ещё раз."
+		}
+		return
+	}
+	// Once generation has finished, allow the short database transaction to finish
+	// even if the browser navigates away. Never detach model or provider requests.
+	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer stop()
+	if err := savePilotTurn(saveCtx, db, current.ID, user.Login, id, "yclients", version, page.Turn); err != nil {
 		page.Error = "Не удалось сохранить пример в истории. Откройте диалог повторно."
 		return
 	}
 	if page.Turn.DraftFailed {
 		page.Error = "Модель не сформировала подходящий черновик."
 	}
+}
+
+// An interrupted preview has no saved turn. Preserve diagnostics in one row,
+// including any earlier provider failures, without persisting partial state.
+func logInterruptedTurn(db *sql.DB, tenantID int64, turn pilotTurn, cause error) {
+	message := "Запрос отменён до завершения. Незавершённый ответ не сохранён."
+	if cause == context.DeadlineExceeded {
+		message = "Истекло общее время обработки. Незавершённый ответ не сохранён."
+	}
+	var details []string
+	for _, event := range turn.Events {
+		if event.Result == "ok" || event.Component == "handoff" || event.Component == "orchestrator" {
+			continue
+		}
+		details = append(details, fmt.Sprintf("%s · %s · %s · %d мс", event.Component, event.Result, event.Reason, event.DurationMS))
+	}
+	writeTraceAlert(db, tenantID, "Обработка диалога", message, strings.Join(details, " / "), turn.TraceID)
 }

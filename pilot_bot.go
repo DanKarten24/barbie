@@ -164,7 +164,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	draft := pilotDraftInput{Message: modelText(message)}
 	defer func() {
-		if state.Handoff != nil {
+		if state.Handoff != nil || ctx.Err() != nil {
 			return
 		}
 		draft.Branch, draft.Service, draft.Date = state.Branch.Name, state.Service.Name, state.Date
@@ -196,6 +196,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		addEvent("handoff", "requested", reason, time.Now())
 	}
 	defer func() {
+		if ctx.Err() != nil {
+			turn.State = previous
+			return
+		}
 		reason := state.Step
 		if detailed {
 			reason = previous.Step + " → " + state.Step + "; версия " + strconv.FormatInt(state.Version, 10)
@@ -261,6 +265,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		cancel()
 		recordUsage(usage)
 		if err != nil {
+			if ctx.Err() != nil {
+				return turn
+			}
 			addEvent("orchestrator-model", "error", "advice_unavailable", start)
 		} else if clarify && d.BranchID == 0 && d.Date == "" && d.Time == "" && !d.AnyMaster && !d.Alternative && len(d.Secondary) == 0 && previous.Step == "slot" {
 			addEvent("orchestrator-model", "ok", "ambiguous_slot_reply", start)

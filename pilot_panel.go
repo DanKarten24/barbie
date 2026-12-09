@@ -166,6 +166,13 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 			traceCtx := context.WithValue(ctx, bookingTraceKey{}, requestID)
 			traceCtx = context.WithValue(traceCtx, diagnosticsContextKey{}, detailed)
 			turn := pilotRun(traceCtx, booking, model, state, message, requestID, time.Now(), debug)
+			if ctx.Err() != nil {
+				logInterruptedTurn(db, current.ID, turn, ctx.Err())
+				if r.Context().Err() == nil {
+					panelError(w, "Истекло время обработки", 504)
+				}
+				return
+			}
 			err = savePilotTurn(ctx, db, current.ID, user.Login, id, page.Source, version, turn)
 			if errors.Is(err, errPilotConflict) {
 				if existsErr := db.QueryRowContext(ctx, `
@@ -217,7 +224,7 @@ func savePilotTurn(ctx context.Context, db *sql.DB, tenantID int64, login, id, s
 		}
 		for _, event := range turn.Events {
 			if event.Result == "error" || ((event.Model != "" || event.Component == "YCLIENTS" || event.Tokens != nil) && event.Result != "ok") {
-				recordAlert(db, tenantID, event.Component, event.Result+" · "+event.Reason+" · Trace ID "+turn.TraceID)
+				writeTraceAlert(db, tenantID, event.Component, event.Result+" · "+event.Reason, caller(0), turn.TraceID)
 			}
 		}
 	}()

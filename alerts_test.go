@@ -74,3 +74,27 @@ func TestAlertsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type interruptAdvisor struct {
+	scriptedPilotModel
+	stop context.CancelFunc
+}
+
+func (m interruptAdvisor) Clarify(ctx context.Context, _ pilotDecision, _ string) (bool, pilotUsage, error) {
+	m.stop()
+	return false, pilotUsage{}, ctx.Err()
+}
+func TestInterruptedAdvisorStopsTurn(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	model := interruptAdvisor{scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create"}}, cancel}
+	turn := pilotRun(ctx, pilotFixture{}, model, pilotState{}, "Запись", pilotID(), time.Now(), false)
+	if ctx.Err() != context.Canceled || turn.State.Handoff != nil || turn.DraftFailed || turn.State.Version != 0 {
+		t.Fatalf("unexpected interrupted turn %+v", turn)
+	}
+	for _, e := range turn.Events {
+		if e.Component == "service-catalog-read" || e.Component == "conversation-ux" || e.Component == "handoff" || e.Component == "orchestrator-model" {
+			t.Fatalf("cascade: %+v", e)
+		}
+	}
+}

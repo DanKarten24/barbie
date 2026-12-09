@@ -26,9 +26,12 @@ func recordAlert(db *sql.DB, id int64, component, detail string) {
 	writeAlert(db, id, component, detail, caller(1))
 }
 func writeAlert(db *sql.DB, id int64, component, detail, location string) {
+	writeTraceAlert(db, id, component, detail, location, "")
+}
+func writeTraceAlert(db *sql.DB, id int64, component, detail, location, trace string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if _, err := db.ExecContext(ctx, "INSERT INTO app_alerts(tenant_id,component,detail,location) VALUES(NULLIF($1::bigint,0),$2,$3,$4)", id, component, detail, location); err != nil {
+	if _, err := db.ExecContext(ctx, "INSERT INTO app_alerts(tenant_id,component,detail,location,trace) VALUES(NULLIF($1::bigint,0),$2,$3,$4,$5)", id, component, detail, location, trace); err != nil {
 		log.Printf("alert persistence failed tenant=%d component=%s location=%s detail=%s", id, component, location, detail)
 	}
 }
