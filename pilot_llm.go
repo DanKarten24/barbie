@@ -301,10 +301,10 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 			if err != nil && !errors.Is(err, context.Canceled) {
 				event.Exhausted = number == maxModelAttempts
 				if m.db != nil {
-					event.LogID = logModelFailure(m.db, m.tenantID, trace.turn.TraceID, event)
+					event.LogID = logProviderFailure(m.db, m.tenantID, trace.turn.TraceID, event)
 				}
 			} else if err == nil && number > 1 && m.db != nil {
-				markRecovered(m.db, m.tenantID, trace.turn.TraceID, component, model)
+				markRecovered(m.db, m.tenantID, trace.turn.TraceID, component, model, event.Reason)
 			}
 			trace.append(event, requestText, responseText)
 		}()

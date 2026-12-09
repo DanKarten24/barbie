@@ -35,7 +35,11 @@ func main() {
 	defer db.Close()
 
 	if len(os.Args) > 1 {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		timeout := 30 * time.Second
+		if os.Args[1] == "booking-check" {
+			timeout = 12 * time.Minute
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		switch os.Args[1] {
 		case "migrate":

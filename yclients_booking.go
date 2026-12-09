@@ -41,6 +41,7 @@ func bookingError(code BookingErrorCode) error { return &BookingError{Code: code
 func (b yclientsBooking) request(ctx context.Context, operation, path string, q url.Values, body any, privileged bool, dest any) (total int, err error) {
 	started := time.Now()
 	status := 0
+	var rateLimitLogID int64
 	defer func() {
 		trace, _ := ctx.Value(bookingTraceKey{}).(string)
 		fields := []any{"operation", operation, "tenant_id", b.tenantID,
@@ -55,10 +56,10 @@ func (b yclientsBooking) request(ctx context.Context, operation, path string, q 
 				result = err.Error()
 			}
 			journal.append(pilotEvent{
-				Component: "YCLIENTS", Reason: operation, Result: result, HTTPStatus: status,
+				Component: "YCLIENTS", Reason: operation, Result: result, HTTPStatus: status, LogID: rateLimitLogID,
 				DurationMS: time.Since(started).Milliseconds(),
 			}, "", "")
-		} else if err != nil && b.store.db != nil {
+		} else if err != nil && status != http.StatusTooManyRequests && b.store.db != nil {
 			recordAlert(b.store.db, b.tenantID, "YCLIENTS", operation+" · "+err.Error())
 		}
 	}()
@@ -96,7 +97,12 @@ func (b yclientsBooking) request(ctx context.Context, operation, path string, q 
 	req.Header.Set("Accept", "application/vnd.yclients.v2+json")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", auth)
-	res, err := b.http.Do(req)
+	trace, _ := ctx.Value(bookingTraceKey{}).(string)
+	if trace == "" {
+		trace = pilotID()
+	}
+	report := yclientsAttemptReporter(b.store.db, b.tenantID, trace, operation)
+	res, err := retryYClients(b.http, req, func(event pilotEvent) { rateLimitLogID = report(event) })
 	if err != nil {
 		var timeout net.Error
 		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
@@ -528,4 +534,77 @@ func (b yclientsBooking) appointments(ctx context.Context, q BookingClientQuery,
 		}
 	}
 	return nil, bookingError(BookingUnavailable)
+}
+
+func yclientsAttemptReporter(db *sql.DB, tenant int64, trace, operation string) func(pilotEvent) int64 {
+	return func(event pilotEvent) int64 {
+		if db == nil {
+			return 0
+		}
+		event.Reason = operation
+		if event.Result == "ok" {
+			if event.Attempt > 1 {
+				markRecovered(db, tenant, trace, "YCLIENTS", "", operation)
+			}
+			return 0
+		}
+		return logProviderFailure(db, tenant, trace, event)
+	}
+}
+
+// The callers use GET or the read-only client search POST. Recreate its body
+// for every attempt and return the final response for normal validation.
+func retryYClients(client *http.Client, req *http.Request, report func(pilotEvent)) (*http.Response, error) {
+	ctx := req.Context()
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		current := req.Clone(ctx)
+		if req.GetBody != nil {
+			body, err := req.GetBody()
+			if err != nil {
+				return nil, err
+			}
+			current.Body = body
+		}
+		started := time.Now()
+		res, err := client.Do(current)
+		event := pilotEvent{Component: "YCLIENTS", Attempt: attempt, DurationMS: time.Since(started).Milliseconds(), Result: "ok"}
+		retry := err != nil
+		if err != nil {
+			event.Result = safeCause(err)
+		}
+		delay := min(time.Second<<(attempt-1), time.Minute)
+		if res != nil {
+			event.HTTPStatus = res.StatusCode
+			retry = res.StatusCode == 408 || res.StatusCode == 429 || res.StatusCode >= 500
+			if res.StatusCode >= 400 {
+				event.Result = fmt.Sprintf("HTTP %d", res.StatusCode)
+			}
+			hint := res.Header.Get("Retry-After")
+			if seconds, parseErr := strconv.ParseUint(hint, 10, 32); parseErr == nil {
+				delay = max(delay, time.Duration(seconds)*time.Second)
+			} else if until, parseErr := http.ParseTime(hint); parseErr == nil {
+				delay = max(delay, time.Until(until))
+			}
+		}
+		if report != nil && (ctx.Err() == nil || event.HTTPStatus == 429) {
+			report(event)
+		}
+		if !retry || attempt == 10 || ctx.Err() != nil {
+			return res, err
+		}
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
+			return res, err
+		}
+		if res != nil {
+			res.Body.Close()
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
 }

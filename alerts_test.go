@@ -146,3 +146,29 @@ func TestImportantLinkAndLogGroup(t *testing.T) {
 		}
 	}
 }
+
+func TestYClientsRetriesRespectRetryAfter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		calls := 0
+		client := &http.Client{Transport: attemptTransport(func(req *http.Request) (*http.Response, error) {
+			calls++
+			raw, err := io.ReadAll(req.Body)
+			if err != nil || string(raw) != "read-only search" {
+				t.Fatalf("body on attempt %d: %s (%v)", calls, raw, err)
+			}
+			status := 429
+			if calls == 10 {
+				status = 200
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{"Retry-After": {"3"}}}, nil
+		})}
+		req, _ := http.NewRequest(http.MethodPost, "https://example.invalid", strings.NewReader("read-only search"))
+		var statuses []int
+		res, err := retryYClients(client, req, func(e pilotEvent) { statuses = append(statuses, e.HTTPStatus) })
+		if err != nil || res.StatusCode != 200 || calls != 10 || len(statuses) != 10 || statuses[0] != 429 || time.Since(start) != 246*time.Second {
+			t.Fatalf("calls=%d statuses=%v delay=%s err=%v", calls, statuses, time.Since(start), err)
+		}
+		res.Body.Close()
+	})
+}

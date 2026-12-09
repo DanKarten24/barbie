@@ -32,7 +32,7 @@ func providerHTTPClient() *http.Client {
 	}
 }
 
-func checkYClients(ctx context.Context, client *http.Client, url, partner string) error {
+func checkYClients(ctx context.Context, client *http.Client, url, partner string, reporters ...func(pilotEvent)) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -40,7 +40,11 @@ func checkYClients(ctx context.Context, client *http.Client, url, partner string
 	req.Header.Set("Accept", "application/vnd.yclients.v2+json")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+partner)
-	response, err := client.Do(req)
+	var report func(pilotEvent)
+	if len(reporters) > 0 {
+		report = reporters[0]
+	}
+	response, err := retryYClients(client, req, report)
 	if err != nil {
 		return err
 	}
@@ -101,7 +105,12 @@ func (s credentialStore) testConnection(umnico messagingFactory, client *http.Cl
 			var partner string
 			partner, err = s.load(ctx, current.ID, yclientsPartner)
 			if err == nil {
-				err = checkYClients(ctx, client, yclientsCompaniesURL, partner)
+				trace := pilotID()
+				if out, ok := w.(*statusWriter); ok {
+					trace = out.trace
+				}
+				report := yclientsAttemptReporter(s.db, current.ID, trace, "connection_check")
+				err = checkYClients(ctx, client, yclientsCompaniesURL, partner, func(event pilotEvent) { report(event) })
 			}
 		case "polza":
 			var token string

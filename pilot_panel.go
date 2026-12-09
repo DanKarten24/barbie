@@ -313,7 +313,7 @@ type bookingCheckPage struct {
 func showBookingCheck(credentials credentialStore) func(http.ResponseWriter, *http.Request, tenant, account) {
 	return func(w http.ResponseWriter, r *http.Request, current tenant, _ account) {
 		page := bookingCheckPage{Trace: pilotID()}
-		ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), bookingTraceKey{}, page.Trace), 25*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), bookingTraceKey{}, page.Trace), 12*time.Minute)
 		defer cancel()
 		ctx = context.WithValue(ctx, diagnosticsContextKey{}, diagnosticsEnabled(ctx, credentials.db))
 		adapter := credentials.booking(current.ID)

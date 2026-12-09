@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -104,7 +105,7 @@ func renderChecked(w http.ResponseWriter, name string, data any) {
 	}
 }
 
-func logModelFailure(db *sql.DB, tenant int64, trace string, e pilotEvent) int64 {
+func logProviderFailure(db *sql.DB, tenant int64, trace string, e pilotEvent) int64 {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	location := fmt.Sprintf("%d мс", e.DurationMS)
@@ -113,16 +114,16 @@ func logModelFailure(db *sql.DB, tenant int64, trace string, e pilotEvent) int64
 	}
 	var id int64
 	err := db.QueryRowContext(ctx, `INSERT INTO app_alerts(tenant_id,component,detail,location,trace,result,model,attempt,important)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, tenant, e.Component, e.Reason, location, trace, e.Result, e.Model, strconv.Itoa(e.Attempt), e.Exhausted).Scan(&id)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, tenant, e.Component, e.Reason, location, trace, e.Result, e.Model, strconv.Itoa(e.Attempt), e.Exhausted || e.HTTPStatus == http.StatusTooManyRequests).Scan(&id)
 	if err != nil {
 		log.Printf("model log unavailable tenant=%d trace=%s attempt=%d", tenant, trace, e.Attempt)
 	}
 	return id
 }
-func markRecovered(db *sql.DB, tenant int64, trace, component, model string) {
+func markRecovered(db *sql.DB, tenant int64, trace, component, model, operation string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, err := db.ExecContext(ctx, `UPDATE app_alerts SET recovered=true WHERE tenant_id=$1 AND trace=$2 AND component=$3 AND model=$4 AND NOT important`, tenant, trace, component, model)
+	_, err := db.ExecContext(ctx, `UPDATE app_alerts SET recovered=true WHERE tenant_id=$1 AND trace=$2 AND component=$3 AND model=$4 AND detail=$5 `, tenant, trace, component, model, operation)
 	if err != nil {
 		writeTraceAlert(db, tenant, "Логи", "Не удалось отметить успешный повтор", caller(0), trace)
 	}
@@ -211,7 +212,7 @@ func showAlerts(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acc
 				if a.Recovered {
 					a.Outcome += " · Повтор помог"
 				}
-				if a.Important {
+				if a.Important && n == "10" && !strings.HasPrefix(a.Component, "YCLIENTS") {
 					a.Detail = "За 10 попыток не удалось получить пригодный ответ. " + a.Detail
 				}
 			}
