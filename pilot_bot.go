@@ -557,3 +557,84 @@ var pilotActionLabels = map[string]string{
 	"test_handoff":           "Передать оператору",
 	"awaiting_operator":      "Дождаться оператора",
 }
+
+var debugStages = map[string]string{
+	"Router": "Определение цели сообщения",
+	"router": "Выбор сценария",
+	"branch-directory-read": "Проверка филиалов сети",
+	"service-catalog-read": "Услуги выбранного филиала",
+	"master-directory-read": "Мастера по услуге",
+	"slot-search": "Поиск свободного времени",
+	"validation": "Проверка данных",
+	"confirmation": "Проверка подтверждения",
+	"handoff": "Причина передачи оператору",
+	"orchestrator": "Решение сценария",
+	"orchestrator-model": "Проверка неоднозначности",
+	"Conversation UX": "Запрос текста у модели",
+	"conversation-ux": "Подготовка ответа",
+}
+
+var debugReasons = map[string]string{
+	"eligible_branches": "Запросили доступные филиалы для сопоставления с сообщением клиента",
+	"tenant_catalog": "Получили список филиалов этой сети",
+	"branch_catalog": "Получили каталог услуг",
+	"service_binding": "Проверили, кто оказывает услугу",
+	"intent_consultation": "Консультация об услуге",
+	"intent_booking_create": "Новая запись",
+	"intent_booking_reschedule": "Перенос записи",
+	"intent_booking_cancel": "Отмена записи",
+	"intent_appointment_check": "Проверка записи",
+	"intent_branch_hours": "Адрес или график",
+	"intent_promo_welcome": "Акции",
+	"intent_loyalty_samosale": "Программа лояльности",
+	"intent_complaint_postservice": "Жалоба после визита",
+	"unknown": "Цель обращения не определена",
+	"branch_lookup_failed": "Не удалось получить филиалы",
+	"branch_not_configured": "Нет доступных филиалов",
+	"routing_unavailable": "Не удалось определить сценарий",
+	"route_invalid_or_unavailable": "Результат маршрутизации недоступен или не прошёл проверку",
+	"catalog_unavailable": "Каталог услуг недоступен",
+	"masters_unavailable": "Не удалось получить мастеров",
+	"route_conflict": "Ответ модели противоречит выбранному сценарию",
+	"slot_query_failed": "Не удалось проверить свободное время",
+	"slot_recheck_failed": "Не удалось повторно подтвердить доступность времени",
+	"offer_timeout": "Срок предложения истёк",
+	"current_offer_rechecked": "Предложение повторно проверено",
+	"tenant_branch_service_master_and_offer_scope": "Проверили соответствие выбранных данных каталогу сети",
+	"branch_service_master_date_verified": "Проверили расписание по выбранным параметрам",
+	"draft_invalid_or_unavailable": "Черновик недоступен или не прошёл проверку",
+}
+
+func (event pilotEvent) StageLabel() string {
+	if label := debugStages[event.Component]; label != "" {
+		return label
+	}
+	return event.Component
+}
+
+func (event pilotEvent) Explanation() string {
+	switch {
+	case event.HTTPStatus == 429 || event.Result == "rate_limited":
+		return "Сервис ограничил частоту запросов"
+	case event.HTTPStatus >= 400:
+		return fmt.Sprintf("Сервис вернул ошибку HTTP %d", event.HTTPStatus)
+	case event.Component == "handoff" && event.Reason == "intent_consultation":
+		return "В пилоте отдельная консультация пока передаётся оператору. До поиска услуги и цены сценарий не дошёл."
+	case event.Component == "handoff" && strings.HasPrefix(event.Reason, "intent_"):
+		return debugReasons[event.Reason] + ". Для этого сценария пилот выбрал оператора."
+	case event.Component == "orchestrator" && event.Result == "test_handoff":
+		return "Предложена передача оператору в тестовом режиме"
+	case event.Component == "orchestrator" && event.Result == "draft_only":
+		return "Выбран следующий шаг для предпросмотра"
+	case event.Result == "error" && debugReasons[event.Reason] == "":
+		return "Ошибка обработки. Раскройте шаг для подробностей"
+	case debugReasons[event.Reason] != "":
+		return debugReasons[event.Reason]
+	case pilotActionLabels[event.Reason] != "":
+		return pilotActionLabels[event.Reason]
+	case event.HTTPStatus == 200:
+		return "Получен ответ сервиса"
+	default:
+		return event.Result
+	}
+}

@@ -27,7 +27,7 @@
 <ol class="pilot-journal-steps">
 {{range $index, $event := .Events}}
 <li>
-  <details class="debug-details"><summary><strong>{{.Component}}</strong> · {{if .HTTPStatus}}HTTP {{.HTTPStatus}}{{else}}{{.Result}}{{end}}</summary>{{with .Model}}<p><code>{{.}}</code></p>{{end}}
+  <details class="debug-details"><summary><strong>{{.StageLabel}}</strong> · {{.Explanation}}</summary><p><code>{{.Component}} · {{.Result}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}</code></p>{{with .Model}}<p><code>{{.}}</code></p>{{end}}
   <p>{{.Reason}} · {{.DurationMS}} мс</p>
   {{with .Tokens}}<p>{{.InputTokens}} токенов на входе · {{.OutputTokens}} на выходе{{with .Cost}} · {{.}} ₽{{end}}</p>{{end}}
   {{if .HasPayload}}
