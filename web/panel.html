@@ -19,8 +19,8 @@
   <main aria-label="{{if .Alerts}}Алерты{{else if .Settings}}Настройки{{else}}Диалоги{{end}}">
     {{if .Alerts}}
     <section class="alerts"><h1>Алерты</h1>
-    <table><thead><tr><th>Время (МСК)</th><th>Компонент</th><th>Ошибка</th><th>Повтор</th><th>Trace ID</th></tr></thead>
-    <tbody>{{range .Rows}}<tr><td>{{.Time}}</td><td>{{.Component}}</td><td>{{.Detail}}</td><td>{{.Outcome}}</td><td><code>{{.Trace}}</code></td></tr>{{else}}<tr><td colspan="5">Ошибок нет</td></tr>{{end}}</tbody></table>
+    <table><thead><tr><th>Время (МСК)</th><th>Источник</th><th>Что случилось</th><th>Детали</th><th>Повтор</th><th>Trace ID</th></tr></thead>
+    <tbody>{{range .Rows}}<tr><td>{{.Time}}</td><td>{{.Component}}</td><td>{{.Detail}}</td><td>{{.Location}}</td><td>{{.Outcome}}</td><td><code>{{.Trace}}</code></td></tr>{{else}}<tr><td colspan="6">Ошибок нет</td></tr>{{end}}</tbody></table>
     {{if .Next}}<a href="/alerts?offset={{.Next}}">Более ранние ошибки →</a>{{end}}</section>
     {{else if .Settings}}
     <section class="integration-settings">

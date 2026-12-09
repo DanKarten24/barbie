@@ -46,7 +46,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 				SELECT EXISTS (SELECT 1 FROM messages WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4)
 			`, current.ID, key.Provider, key.AccountID, key.ConversationID).Scan(&exists)
 			if err != nil {
-				http.Error(w, "Диалог недоступен", http.StatusServiceUnavailable)
+				panelError(w, "Диалог недоступен", http.StatusServiceUnavailable, err)
 				return
 			}
 			if !exists {
@@ -66,7 +66,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			var err error
 			through, err = strconv.ParseInt(q.Get("through"), 10, 64)
 			if err != nil || through <= 0 {
-				http.Error(w, "invalid dialog cursor", http.StatusBadRequest)
+				panelError(w, "invalid dialog cursor", http.StatusBadRequest)
 				return
 			}
 			if !q.Has("older") {
@@ -75,7 +75,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 		}
 		dialogs, selected, cursor, more, err := loadDialogs(r.Context(), db, current.ID, key, through, limit)
 		if err != nil {
-			http.Error(w, "Диалоги недоступны", http.StatusServiceUnavailable)
+			panelError(w, "Диалоги недоступны", http.StatusServiceUnavailable, err)
 			return
 		}
 		page.Dialogs, page.SelectedDialog, page.DialogThrough, page.MoreDialogs = dialogs, selected, cursor, more
@@ -90,7 +90,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			}
 			page.Messages, err = loadDialogMessages(r.Context(), db, current.ID, key, 0, 0)
 			if err != nil {
-				http.Error(w, "Диалог недоступен", http.StatusServiceUnavailable)
+				panelError(w, "Диалог недоступен", http.StatusServiceUnavailable, err)
 				return
 			}
 			labelDialogSenders(page.Messages, current.Name)
@@ -245,14 +245,14 @@ func serveHistory(w http.ResponseWriter, r *http.Request, db *sql.DB, credential
 		if raw := q.Get("before"); raw != "" {
 			before, err = strconv.ParseInt(raw, 10, 64)
 			if err != nil || before <= 0 {
-				http.Error(w, "invalid cursor", 400)
+				panelError(w, "invalid cursor", 400)
 				return
 			}
 		}
 		if raw := q.Get("after"); raw != "" {
 			after, err = strconv.ParseInt(raw, 10, 64)
 			if err != nil || after <= 0 || before != 0 {
-				http.Error(w, "invalid cursor", http.StatusBadRequest)
+				panelError(w, "invalid cursor", http.StatusBadRequest)
 				return
 			}
 		}
@@ -267,7 +267,7 @@ func serveHistory(w http.ResponseWriter, r *http.Request, db *sql.DB, credential
 		page, err = readProviderHistory(r.Context(), credentials, current.ID, key, q.Get("source"), q.Get("cursor"))
 	}
 	if err != nil {
-		http.Error(w, "history unavailable", 502)
+		panelError(w, "История переписки недоступна", 502, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -388,12 +388,14 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	defer cancel()
 	page := struct {
 		Error string
-		Turn pilotTurn
+		Turn  pilotTurn
 		Debug bool
 	}{}
 	defer func() {
-		if page.Error!="" {recordAlert(db,current.ID,"Предпросмотр",page.Error)}
-_ = panelTemplates.ExecuteTemplate(w, "dialog-preview", page)
+		if page.Error != "" {
+			recordAlert(db, current.ID, "Предпросмотр", page.Error)
+		}
+		renderChecked(w, "dialog-preview", page)
 	}()
 	messages, err := loadDialogMessages(ctx, db, current.ID, key, 0, 0)
 	if err != nil {
@@ -415,7 +417,7 @@ _ = panelTemplates.ExecuteTemplate(w, "dialog-preview", page)
 		return
 	}
 	history := make([]dialogPreviewLine, 0, 12)
-	for _, message := range messages[max(0, len(messages)-13):len(messages)-1] {
+	for _, message := range messages[max(0, len(messages)-13) : len(messages)-1] {
 		if strings.TrimSpace(message.Text) == "" {
 			continue
 		}

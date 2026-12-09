@@ -68,10 +68,17 @@ func refreshDialogProfile(ctx context.Context, db *sql.DB, credentials credentia
 		RETURNING p.tenant_id, p.account_id, p.conversation_id
 	`).Scan(&job.tenantID, &job.accountID, &job.conversationID)
 	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
+			recordAlert(db, 0, "Профили", "Не удалось получить задание обновления")
+		}
 		return err
 	}
-	defer func(){if failure!=nil {recordAlert(db,job.tenantID,"Umnico","Не удалось обновить профиль диалога")}}()
-token, err := credentials.load(ctx, job.tenantID, umnicoToken)
+	defer func() {
+		if failure != nil {
+			recordAlert(db, job.tenantID, "Umnico", "Не удалось обновить профиль диалога · "+safeCause(failure))
+		}
+	}()
+	token, err := credentials.load(ctx, job.tenantID, umnicoToken)
 	if err != nil {
 		return err
 	}

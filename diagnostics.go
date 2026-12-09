@@ -14,6 +14,8 @@ func diagnosticsEnabled(ctx context.Context, db *sql.DB) bool {
 	var enabled bool
 	if err := db.QueryRowContext(ctx, `SELECT detailed FROM diagnostics_config WHERE id=true`).Scan(&enabled); err == nil {
 		return enabled
+	} else if err != sql.ErrNoRows {
+		recordAlert(db, 0, "Диагностика", "Не удалось прочитать режим диагностики")
 	}
 	return os.Getenv("DETAILED_DIAGNOSTICS") == "1"
 }
@@ -33,12 +35,12 @@ func showDiagnostics(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant
 		if r.Method == http.MethodPost {
 			r.Body = http.MaxBytesReader(w, r.Body, 1024)
 			if err := r.ParseForm(); err != nil {
-				http.Error(w, "Некорректная форма", http.StatusBadRequest)
+				panelError(w, "Некорректная форма", http.StatusBadRequest)
 				return
 			}
 			value := r.PostForm.Get("detailed")
 			if value != "1" && value != "0" {
-				http.Error(w, "Выберите режим диагностики", http.StatusBadRequest)
+				panelError(w, "Выберите режим диагностики", http.StatusBadRequest)
 				return
 			}
 			_, err := db.ExecContext(ctx, `
@@ -52,13 +54,13 @@ func showDiagnostics(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant
 				SELECT $2,$3,detailed FROM changed
 			`, value == "1", current.ID, user.Login)
 			if err != nil {
-				http.Error(w, "Настройка диагностики недоступна", http.StatusServiceUnavailable)
+				panelError(w, "Настройка диагностики недоступна", http.StatusServiceUnavailable)
 				return
 			}
 			http.Redirect(w, r, "/diagnostics", http.StatusSeeOther)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = panelTemplates.ExecuteTemplate(w, "diagnostics.html", diagnosticsEnabled(ctx, db))
+		renderChecked(w, "diagnostics.html", diagnosticsEnabled(ctx, db))
 	}
 }

@@ -83,7 +83,7 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 		if r.Method == http.MethodPost {
 			r.Body = http.MaxBytesReader(w, r.Body, 8192)
 			if r.ParseForm() != nil {
-				http.Error(w, "Некорректная форма", 400)
+				panelError(w, "Некорректная форма", 400)
 				return
 			}
 			id = r.PostForm.Get("id")
@@ -107,11 +107,11 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 		switch {
 		case exists:
 			if json.Unmarshal(stateJSON, &state) != nil || state.Version != page.Version || state.SpecsVersion != pilotSpecsVersion {
-				http.Error(w, "Версия тестового диалога недоступна", http.StatusConflict)
+				panelError(w, "Версия тестового диалога недоступна", http.StatusConflict)
 				return
 			}
 		case !errors.Is(err, sql.ErrNoRows):
-			http.Error(w, "Тестовый диалог недоступен", 503)
+			panelError(w, "Тестовый диалог недоступен", 503)
 			return
 		case r.Method == http.MethodGet:
 			http.NotFound(w, r)
@@ -125,7 +125,7 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 			version, versionErr := strconv.ParseInt(r.PostForm.Get("version"), 10, 64)
 			if !validPilotID(requestID) || len(message) == 0 || len(message) > 4000 || versionErr != nil ||
 				(page.Source != "fixture" && page.Source != "yclients") {
-				http.Error(w, "Некорректное тестовое сообщение", 400)
+				panelError(w, "Некорректное тестовое сообщение", 400)
 				return
 			}
 			var already bool
@@ -133,7 +133,7 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 				SELECT EXISTS (SELECT 1 FROM pilot_turns WHERE tenant_id=$1 AND login=$2 AND conversation_id=$3 AND request_id=$4)
 			`, current.ID, user.Login, id, requestID).Scan(&already)
 			if err != nil {
-				http.Error(w, "История тестового диалога недоступна", 503)
+				panelError(w, "История тестового диалога недоступна", 503)
 				return
 			}
 			if already {
@@ -141,7 +141,7 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 				return
 			}
 			if page.Version != version {
-				http.Error(w, "Диалог уже обновился. Откройте актуальную версию.", 409)
+				panelError(w, "Диалог уже обновился. Откройте актуальную версию.", 409)
 				return
 			}
 			var booking BookingCatalog = pilotFixture{}
@@ -150,16 +150,16 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 			}
 			model, err := credentials.pilotModel(ctx, current.ID)
 			if errors.Is(err, errPilotModelNotConfigured) {
-				http.Error(w, "Добавьте API-ключ в разделе «Языковые модели» и укажите модель маршрутизации в разделе «Модели компонентов».", http.StatusServiceUnavailable)
+				panelError(w, "Добавьте API-ключ в разделе «Языковые модели» и укажите модель маршрутизации в разделе «Модели компонентов».", http.StatusServiceUnavailable)
 				return
 			}
 			if err != nil {
-				http.Error(w, "Проверьте настройки моделей для этой сети", http.StatusServiceUnavailable)
+				panelError(w, "Проверьте настройки моделей для этой сети", http.StatusServiceUnavailable)
 				return
 			}
 			debug, err := pilotDebugEnabled(ctx, db, current.ID)
 			if err != nil {
-				http.Error(w, "Настройки Debug недоступны", 503)
+				panelError(w, "Настройки Debug недоступны", 503)
 				return
 			}
 			detailed := diagnosticsEnabled(ctx, db)
@@ -171,11 +171,11 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 				if existsErr := db.QueryRowContext(ctx, `
 					SELECT EXISTS (SELECT 1 FROM pilot_turns WHERE tenant_id=$1 AND login=$2 AND conversation_id=$3 AND request_id=$4)
 				`, current.ID, user.Login, id, requestID).Scan(&already); existsErr != nil || !already {
-					http.Error(w, "Диалог уже обновился. Откройте актуальную версию.", 409)
+					panelError(w, "Диалог уже обновился. Откройте актуальную версию.", 409)
 					return
 				}
 			} else if err != nil {
-				http.Error(w, "Не удалось сохранить тестовый диалог", 503)
+				panelError(w, "Не удалось сохранить тестовый диалог", 503)
 				return
 			}
 			http.Redirect(w, r, "/pilot?id="+id, http.StatusSeeOther)
@@ -186,7 +186,7 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 			ORDER BY version
 		`, current.ID, user.Login, id)
 		if err != nil {
-			http.Error(w, "История тестового диалога недоступна", 503)
+			panelError(w, "История тестового диалога недоступна", 503)
 			return
 		}
 		defer rows.Close()
@@ -194,13 +194,13 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 			var raw []byte
 			var turn pilotTurn
 			if rows.Scan(&raw) != nil || json.Unmarshal(raw, &turn) != nil {
-				http.Error(w, "История тестового диалога недоступна", 503)
+				panelError(w, "История тестового диалога недоступна", 503)
 				return
 			}
 			page.Turns = append(page.Turns, turn)
 		}
 		if rows.Err() != nil {
-			http.Error(w, "История тестового диалога недоступна", 503)
+			panelError(w, "История тестового диалога недоступна", 503)
 			return
 		}
 		renderPilot(w, page, http.StatusOK)
@@ -210,15 +210,17 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 var errPilotConflict = errors.New("pilot state version conflict")
 
 func savePilotTurn(ctx context.Context, db *sql.DB, tenantID int64, login, id, source string, expected int64, turn pilotTurn) (failure error) {
- // Preserve diagnostic failures even when a cancelled or conflicting turn cannot be saved.
- defer func(){
-  if failure==nil{return}
-  for _,event:=range turn.Events{
-   if event.Result=="error" || ((event.Model!="" || event.Component=="YCLIENTS" || event.Tokens!=nil) && event.Result!="ok"){
-    recordAlert(db,tenantID,event.Component,event.Result+" · "+event.Reason+" · Trace ID "+turn.TraceID)
-   }
-  }
- }()
+	// Preserve diagnostic failures even when a cancelled or conflicting turn cannot be saved.
+	defer func() {
+		if failure == nil {
+			return
+		}
+		for _, event := range turn.Events {
+			if event.Result == "error" || ((event.Model != "" || event.Component == "YCLIENTS" || event.Tokens != nil) && event.Result != "ok") {
+				recordAlert(db, tenantID, event.Component, event.Result+" · "+event.Reason+" · Trace ID "+turn.TraceID)
+			}
+		}
+	}()
 	state, err := json.Marshal(turn.State)
 	if err != nil {
 		return err
@@ -276,7 +278,7 @@ func savePilotTurn(ctx context.Context, db *sql.DB, tenantID int64, login, id, s
 func renderPilot(w http.ResponseWriter, page pilotPage, status int) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	_ = panelTemplates.ExecuteTemplate(w, "pilot.html", page)
+	renderChecked(w, "pilot.html", page)
 }
 
 type bookingCheckPage struct {
@@ -304,7 +306,7 @@ func showBookingCheck(credentials credentialStore) func(http.ResponseWriter, *ht
 		adapter := credentials.booking(current.ID)
 		defer func() {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_ = panelTemplates.ExecuteTemplate(w, "booking_check.html", page)
+			renderChecked(w, "booking_check.html", page)
 		}()
 		explain := func(err error) {
 			var provider *BookingError

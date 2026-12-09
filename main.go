@@ -97,6 +97,7 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if err := db.PingContext(ctx); err != nil {
+			recordAlert(db, 0, "Проверка состояния", "База данных недоступна")
 			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -122,12 +123,14 @@ func main() {
 	select {
 	case err := <-result:
 		if !errors.Is(err, http.ErrServerClosed) {
+			recordAlert(db, 0, "HTTP", "Ошибка сервера · "+safeCause(err))
 			log.Fatal(err)
 		}
 	case <-ctx.Done():
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdown); err != nil {
+			recordAlert(db, 0, "HTTP", "Ошибка остановки · "+safeCause(err))
 			log.Fatal(err)
 		}
 	}

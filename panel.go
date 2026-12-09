@@ -24,16 +24,16 @@ var panelTemplates = template.Must(template.ParseFS(panelFiles, "web/*.html"))
 const passwordCost = 12
 
 type panelPage struct {
- Alerts bool
- Rows []alertRow
- Next int
+	Alerts            bool
+	Rows              []alertRow
+	Next              int
 	Login             string
 	Admin             bool
 	ManageDiagnostics bool
 	PilotDebug        bool
 	LLM               pilotModelConfig
 	PolzaBalance      string
- ModelCatalog map[string]bool
+	ModelCatalog      map[string]bool
 	Settings          bool
 	Error             string
 	Saved             bool
@@ -51,8 +51,12 @@ type panelPage struct {
 
 func renderPanel(w http.ResponseWriter, name string, status int, page panelPage) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if out, ok := w.(*statusWriter); ok && status >= 400 {
+		out.message = page.Error
+		out.location = caller(1)
+	}
 	w.WriteHeader(status)
-	_ = panelTemplates.ExecuteTemplate(w, name, page)
+	renderChecked(w, name, page)
 }
 
 func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []byte, credentials credentialStore) {
@@ -89,8 +93,8 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	diagnostics := requireAccount(db, domain, true, true, showDiagnostics(db))
 	mux.Handle("GET /diagnostics", diagnostics)
 	mux.Handle("POST /diagnostics", diagnostics)
-	mux.Handle("GET /alerts",requireAccount(db,domain,true,true,showAlerts(db)))
-mux.Handle("GET /settings", requireAccount(db, domain, true, true, credentials.showSettings))
+	mux.Handle("GET /alerts", requireAccount(db, domain, true, true, showAlerts(db)))
+	mux.Handle("GET /settings", requireAccount(db, domain, true, true, credentials.showSettings))
 	mux.Handle("POST /settings/debug", requireAccount(db, domain, true, true, savePilotDebugSetting(db)))
 	mux.Handle("POST /settings/llm", requireAccount(db, domain, true, true, credentials.saveLLMSettings))
 	mux.Handle("POST /settings/{provider}", requireAccount(db, domain, true, true, credentials.saveSettings))
@@ -106,13 +110,13 @@ func signIn(db *sql.DB, domain string, dummyHash []byte) func(http.ResponseWrite
 			defer func() { <-checks }()
 		default:
 			w.Header().Set("Retry-After", "1")
-			http.Error(w, "Повторите попытку", http.StatusTooManyRequests)
+			panelError(w, "Повторите попытку", http.StatusTooManyRequests)
 			return
 		}
 
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
 		if err := r.ParseForm(); err != nil {
-			http.Error(w, "Некорректная форма", http.StatusBadRequest)
+			panelError(w, "Некорректная форма", http.StatusBadRequest)
 			return
 		}
 		login := strings.ToLower(strings.TrimSpace(r.PostForm.Get("login")))
@@ -140,7 +144,7 @@ func signIn(db *sql.DB, domain string, dummyHash []byte) func(http.ResponseWrite
 			return
 		}
 		if err != nil {
-			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+			panelError(w, "database unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		if bcrypt.CompareHashAndPassword([]byte(passwordHash), password) != nil {
@@ -150,7 +154,7 @@ func signIn(db *sql.DB, domain string, dummyHash []byte) func(http.ResponseWrite
 
 		var token [32]byte
 		if _, err := rand.Read(token[:]); err != nil {
-			http.Error(w, "session unavailable", http.StatusInternalServerError)
+			panelError(w, "session unavailable", http.StatusInternalServerError)
 			return
 		}
 		hash := sha256.Sum256(token[:])
@@ -158,7 +162,7 @@ func signIn(db *sql.DB, domain string, dummyHash []byte) func(http.ResponseWrite
 		if _, err := db.ExecContext(r.Context(), `
 			INSERT INTO sessions (token_hash, tenant_id, user_id, expires_at) VALUES ($1, $2, $3, $4)
 		`, hash[:], current.ID, userID, expires); err != nil {
-			http.Error(w, "session unavailable", http.StatusServiceUnavailable)
+			panelError(w, "session unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		http.SetCookie(w, &http.Cookie{

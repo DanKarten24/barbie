@@ -39,12 +39,12 @@ func savePilotDebugSetting(db *sql.DB) func(http.ResponseWriter, *http.Request, 
 	return func(w http.ResponseWriter, r *http.Request, current tenant, user account) {
 		r.Body = http.MaxBytesReader(w, r.Body, 1024)
 		if r.ParseForm() != nil {
-			http.Error(w, "Некорректная форма", 400)
+			panelError(w, "Некорректная форма", 400)
 			return
 		}
 		value := r.PostForm.Get("enabled")
 		if value != "1" && value != "0" {
-			http.Error(w, "Выберите режим Debug", 400)
+			panelError(w, "Выберите режим Debug", 400)
 			return
 		}
 		_, err := db.ExecContext(r.Context(), `
@@ -52,7 +52,7 @@ func savePilotDebugSetting(db *sql.DB) func(http.ResponseWriter, *http.Request, 
 			ON CONFLICT (tenant_id) DO UPDATE SET enabled=EXCLUDED.enabled,changed_by=EXCLUDED.changed_by,changed_at=now()
 		`, current.ID, value == "1", user.Login)
 		if err != nil {
-			http.Error(w, "Настройка Debug недоступна", 503)
+			panelError(w, "Настройка Debug недоступна", 503)
 			return
 		}
 		slog.InfoContext(r.Context(), "pilot debug setting changed", "tenant_id", current.ID, "enabled", value == "1")
@@ -96,7 +96,7 @@ func showPilotPayload(db *sql.DB) func(http.ResponseWriter, *http.Request, tenan
 		}
 		var payloads []pilotPayload
 		if err != nil || json.Unmarshal(raw, &payloads) != nil {
-			http.Error(w, "Данные Debug недоступны", 503)
+			panelError(w, "Данные Debug недоступны", 503)
 			return
 		}
 		for _, payload := range payloads {
@@ -131,7 +131,7 @@ func runPilotDebugCleanup(ctx context.Context, db *sql.DB) {
 		_, err := db.ExecContext(queryCtx, "DELETE FROM pilot_turn_debug WHERE expires_at <= now()")
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			slog.WarnContext(ctx, "pilot debug cleanup failed")
+			recordAlert(db, 0, "Debug", "Не удалось удалить просроченные данные диагностики")
 		}
 		select {
 		case <-ctx.Done():

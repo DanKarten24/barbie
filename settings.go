@@ -38,19 +38,19 @@ func integrationForms() []integrationForm {
 func (s credentialStore) renderSettings(w http.ResponseWriter, r *http.Request, current tenant, user account, status int, page panelPage) {
 	configured, err := s.configured(r.Context(), current.ID)
 	if err != nil {
-		http.Error(w, "Настройки недоступны", http.StatusServiceUnavailable)
+		panelError(w, "Настройки недоступны", http.StatusServiceUnavailable)
 		return
 	}
 	model, err := s.modelConfig(r.Context(), current.ID)
 	if err != nil {
-		http.Error(w, "Настройки моделей недоступны", http.StatusServiceUnavailable)
+		panelError(w, "Настройки моделей недоступны", http.StatusServiceUnavailable)
 		return
 	}
 	model.KeyConfigured = configured[polzaToken]
 	page.LLM = model
 	page.PilotDebug, err = pilotDebugEnabled(r.Context(), s.db, current.ID)
 	if err != nil {
-		http.Error(w, "Настройки Debug недоступны", http.StatusServiceUnavailable)
+		panelError(w, "Настройки Debug недоступны", http.StatusServiceUnavailable)
 		return
 	}
 	forms := integrationForms()
@@ -77,13 +77,15 @@ func (s credentialStore) showSettings(w http.ResponseWriter, r *http.Request, cu
 		page.PolzaBalance, err = readPolzaBalance(ctx, providerHTTPClient(), token)
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		recordAlert(s.db,current.ID,"Polza.ai","Не удалось получить баланс")
-page.PolzaBalance = "недоступен"
+		recordAlert(s.db, current.ID, "Polza.ai", "Не удалось получить баланс")
+		page.PolzaBalance = "недоступен"
 	}
 	catalogCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	page.ModelCatalog = readPolzaModelCatalog(catalogCtx, providerHTTPClient())
-if page.ModelCatalog==nil {recordAlert(s.db,current.ID,"Polza.ai","Недоступен каталог моделей")}
+	if page.ModelCatalog == nil {
+		recordAlert(s.db, current.ID, "Polza.ai", "Недоступен каталог моделей")
+	}
 	s.renderSettings(w, r, current, user, http.StatusOK, page)
 }
 

@@ -100,7 +100,7 @@ const pilotExtractionInstruction = pilotRouterInstruction + " Use the supplied c
 var pilotIntents = []string{"intent_booking_create", "intent_booking_reschedule", "intent_booking_cancel", "intent_appointment_check", "intent_consultation", "intent_branch_hours", "intent_loyalty_samosale", "intent_promo_welcome", "intent_complaint_postservice", "handoff", "unknown"}
 
 type pilotEvent struct {
- Attempt int `json:",omitempty"`
+	Attempt    int `json:",omitempty"`
 	Component  string
 	DurationMS int64
 	Result     string
@@ -116,7 +116,7 @@ type pilotTurn struct {
 	Message     string
 	Reply       string
 	DraftFailed bool
- CreatedAt time.Time
+	CreatedAt   time.Time
 	Intent      string
 	State       pilotState
 	Events      []pilotEvent
@@ -551,7 +551,7 @@ var pilotActionLabels = map[string]string{
 	"ask_date":               "Уточнить дату",
 	"answer_price":           "Сообщить стоимость",
 	"offer_slots":            "Предложить свободное время",
-	"ask_confirmation":      "Запросить подтверждение записи",
+	"ask_confirmation":       "Запросить подтверждение записи",
 	"confirmed_in_test_only": "Зафиксировать тестовое подтверждение",
 	"no_slots":               "Предложить выбрать другую дату",
 	"master_unavailable":     "Предложить другого мастера",
@@ -560,50 +560,50 @@ var pilotActionLabels = map[string]string{
 }
 
 var debugStages = map[string]string{
-	"Router": "Определение цели сообщения",
-	"router": "Выбор сценария",
+	"Router":                "Определение цели сообщения",
+	"router":                "Выбор сценария",
 	"branch-directory-read": "Проверка филиалов сети",
-	"service-catalog-read": "Услуги выбранного филиала",
+	"service-catalog-read":  "Услуги выбранного филиала",
 	"master-directory-read": "Мастера по услуге",
-	"slot-search": "Поиск свободного времени",
-	"validation": "Проверка данных",
-	"confirmation": "Проверка подтверждения",
-	"handoff": "Причина передачи оператору",
-	"orchestrator": "Решение сценария",
-	"orchestrator-model": "Проверка неоднозначности",
-	"Conversation UX": "Запрос текста у модели",
-	"conversation-ux": "Подготовка ответа",
+	"slot-search":           "Поиск свободного времени",
+	"validation":            "Проверка данных",
+	"confirmation":          "Проверка подтверждения",
+	"handoff":               "Причина передачи оператору",
+	"orchestrator":          "Решение сценария",
+	"orchestrator-model":    "Проверка неоднозначности",
+	"Conversation UX":       "Запрос текста у модели",
+	"conversation-ux":       "Подготовка ответа",
 }
 
 var debugReasons = map[string]string{
-	"eligible_branches": "Запросили доступные филиалы для сопоставления с сообщением клиента",
-	"tenant_catalog": "Получили список филиалов этой сети",
-	"branch_catalog": "Получили каталог услуг",
-	"service_binding": "Проверили, кто оказывает услугу",
-	"intent_consultation": "Консультация об услуге",
-	"intent_booking_create": "Новая запись",
-	"intent_booking_reschedule": "Перенос записи",
-	"intent_booking_cancel": "Отмена записи",
-	"intent_appointment_check": "Проверка записи",
-	"intent_branch_hours": "Адрес или график",
-	"intent_promo_welcome": "Акции",
-	"intent_loyalty_samosale": "Программа лояльности",
-	"intent_complaint_postservice": "Жалоба после визита",
-	"unknown": "Цель обращения не определена",
-	"branch_lookup_failed": "Не удалось получить филиалы",
-	"branch_not_configured": "Нет доступных филиалов",
-	"routing_unavailable": "Не удалось определить сценарий",
-	"route_invalid_or_unavailable": "Результат маршрутизации недоступен или не прошёл проверку",
-	"catalog_unavailable": "Каталог услуг недоступен",
-	"masters_unavailable": "Не удалось получить мастеров",
-	"route_conflict": "Ответ модели противоречит выбранному сценарию",
-	"slot_query_failed": "Не удалось проверить свободное время",
-	"slot_recheck_failed": "Не удалось повторно подтвердить доступность времени",
-	"offer_timeout": "Срок предложения истёк",
-	"current_offer_rechecked": "Предложение повторно проверено",
+	"eligible_branches":                            "Запросили доступные филиалы для сопоставления с сообщением клиента",
+	"tenant_catalog":                               "Получили список филиалов этой сети",
+	"branch_catalog":                               "Получили каталог услуг",
+	"service_binding":                              "Проверили, кто оказывает услугу",
+	"intent_consultation":                          "Консультация об услуге",
+	"intent_booking_create":                        "Новая запись",
+	"intent_booking_reschedule":                    "Перенос записи",
+	"intent_booking_cancel":                        "Отмена записи",
+	"intent_appointment_check":                     "Проверка записи",
+	"intent_branch_hours":                          "Адрес или график",
+	"intent_promo_welcome":                         "Акции",
+	"intent_loyalty_samosale":                      "Программа лояльности",
+	"intent_complaint_postservice":                 "Жалоба после визита",
+	"unknown":                                      "Цель обращения не определена",
+	"branch_lookup_failed":                         "Не удалось получить филиалы",
+	"branch_not_configured":                        "Нет доступных филиалов",
+	"routing_unavailable":                          "Не удалось определить сценарий",
+	"route_invalid_or_unavailable":                 "Результат маршрутизации недоступен или не прошёл проверку",
+	"catalog_unavailable":                          "Каталог услуг недоступен",
+	"masters_unavailable":                          "Не удалось получить мастеров",
+	"route_conflict":                               "Ответ модели противоречит выбранному сценарию",
+	"slot_query_failed":                            "Не удалось проверить свободное время",
+	"slot_recheck_failed":                          "Не удалось повторно подтвердить доступность времени",
+	"offer_timeout":                                "Срок предложения истёк",
+	"current_offer_rechecked":                      "Предложение повторно проверено",
 	"tenant_branch_service_master_and_offer_scope": "Проверили соответствие выбранных данных каталогу сети",
-	"branch_service_master_date_verified": "Проверили расписание по выбранным параметрам",
-	"draft_invalid_or_unavailable": "Черновик недоступен или не прошёл проверку",
+	"branch_service_master_date_verified":          "Проверили расписание по выбранным параметрам",
+	"draft_invalid_or_unavailable":                 "Черновик недоступен или не прошёл проверку",
 }
 
 func (event pilotEvent) StageLabel() string {
@@ -615,8 +615,9 @@ func (event pilotEvent) StageLabel() string {
 
 func (event pilotEvent) Explanation() string {
 	switch {
-	case event.Result=="context deadline exceeded":return "Истекло время ожидания ответа модели"
-case event.HTTPStatus == 429 || event.Result == "rate_limited":
+	case event.Result == "context deadline exceeded":
+		return "Истекло время ожидания ответа модели"
+	case event.HTTPStatus == 429 || event.Result == "rate_limited":
 		return "Сервис ограничил частоту запросов"
 	case event.HTTPStatus >= 400:
 		return fmt.Sprintf("Сервис вернул ошибку HTTP %d", event.HTTPStatus)

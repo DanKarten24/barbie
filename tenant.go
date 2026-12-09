@@ -70,10 +70,11 @@ func withTenant(db *sql.DB, domain string, next func(http.ResponseWriter, *http.
 			return
 		}
 		if err != nil {
-			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+			recordAlert(db, 0, "Доступ", "Ошибка определения организации в базе данных")
+			panelError(w, "database unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		watchTenant(db,current.ID,w,r,func(out http.ResponseWriter){next(out,r,current)})
+		watchTenant(db, current.ID, w, r, func(out http.ResponseWriter) { next(out, r, current) })
 	}
 }
 
@@ -113,16 +114,16 @@ func requireAccount(db *sql.DB, domain string, page, adminOnly bool, next func(h
 			if page {
 				http.Redirect(w, r, "/login", http.StatusSeeOther)
 			} else {
-				http.Error(w, "authentication required", http.StatusUnauthorized)
+				panelError(w, "authentication required", http.StatusUnauthorized)
 			}
 			return
 		}
 		if err != nil {
-			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+			panelError(w, "database unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		if user.Role != "admin" && (adminOnly || user.Role != "operator") {
-			http.Error(w, "Доступ запрещён", http.StatusForbidden)
+			panelError(w, "Доступ запрещён", http.StatusForbidden)
 			return
 		}
 		next(w, r, current, user)

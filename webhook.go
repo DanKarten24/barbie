@@ -52,7 +52,7 @@ func incomingWebhook(db *sql.DB, domain string, key []byte, decoders map[string]
 			return
 		}
 		if err != nil {
-			http.Error(w, "webhook unavailable", http.StatusServiceUnavailable)
+			panelError(w, "webhook unavailable", http.StatusServiceUnavailable, err)
 			return
 		}
 		if !hmac.Equal([]byte(secret), []byte(webhookToken(key, current.ID, provider, accountID))) {
@@ -68,7 +68,7 @@ func incomingWebhook(db *sql.DB, domain string, key []byte, decoders map[string]
 			} else {
 				log.Printf("Umnico webhook rejected: payload validation failed (%T)", err)
 			}
-			http.Error(w, "invalid webhook payload", http.StatusBadRequest)
+			panelError(w, "invalid webhook payload", http.StatusBadRequest, err)
 			return
 		}
 		if !incoming {
@@ -76,11 +76,11 @@ func incomingWebhook(db *sql.DB, domain string, key []byte, decoders map[string]
 			return
 		}
 		if accountID != event.AccountID {
-			http.Error(w, "invalid webhook account", http.StatusForbidden)
+			panelError(w, "invalid webhook account", http.StatusForbidden)
 			return
 		}
 		if err := saveIncomingMessage(r.Context(), db, current.ID, provider, event); err != nil {
-			http.Error(w, "webhook unavailable", http.StatusServiceUnavailable)
+			panelError(w, "webhook unavailable", http.StatusServiceUnavailable, err)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
