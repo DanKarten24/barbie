@@ -278,7 +278,7 @@
     <p><small>Trace ID {{.Turn.TraceID}}</small></p>
     {{range .Turn.Events}}
     <details class="debug-details">
-      <summary><strong>{{.StageLabel}}</strong> · {{.Explanation}}</summary><p><code>{{.Component}} · {{.Result}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}</code></p>
+      <summary><strong>{{.DebugHeading}}</strong> · {{.Explanation}}</summary><p><code>{{.Component}} · {{.Result}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}</code></p>
       <p>{{.Reason}} · {{.DurationMS}} мс{{if .Model}} · {{.Model}}{{end}}</p>
     </details>
     {{end}}

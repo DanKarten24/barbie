@@ -140,3 +140,24 @@ func runPilotDebugCleanup(ctx context.Context, db *sql.DB) {
 		}
 	}
 }
+
+func (event pilotEvent) DebugHeading() string {
+	stage := event.StageLabel()
+	component := event.Component
+	switch component {
+	case "router":
+		component = "Router"
+	case "orchestrator", "orchestrator-model", "validation", "confirmation":
+		component = "Orchestrator"
+	case "conversation-ux":
+		component = "Conversation UX"
+	case "booking-extraction":
+		component = "Нормализация"
+	case "handoff":
+		component = "Handoff"
+	}
+	if component == stage {
+		return component
+	}
+	return component + " · " + stage
+}

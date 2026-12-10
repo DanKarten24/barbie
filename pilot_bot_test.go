@@ -38,6 +38,9 @@ func (m scriptedPilotModel) Draft(_ context.Context, in pilotDraftInput) (string
 
 func (m scriptedPilotModel) Route(_ context.Context, _ string, in pilotModelInput) (pilotDecision, pilotUsage, error) {
 	decision := m.decision
+	if len(in.Branches) == 0 {
+		decision.BranchID = 0
+	}
 	if len(in.Services) == 0 {
 		decision.ServiceID = 0
 	}
@@ -116,5 +119,20 @@ func TestBookingCheckTemplate(t *testing.T) {
 	}
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Тверская") {
 		t.Fatal("missing branch")
+	}
+}
+
+func TestPilotOperationalRequestHandsOffBeforeCatalogOrDraft(t *testing.T) {
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "handoff"}, failDraft: true}
+	turn := pilotRun(context.Background(), nil, model, pilotState{},
+		"Здравствуйте! Это ваши соседи из стоматологии. Закройте двери, пожалуйста.", pilotID(), time.Now(), true)
+	if turn.State.Handoff == nil || turn.State.Handoff.Reason != "operator_required" ||
+		turn.Reply != "" || turn.DraftFailed {
+		t.Fatalf("unexpected handoff: %+v", turn)
+	}
+	for i, heading := range []string{"Router · Выбор сценария", "Handoff · Причина передачи оператору", "Orchestrator · Решение сценария"} {
+		if i >= len(turn.Events) || turn.Events[i].DebugHeading() != heading {
+			t.Fatalf("expected %q at event %d, got %+v", heading, i, turn.Events)
+		}
 	}
 }
