@@ -318,6 +318,7 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 	if err != nil {
 		return usage, errors.New("LLM input encoding failed")
 	}
+	instruction += "\nReturn only the JSON object. Do not wrap it in Markdown or add any surrounding text."
 	request := map[string]any{
 		"model": model, "response_format": map[string]string{"type": "json_object"},
 		"messages": []map[string]string{{"role": "system", "content": instruction}, {"role": "user", "content": string(raw)}},
@@ -391,12 +392,30 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 	if len(reply.Choices) == 0 || reply.Choices[0].FinishReason == "length" {
 		return usage, errors.New("LLM response incomplete")
 	}
-	decoder := json.NewDecoder(strings.NewReader(reply.Choices[0].Message.Content))
-	decoder.DisallowUnknownFields()
-	if err = decoder.Decode(dest); err != nil || decoder.Decode(new(any)) != io.EOF {
+	if !decodeStructuredModelReply(reply.Choices[0].Message.Content, dest) {
 		return usage, errors.New("LLM structured result invalid")
 	}
 	return usage, nil
+}
+
+func decodeStructuredModelReply(content string, dest any) bool {
+	content = strings.TrimSpace(content)
+	if opening, body, ok := strings.Cut(content, "\n"); ok {
+		switch strings.ToLower(strings.TrimSpace(opening)) {
+		case "```", "```json":
+			body, closed := strings.CutSuffix(body, "\n```")
+			if !closed {
+				return false
+			}
+			content = strings.TrimSpace(body)
+		}
+	}
+	if !strings.HasPrefix(content, "{") {
+		return false
+	}
+	decoder := json.NewDecoder(strings.NewReader(content))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(dest) == nil && decoder.Decode(new(any)) == io.EOF
 }
 
 func readPolzaModelCatalog(ctx context.Context, client *http.Client) map[string]bool {

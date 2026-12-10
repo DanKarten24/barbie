@@ -19,7 +19,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		var request struct {
 			Model     string
 			MaxTokens *int `json:"max_tokens"`
-			Messages []struct{ Content string }
+			Messages  []struct{ Content string }
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) != 2 {
 			http.Error(w, "bad body", 400)
@@ -28,7 +28,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		if strings.Contains(request.Messages[1].Content, "+79991234567") || strings.Contains(request.Messages[1].Content, "person@example.test") {
 			t.Error("raw contact passed to model")
 		}
-		isRouter := request.Messages[0].Content == pilotRouterInstruction
+		isRouter := strings.HasPrefix(request.Messages[0].Content, pilotRouterInstruction+"\n")
 		if isRouter && request.MaxTokens != nil {
 			t.Error("Router request included max_tokens")
 		}
@@ -106,5 +106,35 @@ func TestPilotTracePayloadsRequireDebugAndMaskContacts(t *testing.T) {
 				t.Fatal("request or response trace is missing or unredacted")
 			}
 		}
+	}
+}
+
+func TestDecodeStructuredModelReply(t *testing.T) {
+	valid := `{"Intent":"intent_booking_create"}`
+	tests := []struct {
+		name string
+		text string
+		ok   bool
+	}{
+		{"raw JSON", valid, true},
+		{"JSON Markdown", "```json\n" + valid + "\n```", true},
+		{"plain Markdown with CRLF", "  ```\r\n" + valid + "\r\n```  ", true},
+		{"extra field", "```json\n" + `{"Intent":"intent_booking_create","Extra":true}` + "\n```", false},
+		{"wrong field type", `{"Intent":7}`, false},
+		{"truncated JSON", "```json\n" + `{"Intent":` + "\n```", false},
+		{"unclosed fence", "```json\n" + valid, false},
+		{"trailing prose", "```json\n" + valid + "\n```\nГотово", false},
+		{"leading prose", "Готово\n```json\n" + valid + "\n```", false},
+		{"two objects", "```json\n" + valid + "\n" + valid + "\n```", false},
+		{"null", "null", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var decision pilotDecision
+			if got := decodeStructuredModelReply(tc.text, &decision); got != tc.ok ||
+				(got && decision.Intent != "intent_booking_create") {
+				t.Fatalf("decoded = %v, decision = %+v, want success %v", got, decision, tc.ok)
+			}
+		})
 	}
 }
