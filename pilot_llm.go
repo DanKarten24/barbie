@@ -318,10 +318,14 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 	if err != nil {
 		return usage, errors.New("LLM input encoding failed")
 	}
-	body, err := json.Marshal(map[string]any{
-		"model": model, "max_tokens": 500, "response_format": map[string]string{"type": "json_object"},
+	request := map[string]any{
+		"model": model, "response_format": map[string]string{"type": "json_object"},
 		"messages": []map[string]string{{"role": "system", "content": instruction}, {"role": "user", "content": string(raw)}},
-	})
+	}
+	if component != "Router" {
+		request["max_tokens"] = 500
+	}
+	body, err := json.Marshal(request)
 	if err != nil {
 		return usage, errors.New("LLM request encoding failed")
 	}

@@ -17,7 +17,8 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 			return
 		}
 		var request struct {
-			Model    string
+			Model     string
+			MaxTokens *int `json:"max_tokens"`
 			Messages []struct{ Content string }
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) != 2 {
@@ -26,6 +27,13 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		}
 		if strings.Contains(request.Messages[1].Content, "+79991234567") || strings.Contains(request.Messages[1].Content, "person@example.test") {
 			t.Error("raw contact passed to model")
+		}
+		isRouter := request.Messages[0].Content == pilotRouterInstruction
+		if isRouter && request.MaxTokens != nil {
+			t.Error("Router request included max_tokens")
+		}
+		if !isRouter && (request.MaxTokens == nil || *request.MaxTokens != 500) {
+			t.Error("other component did not retain max_tokens: 500")
 		}
 		models <- request.Model
 		replies := map[string]string{
