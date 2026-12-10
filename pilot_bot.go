@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,6 +25,7 @@ type pilotState struct {
 	Branch           BookingBranch
 	Service          BookingService
 	Master           BookingMaster
+	DateTo           string `json:",omitempty"`
 	DateFrom         string `json:",omitempty"`
 	Date             string
 	After            string
@@ -51,6 +53,9 @@ type pilotDecision struct {
 	BranchID               int64
 	ServiceID              int64
 	MasterID               int64
+	DateTo                 string
+	Month                  string
+	MonthPart              string
 	DateFrom               string
 	DateNeedsClarification bool
 	Date                   string
@@ -113,13 +118,15 @@ Use handoff for a clear request requiring staff to act outside salon customer se
 Continue the active booking for corrections and answers to a pending question. Treat a price question during booking as secondary intent_consultation and preserve intent_booking_create.
 Do not choose tools, invent facts, or make claims about booking.`
 
-const pilotBranchInstruction = `Extract booking parameters for the already chosen scenario. Return only BranchIDs (array of integer IDs), Date, DateFrom, After and Time (strings), Confirm, Alternative, Nearest and DateNeedsClarification (booleans).
+const pilotBranchInstruction = `Extract booking parameters for the already chosen scenario. Return only BranchIDs (array of integer IDs), Date, DateFrom, DateTo, Month, MonthPart, After and Time (strings), Confirm, Alternative, Nearest and DateNeedsClarification (booleans).
 Return every explicitly acceptable branch, for example both branches in “на Говорова или на Сакко”. Never guess a branch. Return an empty BranchIDs array if the latest message adds no branch preference. Return Nearest only for an explicit request for the nearest available slots without a specific date. Use Today to resolve relative dates. Confirm only explicit agreement to the active confirmation; changes are never confirmation.` + pilotDateInstruction
 const pilotServiceInstruction = `Match the requested booking service against the supplied branch catalog. Return only ServiceID (integer), or 0 if no service matches. Use the latest message first and relevant history for a follow-up.`
-const pilotTimingInstruction = `Extract the remaining booking parameters for the supplied branch and service. Return only MasterID (integer from the catalog, or 0), Date, DateFrom, After and Time (strings), Confirm, AnyMaster, Alternative, Nearest and DateNeedsClarification (booleans). Use Today for relative dates. Return Nearest only when the latest message requests the nearest availability without a specific date. Confirm only explicit agreement to the active confirmation; changes are never confirmation.` + pilotDateInstruction
+const pilotTimingInstruction = `Extract the remaining booking parameters for the supplied branch and service. Return only MasterID (integer from the catalog, or 0), Date, DateFrom, DateTo, Month, MonthPart, After and Time (strings), Confirm, AnyMaster, Alternative, Nearest and DateNeedsClarification (booleans). Use Today for relative dates. Return Nearest only when the latest message requests the nearest availability without a specific date. Confirm only explicit agreement to the active confirmation; changes are never confirmation.` + pilotDateInstruction
 
 const pilotDateInstruction = `
-Date is a single day (YYYY-MM-DD). DateFrom is the first allowed day of a multi-day search (YYYY-MM-DD). Use only one. “с 23 декабря” -> DateFrom December 23. “после 23 декабря” -> DateFrom December 24. If “после 23 числа” or another day of month has no unambiguous month in the conversation, set DateNeedsClarification=true and leave Date and DateFrom empty. A follow-up naming a month resolves the earlier day. After is only a time of day, e.g. “после 18:00” -> "18:00". After and Time must be HH:MM strings, or "" when absent. Never use a boolean or a date in After.`
+Date is an exact day. DateFrom and DateTo are inclusive lower and upper bounds. All three are YYYY-MM-DD or empty. Use Date alone for a specific day. “после 23-го” starts on the 24th; “до 23-го” ends on the 22nd; “по 23-е” includes the 23rd. Use both bounds for an explicit interval.
+For a named calendar month or a part of it without exact days, return Month as YYYY-MM and MonthPart as "whole", "start", "middle" or "end". The server expands the period; leave the day and bounds empty. The month is known when its name is explicit, including in an answer to a previous question. Do not mark DateNeedsClarification merely because a day is not exact. Use Today to choose the next occurrence of an explicit month without a year. A follow-up naming a month resolves an earlier day if that day was already specified.
+Use prior explicit dates with the same day of month if they resolve the client’s request unambiguously. With no date conflict and no other month indicated, a bare future day of month is in the current month. Set DateNeedsClarification=true only when a necessary date detail still cannot be recovered. Leave Date, DateFrom, DateTo and MonthPart empty; retain Month if it is known. After and Time are times of day in HH:MM or empty strings. Never use a boolean or calendar date in After.`
 
 var pilotIntents = []string{"intent_booking_create", "intent_booking_reschedule", "intent_booking_cancel", "intent_appointment_check", "intent_consultation", "intent_branch_hours", "intent_loyalty_samosale", "intent_promo_welcome", "intent_complaint_postservice", "handoff", "unknown"}
 
@@ -267,6 +274,13 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			d.Intent = state.Intent
 		}
 		turn.Usage.add(usage)
+		dateSource := ""
+		if err == nil && (instruction == pilotBranchInstruction || instruction == pilotTimingInstruction) {
+			err = expandPilotMonth(&d)
+			if err == nil && d.DateNeedsClarification {
+				dateSource = resolvePilotDay(ctx, in, &d)
+			}
+		}
 		if err == nil {
 			err = pilotValidate(in, d)
 		}
@@ -282,6 +296,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			stage = d.Intent
 		}
 		addEvent(component, "ok", stage, start)
+		if dateSource != "" {
+			value := d.Date + d.DateFrom + d.DateTo
+			dispatch("Определяю календарную дату "+value, dateSource)
+		}
 		return d, nil
 	}
 	in := pilotModelInput{Message: message, Now: now, State: previous}
@@ -363,7 +381,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 				return turn
 			}
 			addEvent("orchestrator-model", "error", "advice_unavailable", start)
-		} else if clarify && !d.DateNeedsClarification && d.DateFrom == "" && len(d.BranchIDs) == 0 && d.BranchID == 0 && d.Date == "" && d.Time == "" && !d.AnyMaster && !d.Alternative && len(d.Secondary) == 0 && previous.Step == "slot" {
+		} else if clarify && !d.DateNeedsClarification && d.DateFrom == "" && d.DateTo == "" && len(d.BranchIDs) == 0 && d.BranchID == 0 && d.Date == "" && d.Time == "" && !d.AnyMaster && !d.Alternative && len(d.Secondary) == 0 && previous.Step == "slot" {
 			addEvent("orchestrator-model", "ok", "ambiguous_slot_reply", start)
 			draft.Action = "clarify_slot"
 			return turn
@@ -378,23 +396,23 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if len(d.BranchIDs) > 0 {
 			state.BranchChoices = slices.Clone(d.BranchIDs)
 		}
-		state.Date, state.DateFrom, state.Nearest = "", "", false
+		state.Date, state.DateFrom, state.DateTo, state.Nearest = "", "", "", false
 		state.Options, state.Selected, state.OfferID, state.ConfirmedOfferID, state.OfferAt = nil, nil, "", "", time.Time{}
 		state.Step, state.Pending = "date", []string{"date"}
-		draft.Action = "ask_date_month"
+		draft.Action = pilotDateClarification(ctx, in.Message, d.Month)
 		return turn
 	}
-	if d.DateFrom != "" {
-		state.Date, state.DateFrom = "", d.DateFrom
+	if d.DateFrom != "" || d.DateTo != "" {
+		state.Date, state.DateFrom, state.DateTo = "", d.DateFrom, d.DateTo
 	}
 	if d.Date != "" {
-		state.DateFrom = ""
+		state.DateFrom, state.DateTo = "", ""
 	}
 	choiceIDs := previous.BranchChoices
 	if len(d.BranchIDs) > 0 {
 		choiceIDs = d.BranchIDs
 	}
-	if len(choiceIDs) == 0 && (d.Nearest || state.DateFrom != "") {
+	if len(choiceIDs) == 0 && (d.Nearest || state.DateFrom != "" || state.DateTo != "") {
 		if state.Branch.ID != 0 {
 			choiceIDs = []int64{state.Branch.ID}
 		} else if len(branches) == 1 {
@@ -409,7 +427,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			addEvent("conversation-ux", "ok", draft.Action, time.Now())
 		}
 	}
-	if len(choiceIDs) > 1 || (len(choiceIDs) > 0 && (d.Nearest || state.DateFrom != "" || previous.DateFrom != "" || previous.Nearest || len(previous.BranchChoices) > 1)) {
+	if len(choiceIDs) > 1 || (len(choiceIDs) > 0 && (d.Nearest || state.DateFrom != "" || state.DateTo != "" || previous.DateFrom != "" || previous.DateTo != "" || previous.Nearest || len(previous.BranchChoices) > 1)) {
 		runFlexible(choiceIDs, branchChoice)
 		return turn
 	}
@@ -508,12 +526,12 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	d.Secondary = secondary
 	if branchChoice.Date == "" && d.DateNeedsClarification {
 		resetOffer()
-		state.Date, state.DateFrom = "", ""
-		ask("date", "ask_date_month")
+		state.Date, state.DateFrom, state.DateTo = "", "", ""
+		ask("date", pilotDateClarification(ctx, in.Message, d.Month))
 		return turn
 	}
-	if branchChoice.Date == "" && d.DateFrom != "" {
-		state.Date, state.DateFrom = "", d.DateFrom
+	if branchChoice.Date == "" && (d.DateFrom != "" || d.DateTo != "") {
+		state.Date, state.DateFrom, state.DateTo = "", d.DateFrom, d.DateTo
 		runFlexible([]int64{state.Branch.ID}, d)
 		return turn
 	}
@@ -655,7 +673,10 @@ func pilotValidate(in pilotModelInput, d pilotDecision) error {
 		!(d.MasterID != 0 && d.AnyMaster)
 	if !valid || (d.Date != "" && !validBookingRange(d.Date, d.Date, 0)) ||
 		(d.DateFrom != "" && !validBookingRange(d.DateFrom, d.DateFrom, 0)) ||
-		(d.Date != "" && d.DateFrom != "") || (d.DateNeedsClarification && (d.Date != "" || d.DateFrom != "")) {
+		(d.DateTo != "" && !validBookingRange(d.DateTo, d.DateTo, 0)) ||
+		(d.DateFrom != "" && d.DateTo != "" && d.DateTo < d.DateFrom) ||
+		(d.Date != "" && (d.DateFrom != "" || d.DateTo != "")) ||
+		(d.DateNeedsClarification && (d.Date != "" || d.DateFrom != "" || d.DateTo != "")) {
 		return fmt.Errorf("invalid routing fields")
 	}
 	for _, value := range []string{d.Time, d.After} {
@@ -714,6 +735,8 @@ var pilotActionLabels = map[string]string{
 	"ask_service":            "Уточнить услугу",
 	"ask_master":             "Уточнить мастера",
 	"ask_date_month":         "Уточнить месяц",
+	"ask_date_days":          "Уточнить числа",
+	"no_slots_in_range":      "Предложить другой диапазон дат",
 	"ask_date":               "Уточнить дату",
 	"answer_price":           "Сообщить стоимость",
 	"offer_slots":            "Предложить свободное время",
@@ -727,6 +750,8 @@ var pilotActionLabels = map[string]string{
 
 var pilotActionReasons = map[string]string{
 	"ask_date_month":         "Из запроса и истории неясно, о каком месяце речь",
+	"ask_date_days":          "Месяц известен, но подходящий диапазон не определён",
+	"no_slots_in_range":      "В проверенном диапазоне свободных окон нет",
 	"no_reply":               "Благодарность без нового запроса",
 	"clarify_intent":         "Роутер не определил цель обращения",
 	"clarify_slot":           "Выбранное время неоднозначно",
@@ -884,11 +909,11 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	state.BranchChoices, state.FlexibleBooking = nil, nil
 	state.Nearest = f.Decision.Date == "" && (f.Decision.Nearest || f.Previous.Nearest)
 	if f.Decision.Date != "" {
-		state.Date, state.DateFrom = f.Decision.Date, ""
-	} else if f.Decision.DateFrom != "" {
-		state.Date, state.DateFrom = "", f.Decision.DateFrom
+		state.Date, state.DateFrom, state.DateTo = f.Decision.Date, "", ""
+	} else if f.Decision.DateFrom != "" || f.Decision.DateTo != "" {
+		state.Date, state.DateFrom, state.DateTo = "", f.Decision.DateFrom, f.Decision.DateTo
 	} else if f.Decision.Nearest {
-		state.Date, state.DateFrom = "", ""
+		state.Date, state.DateFrom, state.DateTo = "", "", ""
 	}
 	if f.Decision.After != "" {
 		state.After = f.Decision.After
@@ -929,13 +954,13 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		}
 		return
 	}
-	if state.Date == "" && state.DateFrom == "" && !state.Nearest {
+	if state.Date == "" && state.DateFrom == "" && state.DateTo == "" && !state.Nearest {
 		clearOffer()
 		ask("date", "ask_date")
 		return
 	}
 	canSelect := f.Decision.Time != "" && f.Previous.Step == "slot" && f.Previous.OfferID != "" &&
-		f.Now.Sub(f.Previous.OfferAt) <= 30*time.Minute && state.Date == f.Previous.Date && state.DateFrom == f.Previous.DateFrom && state.After == f.Previous.After &&
+		f.Now.Sub(f.Previous.OfferAt) <= 30*time.Minute && state.Date == f.Previous.Date && state.DateFrom == f.Previous.DateFrom && state.DateTo == f.Previous.DateTo && state.After == f.Previous.After &&
 		!f.Decision.Alternative && !f.Decision.Nearest
 	if canSelect {
 		var choices []BookingSlot
@@ -967,7 +992,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 				}
 				clearOffer()
 				state.Branch, state.Service, state.Master = candidate.Branch, candidate.Service, candidate.Master
-				state.Date, state.DateFrom = selected.StartAt.Format(time.DateOnly), ""
+				state.Date, state.DateFrom, state.DateTo = selected.StartAt.Format(time.DateOnly), "", ""
 				state.BranchChoices, state.FlexibleBooking, state.Nearest = nil, nil, false
 				state.Selected, state.OfferID, state.OfferAt = &selected, f.Trace, f.Now
 				if index := slices.IndexFunc(candidate.Masters, func(master BookingMaster) bool { return master.ID == selected.MasterID }); index >= 0 {
@@ -985,6 +1010,17 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 			return
 		}
 	}
+	if state.DateTo != "" {
+		from := state.DateFrom
+		if from == "" {
+			from = candidates[0].Today.Format(time.DateOnly)
+		}
+		why := "Соблюсти календарный диапазон клиента"
+		if f.Decision.MonthPart != "" {
+			why = "Клиент указал период месяца"
+		}
+		f.Dispatch("Ищу окна с "+from+" по "+state.DateTo, why)
+	}
 	var slots []BookingSlot
 	for _, candidate := range candidates {
 		found, err := f.search(candidate, *state)
@@ -997,7 +1033,12 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	slices.SortStableFunc(slots, func(a, b BookingSlot) int { return a.StartAt.Compare(b.StartAt) })
 	if len(slots) == 0 {
 		clearOffer()
-		ask("date", "no_slots")
+		if state.DateTo != "" {
+			ask("date", "no_slots_in_range")
+			turn.Reply = "В проверенном диапазоне подходящих окон нет. Посмотреть другие даты?"
+		} else {
+			ask("date", "no_slots")
+		}
 		return
 	}
 
@@ -1109,8 +1150,11 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 func (f pilotFlexibleInput) search(candidate pilotFlexibleBranch, state pilotState) ([]BookingSlot, error) {
 	days, date := 1, state.Date
 	firstDay := candidate.Today
-	if date == "" && (state.Nearest || state.DateFrom != "") {
+	if date == "" && (state.Nearest || state.DateFrom != "" || state.DateTo != "") {
 		days = pilotNearestDays
+		if state.DateTo != "" {
+			days = 31
+		}
 		if state.DateFrom > candidate.Today.Format(time.DateOnly) {
 			parsed, err := time.ParseInLocation(time.DateOnly, state.DateFrom, candidate.Today.Location())
 			if err != nil {
@@ -1123,7 +1167,7 @@ func (f pilotFlexibleInput) search(candidate pilotFlexibleBranch, state pilotSta
 		if state.Date == "" {
 			date = firstDay.AddDate(0, 0, day).Format(time.DateOnly)
 		}
-		if date < candidate.Today.Format(time.DateOnly) {
+		if date < candidate.Today.Format(time.DateOnly) || (state.DateTo != "" && date > state.DateTo) {
 			return nil, nil
 		}
 		started := time.Now()
@@ -1160,4 +1204,128 @@ func pilotFilterSlots(slots []BookingSlot, branchID, serviceID, masterID int64, 
 
 func samePilotSlot(a, b BookingSlot) bool {
 	return a.BranchID == b.BranchID && a.ServiceID == b.ServiceID && a.MasterID == b.MasterID && a.StartAt.Equal(b.StartAt) && a.EndAt.Equal(b.EndAt)
+}
+
+const pilotRussianMonthNames = `январ[ьяе]|феврал[ьяе]|март[ае]?|апрел[ьяе]|ма[йяе]|июн[ьяе]|июл[ьяе]|август[ае]?|сентябр[ьяе]|октябр[ьяе]|ноябр[ьяе]|декабр[ьяе]`
+
+var pilotRussianMonths = regexp.MustCompile(`(?i)(^|[^\p{L}])(` + pilotRussianMonthNames + `)([^\p{L}]|$)`)
+var pilotNamedDay = regexp.MustCompile(`(?i)(^|[^\p{L}\d])([0-9]{1,2})(?:-?(?:ое|е|го|й))?\s+(` + pilotRussianMonthNames + `)(?:\s+([0-9]{4})(?:\s+года)?)?([^\p{L}]|$)`)
+var pilotOrdinalDay = regexp.MustCompile(`(?i)(^|[^\p{L}\d])(?:(после|до|по|с)\s+)?([0-9]{1,2})(?:-?(?:ое|е|го|й)(?:\s+числ[оае])?|\s+числ[оае])([^\p{L}\d]|$)`)
+
+func resolvePilotDay(ctx context.Context, in pilotModelInput, d *pilotDecision) string {
+	if d.Month != "" || pilotRussianMonths.MatchString(in.Message) {
+		return ""
+	}
+	days := pilotOrdinalDay.FindAllStringSubmatch(in.Message, -1)
+	if len(days) != 1 {
+		return ""
+	}
+	day, _ := strconv.Atoi(days[0][3])
+	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
+	var reference time.Time
+	for _, line := range history {
+		for _, match := range pilotNamedDay.FindAllStringSubmatch(line.Text, -1) {
+			namedDay, _ := strconv.Atoi(match[2])
+			if namedDay != day {
+				continue
+			}
+			month := pilotMonthNumber(match[3])
+			year := in.Now.Year()
+			if match[4] != "" {
+				year, _ = strconv.Atoi(match[4])
+			} else if month < in.Now.Month() {
+				year++
+			}
+			candidate := time.Date(year, month, day, 0, 0, 0, 0, in.Now.Location())
+			if candidate.Day() != day || (!reference.IsZero() && !reference.Equal(candidate)) {
+				return ""
+			}
+			reference = candidate
+		}
+	}
+	source := "В истории указан тот же день и один месяц"
+	if reference.IsZero() {
+		source = "Число ещё не прошло в текущем месяце"
+		reference = time.Date(in.Now.Year(), in.Now.Month(), day, 0, 0, 0, 0, in.Now.Location())
+		if reference.Day() != day || day < in.Now.Day() {
+			return ""
+		}
+	}
+	switch strings.ToLower(days[0][2]) {
+	case "после":
+		d.DateFrom = reference.AddDate(0, 0, 1).Format(time.DateOnly)
+	case "с":
+		d.DateFrom = reference.Format(time.DateOnly)
+	case "до":
+		d.DateTo = reference.AddDate(0, 0, -1).Format(time.DateOnly)
+	case "по":
+		d.DateTo = reference.Format(time.DateOnly)
+	default:
+		d.Date = reference.Format(time.DateOnly)
+	}
+	d.DateNeedsClarification = false
+	return source
+}
+
+func pilotMonthNumber(name string) time.Month {
+	name = strings.ToLower(name)
+	for index, prefix := range []string{"январ", "феврал", "март", "апрел", "ма", "июн", "июл", "август", "сентябр", "октябр", "ноябр", "декабр"} {
+		if strings.HasPrefix(name, prefix) {
+			return time.Month(index + 1)
+		}
+	}
+	return 0
+}
+
+func pilotDateClarification(ctx context.Context, message, month string) string {
+	if month != "" || pilotRussianMonths.MatchString(message) {
+		return "ask_date_days"
+	}
+	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
+	var known time.Month
+	for _, line := range history {
+		for _, match := range pilotRussianMonths.FindAllStringSubmatch(line.Text, -1) {
+			month := pilotMonthNumber(match[2])
+			if known != 0 && known != month {
+				return "ask_date_month"
+			}
+			known = month
+		}
+	}
+	if known != 0 {
+		return "ask_date_days"
+	}
+	return "ask_date_month"
+}
+
+func expandPilotMonth(d *pilotDecision) error {
+	if d.Month == "" && d.MonthPart == "" {
+		return nil
+	}
+	if d.Date != "" || d.DateFrom != "" || d.DateTo != "" {
+		d.Month, d.MonthPart = "", ""
+		return nil
+	}
+	month, err := time.Parse("2006-01", d.Month)
+	if err != nil {
+		return fmt.Errorf("invalid booking month")
+	}
+	if d.DateNeedsClarification && d.MonthPart == "" {
+		return nil
+	}
+	first, last := month, month.AddDate(0, 1, -1)
+	switch d.MonthPart {
+	case "whole":
+	case "start":
+		last = first.AddDate(0, 0, 6)
+	case "middle":
+		first, last = first.AddDate(0, 0, 9), first.AddDate(0, 0, 19)
+	case "end":
+		first = last.AddDate(0, 0, -6)
+	default:
+		return fmt.Errorf("invalid booking month part")
+	}
+	d.DateFrom, d.DateTo = first.Format(time.DateOnly), last.Format(time.DateOnly)
+	d.DateNeedsClarification, d.Nearest = false, false
+	return nil
 }

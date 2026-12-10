@@ -22,6 +22,8 @@ func (m scriptedPilotModel) Draft(_ context.Context, in pilotDraftInput) (string
 		return "", pilotUsage{}, errors.New("provider unavailable")
 	}
 	switch in.Action {
+	case "ask_date_days":
+		return "Какие числа вам подходят?", pilotUsage{}, nil
 	case "ask_date_month":
 		return "Какой месяц вы имеете в виду?", pilotUsage{}, nil
 	case "clarify_intent":
@@ -248,8 +250,106 @@ func TestPilotSearchesFromFirstAllowedDateAndClarifiesMissingMonth(t *testing.T)
 		}
 	}
 	model.decision = pilotDecision{Intent: "intent_booking_create", DateNeedsClarification: true}
-	clarify := pilotRun(ctx, pilotFixture{}, model, turn.State, "После 23 числа есть запись?", pilotID(), now, true)
+	clarify := pilotRun(ctx, pilotFixture{}, model, turn.State, "После 9 числа есть запись?", pilotID(), now, true)
 	if clarify.State.Handoff != nil || clarify.ReplyActionLabel() != "Уточнить месяц" || clarify.State.DateFrom != "" || len(clarify.State.Options) != 0 {
 		t.Fatalf("unexpected month clarification: %+v", clarify)
 	}
+}
+
+func TestPilotCalendarPeriods(t *testing.T) {
+	tests := []struct{ month, part, first, last string }{
+		{"2026-12", "end", "2026-12-25", "2026-12-31"},
+		{"2028-02", "end", "2028-02-23", "2028-02-29"},
+		{"2026-06", "start", "2026-06-01", "2026-06-07"},
+		{"2027-01", "middle", "2027-01-10", "2027-01-20"},
+		{"2026-11", "whole", "2026-11-01", "2026-11-30"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.month+"/"+tc.part, func(t *testing.T) {
+			d := pilotDecision{Month: tc.month, MonthPart: tc.part}
+			if err := expandPilotMonth(&d); err != nil || d.DateFrom != tc.first || d.DateTo != tc.last {
+				t.Fatalf("unexpected period: %+v, %v", d, err)
+			}
+		})
+	}
+}
+
+func TestPilotResolvesOrdinalFromContextOrCurrentMonth(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		message        string
+		history        []dialogPreviewLine
+		date, from, to string
+		unresolved     bool
+	}{
+		{message: "Запишите на 14ое число", history: []dialogPreviewLine{{Role: "operator", Text: "Есть время 14 декабря и 15 декабря."}, {Role: "operator", Text: "14 декабря к вечеру."}}, date: "2026-12-14"},
+		{message: "Подойдёт 19-е", date: "2026-12-19"},
+		{message: "Что есть после 23 числа?", from: "2026-12-24"},
+		{message: "До 23 числа", to: "2026-12-22"},
+		{message: "На 14-е число", history: []dialogPreviewLine{{Role: "operator", Text: "14 декабря или 14 января"}}, unresolved: true},
+		{message: "На 9-е число", unresolved: true},
+		{message: "В середине февраля", unresolved: true},
+		{message: "На 14-е или 16-е", unresolved: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.message, func(t *testing.T) {
+			ctx := context.WithValue(context.Background(), dialogPreviewContextKey{}, tc.history)
+			result := pilotDecision{DateNeedsClarification: true}
+			resolvePilotDay(ctx, pilotModelInput{Now: now, Message: tc.message}, &result)
+			if result.DateNeedsClarification != tc.unresolved || result.Date != tc.date ||
+				result.DateFrom != tc.from || result.DateTo != tc.to {
+				t.Fatalf("unexpected normalization: %+v", result)
+			}
+		})
+	}
+}
+
+type emptyPeriodBooking struct {
+	pilotFixture
+	dates []string
+}
+
+func (b *emptyPeriodBooking) SearchAvailableSlots(_ context.Context, query BookingSlotQuery) ([]BookingSlot, error) {
+	b.dates = append(b.dates, query.Date)
+	return nil, nil
+}
+
+func TestPilotSearchStaysInsideMonthPeriodAndDoesNotAskForKnownMonth(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	booking := &emptyPeriodBooking{}
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", BranchIDs: []int64{1}, ServiceID: 1, Month: "2026-12", MonthPart: "end"}}
+	turn := pilotRun(context.Background(), booking, model, pilotState{}, "В последних числах декабря", pilotID(), now, true)
+	if turn.State.Handoff != nil || len(booking.dates) != 7 || booking.dates[0] != "2026-12-25" ||
+		booking.dates[6] != "2026-12-31" || !strings.Contains(turn.Reply, "В проверенном диапазоне") {
+		t.Fatalf("unexpected period search: dates=%v, turn=%+v", booking.dates, turn)
+	}
+	model.decision = pilotDecision{Intent: "intent_booking_create", DateNeedsClarification: true}
+	turn = pilotRun(context.Background(), booking, model, pilotState{}, "В августе", pilotID(), now, true)
+	if turn.ReplyActionLabel() != "Уточнить числа" || !strings.Contains(turn.Reply, "Какие числа") {
+		t.Fatalf("asked for an already supplied month: %+v", turn)
+	}
+}
+
+func TestPilotUsesContextDateWithoutChangingNewBookingParameters(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	history := []dialogPreviewLine{
+		{Role: "operator", Text: "Есть время 14 декабря в другом филиале."},
+		{Role: "operator", Text: "14 декабря можно на другую услугу."},
+	}
+	ctx := context.WithValue(context.Background(), dialogPreviewContextKey{}, history)
+	model := scriptedPilotModel{decision: pilotDecision{
+		Intent: "intent_booking_create", BranchIDs: []int64{2}, ServiceID: 1, DateNeedsClarification: true,
+	}}
+	turn := pilotRun(ctx, pilotFixture{}, model, pilotState{},
+		"Можно на 14ое число на Арбате на маникюр?", pilotID(), now, true)
+	if turn.State.Handoff != nil || turn.State.Date != "2026-12-14" || turn.State.Branch.ID != 2 ||
+		turn.State.Service.ID != 1 || turn.ReplyActionLabel() != "Предложить свободное время" {
+		t.Fatalf("unexpected contextual booking: %+v", turn)
+	}
+	for _, event := range turn.Events {
+		if event.Why == "В истории указан тот же день и один месяц" {
+			return
+		}
+	}
+	t.Fatal("debug trace did not record the contextual date decision")
 }
