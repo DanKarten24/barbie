@@ -28,7 +28,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		if strings.Contains(request.Messages[1].Content, "+79991234567") || strings.Contains(request.Messages[1].Content, "person@example.test") {
 			t.Error("raw contact passed to model")
 		}
-		isRouter := strings.HasPrefix(request.Messages[0].Content, pilotRouterInstruction+"\n")
+		isRouter := strings.HasPrefix(request.Messages[0].Content, pilotRouterInstruction+pilotModelContextInstruction)
 		if isRouter && request.MaxTokens != nil {
 			t.Error("Router request included max_tokens")
 		}
@@ -37,8 +37,8 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		}
 		models <- request.Model
 		replies := map[string]string{
-			"text/router":     `{"Intent":"intent_booking_create","BranchID":7}`,
-			"text/extraction": `{"Intent":"intent_booking_create","ServiceID":3}`,
+			"text/router":     `{"Intent":"intent_booking_create"}`,
+			"text/extraction": `{"ServiceID":3}`,
 			"text/advisor":    `{"Clarify":true}`,
 			"text/ux":         `{"Text":"Есть окно в 19:00."}`,
 			"text/invalid":    `{"Unexpected":true}`,
@@ -54,10 +54,10 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 	ctx := context.Background()
 	input := pilotModelInput{Message: "номер +79991234567, person@example.test", Branches: []BookingBranch{{ID: 7}}, Services: []BookingService{{ID: 3}}}
 	d, usage, err := model.Route(ctx, pilotRouterInstruction, input)
-	if err != nil || d.BranchID != 7 || usage.InputTokens != 15 || usage.Cost == nil || *usage.Cost != 0.2 {
+	if err != nil || d.Intent != "intent_booking_create" || usage.InputTokens != 15 || usage.Cost == nil || *usage.Cost != 0.2 {
 		t.Fatalf("route=%+v usage=%+v error=%v", d, usage, err)
 	}
-	d, _, err = model.Route(ctx, pilotExtractionInstruction, input)
+	d, _, err = model.Extract(ctx, pilotServiceInstruction, input)
 	if err != nil || d.ServiceID != 3 {
 		t.Fatalf("extraction=%+v error=%v", d, err)
 	}
@@ -136,5 +136,29 @@ func TestDecodeStructuredModelReply(t *testing.T) {
 				t.Fatalf("decoded = %v, decision = %+v, want success %v", got, decision, tc.ok)
 			}
 		})
+	}
+}
+
+func TestPolzaNormalizationCannotReturnIntent(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Messages []struct{ Content string } }
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) != 2 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if strings.Contains(request.Messages[0].Content, "Classify the Russian customer message") ||
+			strings.Contains(request.Messages[1].Content, "\"Intents\"") ||
+			!strings.Contains(request.Messages[1].Content, "\"Intent\":\"intent_booking_create\"") {
+			t.Error("normalizer was given a routing task or lacks the chosen scenario")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]string{"content": `{"BranchIDs":[1,2],"Intent":"intent_appointment_check"}`}}},
+		})
+	}))
+	defer server.Close()
+	model := polzaModel{config: pilotModelConfig{Extraction: "text/extraction"}, endpoint: server.URL, client: server.Client()}
+	input := pilotModelInput{State: pilotState{Intent: "intent_booking_create"}}
+	if _, _, err := model.Extract(context.Background(), pilotBranchInstruction, input); err == nil {
+		t.Fatal("normalizer accepted a field that could reclassify the scenario")
 	}
 }

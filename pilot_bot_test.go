@@ -38,8 +38,15 @@ func (m scriptedPilotModel) Draft(_ context.Context, in pilotDraftInput) (string
 	}
 }
 
-func (m scriptedPilotModel) Route(_ context.Context, _ string, in pilotModelInput) (pilotDecision, pilotUsage, error) {
+func (m scriptedPilotModel) Route(_ context.Context, _ string, _ pilotModelInput) (pilotDecision, pilotUsage, error) {
+	return pilotDecision{Intent: m.decision.Intent, Secondary: m.decision.Secondary}, pilotUsage{}, nil
+}
+
+func (m scriptedPilotModel) Extract(_ context.Context, instruction string, in pilotModelInput) (pilotDecision, pilotUsage, error) {
 	decision := m.decision
+	if instruction == pilotBranchInstruction && decision.BranchID != 0 {
+		decision.BranchIDs = []int64{decision.BranchID}
+	}
 	if len(in.Branches) == 0 {
 		decision.BranchID = 0
 	}
@@ -177,5 +184,46 @@ func TestPilotTraceShowsClarificationDecisionBeforeDraft(t *testing.T) {
 		if got := rows[index].Heading(); got != heading {
 			t.Fatalf("row %d: got %q, want %q", index, got, heading)
 		}
+	}
+}
+
+func TestPilotOffersNearestSlotsInBothBranchesAndChecksSelectedBranch(t *testing.T) {
+	zone, err := time.LoadLocation("Europe/Moscow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 10, 21, 0, 0, 0, zone)
+	booking := pilotFixture{}
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", BranchIDs: []int64{1, 2}, ServiceID: 1, Nearest: true}}
+	offer := pilotRun(context.Background(), booking, model, pilotState{},
+		"Ближайшие окна на маникюр на Тверской или Арбате", pilotID(), now, true)
+	if offer.State.Handoff != nil || len(offer.State.Options) != 2 || offer.State.Step != "slot" ||
+		!strings.Contains(offer.Reply, "Тверская · 11.12 · 18:30") || !strings.Contains(offer.Reply, "Арбат · 11.12 · 18:30") {
+		t.Fatalf("unexpected offer: %+v", offer)
+	}
+	encoded, err := json.Marshal(offer.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved pilotState
+	if err := json.Unmarshal(encoded, &saved); err != nil {
+		t.Fatal(err)
+	}
+	model.decision = pilotDecision{Intent: "intent_booking_create", Time: "18:30"}
+	ambiguous := pilotRun(context.Background(), booking, model, saved, "В 18:30", pilotID(), now.Add(time.Minute), true)
+	if ambiguous.State.Selected != nil || !strings.Contains(ambiguous.Reply, "какой вариант") ||
+		!strings.Contains(ambiguous.Reply, "Тверская") || !strings.Contains(ambiguous.Reply, "Арбат") {
+		t.Fatalf("did not disambiguate equal times: %+v", ambiguous)
+	}
+	model.decision.BranchIDs = []int64{2}
+	picked := pilotRun(context.Background(), booking, model, ambiguous.State, "На Арбате в 18:30", pilotID(), now.Add(2*time.Minute), true)
+	if picked.State.Selected == nil || picked.State.Branch.ID != 2 || picked.State.Selected.BranchID != 2 ||
+		picked.State.Step != "confirmation" || picked.State.Date != "2026-12-11" {
+		t.Fatalf("did not bind selected slot to the correct branch: %+v", picked)
+	}
+	model.decision = pilotDecision{Intent: "intent_booking_create", Confirm: true}
+	confirmed := pilotRun(context.Background(), booking, model, picked.State, "Подтверждаю", pilotID(), now.Add(3*time.Minute), true)
+	if confirmed.State.ConfirmedOfferID != picked.State.OfferID || confirmed.State.Branch.ID != 2 {
+		t.Fatalf("did not confirm the same branch and offer: %+v", confirmed)
 	}
 }
