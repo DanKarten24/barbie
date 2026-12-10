@@ -175,6 +175,19 @@ type pilotDebugRow struct {
 }
 
 func (row pilotDebugRow) Heading() string {
+	if row.Outcome.Component == "orchestrator-dispatch" {
+		heading := "Orchestrator · " + row.Outcome.Reason
+		if row.Outcome.Why != "" {
+			heading += " · " + row.Outcome.Why
+		}
+		return heading
+	}
+	if row.Outcome.Component == "orchestrator" && row.Outcome.Why != "" {
+		return "Orchestrator · " + row.Outcome.Explanation() + " · " + row.Outcome.Why
+	}
+	if row.Outcome.Component == "orchestrator-model" || row.Outcome.Component == "Orchestrator · проверка неоднозначности" {
+		return "Модель проверки неоднозначности · " + row.Outcome.Explanation()
+	}
 	if row.Outcome.Component == "booking-extraction" && row.Outcome.Result == "ok" && row.Outcome.Reason == "intent_booking_create" {
 		return "Нормализация · Параметры записи проверены"
 	}
@@ -185,7 +198,23 @@ func (row pilotDebugRow) Heading() string {
 	if row.Outcome.Component == "router" {
 		return "Router · " + row.Outcome.Explanation()
 	}
-	return row.Outcome.DebugHeading() + " · " + row.Outcome.Explanation()
+	heading := row.Outcome.DebugHeading() + " · " + row.Outcome.Explanation()
+	if row.Outcome.Why != "" {
+		heading += " · " + row.Outcome.Why
+	}
+	return heading
+}
+
+func (row pilotDebugRow) StartedByOrchestrator() bool {
+	switch row.Outcome.Component {
+	case "Router", "router", "YCLIENTS", "Нормализация", "booking-extraction",
+		"Orchestrator · проверка неоднозначности", "orchestrator-model",
+		"Conversation UX", "conversation-ux", "handoff",
+		"branch-directory-read", "service-catalog-read", "master-directory-read", "slot-search":
+		return true
+	default:
+		return false
+	}
 }
 
 func (row pilotDebugRow) Entries() []pilotDebugEntry {

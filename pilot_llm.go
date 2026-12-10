@@ -163,6 +163,7 @@ type polzaModel struct {
 }
 
 type pilotOutputAdvisor interface {
+	ClarificationEnabled() bool
 	Clarify(context.Context, pilotDecision, string) (bool, pilotUsage, error)
 }
 
@@ -226,8 +227,12 @@ func (m polzaModel) Route(ctx context.Context, instruction string, in pilotModel
 	return d, usage, err
 }
 
+func (m polzaModel) ClarificationEnabled() bool {
+	return m.config.Orchestrator != ""
+}
+
 func (m polzaModel) Clarify(ctx context.Context, d pilotDecision, expected string) (bool, pilotUsage, error) {
-	if m.config.Orchestrator == "" {
+	if !m.ClarificationEnabled() {
 		return false, pilotUsage{}, nil
 	}
 	var result struct{ Clarify *bool }

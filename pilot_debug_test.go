@@ -44,6 +44,11 @@ func TestPilotDebugGroupsCallsWithOutcomesAndPayloads(t *testing.T) {
 		t.Fatalf("unexpected YCLIENTS or UX rows: %+v / %+v", rows[1], rows[6])
 	}
 
+	if !rows[0].StartedByOrchestrator() || !rows[1].StartedByOrchestrator() || !rows[4].StartedByOrchestrator() ||
+		rows[5].StartedByOrchestrator() || !strings.HasPrefix(rows[4].Heading(), "Модель проверки неоднозначности · ") {
+		t.Fatalf("unexpected stage ownership: %+v", rows)
+	}
+
 	for _, template := range []struct {
 		name string
 		data any

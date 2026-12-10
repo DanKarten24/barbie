@@ -82,6 +82,8 @@ type interruptAdvisor struct {
 	stop context.CancelFunc
 }
 
+func (m interruptAdvisor) ClarificationEnabled() bool { return true }
+
 func (m interruptAdvisor) Clarify(ctx context.Context, _ pilotDecision, _ string) (bool, pilotUsage, error) {
 	m.stop()
 	return false, pilotUsage{}, ctx.Err()

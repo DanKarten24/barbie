@@ -107,6 +107,7 @@ type pilotEvent struct {
 	DurationMS int64
 	Result     string
 	Reason     string
+	Why        string      `json:",omitempty"`
 	Detail     string      `json:",omitempty"`
 	Model      string      `json:",omitempty"`
 	HTTPStatus int         `json:",omitempty"`
@@ -154,8 +155,12 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	state := &turn.State
 	state.Version++
 	state.SpecsVersion, state.Mode = pilotSpecsVersion, "draft_only"
-	addEvent := func(component, result, reason string, started time.Time) {
+	addEvent := func(component, result, reason string, started time.Time) *pilotEvent {
 		turn.Events = append(turn.Events, pilotEvent{Component: component, DurationMS: time.Since(started).Milliseconds(), Result: result, Reason: reason})
+		return &turn.Events[len(turn.Events)-1]
+	}
+	dispatch := func(action, why string) {
+		addEvent("orchestrator-dispatch", "ok", action, time.Now()).Why = why
 	}
 	recordUsage := func(usage pilotUsage) {
 		turn.Usage.InputTokens += usage.InputTokens
@@ -176,6 +181,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if draft.DiscussPrice {
 			draft.PriceMin, draft.PriceMax = state.Service.PriceMin, state.Service.PriceMax
 		}
+		dispatch("Вызываю Conversation UX", "Сформулировать черновик для выбранного действия")
 		draftCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 		defer cancel()
 		start := time.Now()
@@ -195,6 +201,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		addEvent("conversation-ux", "ok", draft.Action, start)
 	}()
 	handoff := func(reason string) {
+		dispatch("Запускаю Handoff", debugReasons[reason])
 		state.Handoff = &pilotHandoff{reason, fmt.Sprintf("Сценарий %s, шаг %s, филиал %s, услуга %s, дата %s", state.Intent, state.Step, state.Branch.Name, state.Service.Name, state.Date), slices.Clone(state.Pending)}
 		state.Step, state.Mode = "handoff", "test_handoff"
 		draft.Action = "test_handoff"
@@ -205,9 +212,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			turn.State = previous
 			return
 		}
-		addEvent("orchestrator", state.Mode, draft.Action, started)
+		decision := addEvent("orchestrator", state.Mode, draft.Action, started)
+		decision.Why = pilotActionReasons[draft.Action]
 		if detailed {
-			turn.Events[len(turn.Events)-1].Detail = fmt.Sprintf("Шаг: %s → %s · версия %d",
+			decision.Detail = fmt.Sprintf("Шаг: %s → %s · версия %d",
 				pilotStepForDebug(previous.Step), pilotStepForDebug(state.Step), state.Version)
 		}
 	}()
@@ -217,12 +225,14 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		draft.Action = "awaiting_operator"
 		return turn
 	}
-	addEvent("orchestrator-start", "ok", "route_message", started)
+	contextEvent := addEvent("orchestrator-start", "ok", "prepare_context", started)
+	contextEvent.Why = "Учесть историю и текущий шаг"
 	if detailed {
 		history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
-		turn.Events[len(turn.Events)-1].Detail = fmt.Sprintf("Шаг: %s · сообщений из истории: %d",
+		contextEvent.Detail = fmt.Sprintf("Шаг: %s · сообщений из истории: %d",
 			pilotStepForDebug(previous.Step), len(history))
 	}
+	dispatch("Вызываю Router", "Определить цель последнего сообщения")
 	if pilotCourtesy.MatchString(strings.TrimSpace(message)) {
 		turn.Intent = "no_reply"
 		addEvent("router", "ok", "courtesy_only", time.Now())
@@ -258,7 +268,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	switch d.Intent {
 	case "intent_booking_create":
 		state.Intent = d.Intent
-		addEvent("orchestrator-route", "ok", "start_booking", time.Now())
+		addEvent("orchestrator-route", "ok", "start_booking", time.Now()).Why = "Роутер определил запрос на новую запись"
 	case "unknown":
 		draft.Action = "clarify_intent"
 		return turn
@@ -274,7 +284,12 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		handoff(reason)
 		return turn
 	}
+	catalogSource := "у YCLIENTS"
+	if _, fixture := booking.(pilotFixture); fixture {
+		catalogSource = "из тестового каталога"
+	}
 	start := time.Now()
+	dispatch("Запрашиваю филиалы "+catalogSource, "Сопоставить филиал из сообщения с каталогом сети")
 	branches, err := booking.GetBranches(ctx)
 	if err != nil {
 		addEvent("branch-directory-read", "error", "branch_lookup_failed", start)
@@ -297,13 +312,15 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		initialBranch = branches[0]
 	}
 	in.Now, in.Branches = routingNow(initialBranch), branches
+	dispatch("Вызываю нормализацию филиала", "Найти филиал из сообщения в каталоге сети")
 	d, err = route(in, pilotExtractionInstruction, "booking-extraction", "branch_parameters_checked")
 	if err != nil || d.Intent != state.Intent {
 		handoff("route_conflict")
 		return turn
 	}
 	advisor, advisory := model.(pilotOutputAdvisor)
-	if advisory && d.Intent == "intent_booking_create" && !d.Confirm {
+	if advisory && advisor.ClarificationEnabled() && !d.Confirm {
+		dispatch("Вызываю модель проверки неоднозначности", "Проверить, нужен ли дополнительный вопрос")
 		adviceCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 		start := time.Now()
 		clarify, usage, err := advisor.Clarify(adviceCtx, d, previous.Step)
@@ -318,6 +335,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			addEvent("orchestrator-model", "ok", "ambiguous_slot_reply", start)
 			draft.Action = "clarify_slot"
 			return turn
+		} else if clarify {
+			addEvent("orchestrator-model", "ok", "advice_continue", start)
+		} else {
+			addEvent("orchestrator-model", "ok", "advice_no_clarification", start)
 		}
 	}
 	if d.BranchID != 0 {
@@ -358,6 +379,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return turn
 	}
 	start = time.Now()
+	dispatch("Запрашиваю услуги "+catalogSource, "Получить каталог выбранного филиала")
 	services, err := booking.GetServices(ctx, state.Branch.ID)
 	if err != nil {
 		addEvent("service-catalog-read", "error", "catalog_unavailable", start)
@@ -366,6 +388,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	addEvent("service-catalog-read", "ok", "branch_catalog", start)
 	in.Now, in.Services = routingNow(state.Branch), services
+	dispatch("Вызываю нормализацию услуги", "Сопоставить услугу из сообщения с каталогом")
 	d, err = route(in, pilotExtractionInstruction, "booking-extraction", "service_parameters_checked")
 	if err != nil || d.Intent != state.Intent || (d.BranchID != 0 && d.BranchID != state.Branch.ID) {
 		handoff("route_conflict")
@@ -389,6 +412,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return turn
 	}
 	start = time.Now()
+	dispatch("Запрашиваю мастеров "+catalogSource, "Узнать, кто оказывает выбранную услугу")
 	masters, err := booking.GetMasters(ctx, state.Branch.ID, state.Service.ID)
 	if err != nil {
 		addEvent("master-directory-read", "error", "masters_unavailable", start)
@@ -397,6 +421,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	addEvent("master-directory-read", "ok", "service_binding", start)
 	in.Masters = masters
+	dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера и уточнить дату и время")
 	d, err = route(in, pilotExtractionInstruction, "booking-extraction", "master_parameters_checked")
 	if err != nil || d.Intent != state.Intent || (d.BranchID != 0 && d.BranchID != state.Branch.ID) || (d.ServiceID != 0 && d.ServiceID != state.Service.ID) {
 		handoff("route_conflict")
@@ -441,6 +466,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	search := func() ([]BookingSlot, error) {
 		start := time.Now()
+		dispatch("Запрашиваю свободное время "+catalogSource, "Проверить доступность окон по параметрам записи")
 		slots, err := booking.SearchAvailableSlots(ctx, BookingSlotQuery{BranchID: state.Branch.ID, ServiceID: state.Service.ID, MasterID: state.Master.ID, Date: state.Date})
 		if err != nil {
 			addEvent("slot-search", "error", "slot_query_failed", start)
@@ -612,6 +638,23 @@ var pilotActionLabels = map[string]string{
 	"awaiting_operator":      "Дождаться оператора",
 }
 
+var pilotActionReasons = map[string]string{
+	"no_reply":               "Благодарность без нового запроса",
+	"clarify_intent":         "Роутер не определил цель обращения",
+	"clarify_slot":           "Выбранное время неоднозначно",
+	"ask_branch":             "Филиал не определён",
+	"ask_service":            "Услуга не определена",
+	"ask_master":             "Мастер не определён",
+	"ask_date":               "Для поиска нужна актуальная дата",
+	"answer_price":           "Клиент спросил стоимость",
+	"offer_slots":            "Есть доступные окна",
+	"ask_confirmation":       "Клиент выбрал окно",
+	"confirmed_in_test_only": "Клиент подтвердил, окно ещё доступно",
+	"no_slots":               "Подходящих окон нет",
+	"master_unavailable":     "Выбранный мастер недоступен для этой услуги",
+	"awaiting_operator":      "Диалог уже ожидает оператора",
+}
+
 var debugStages = map[string]string{
 	"orchestrator-start":    "Начало обработки",
 	"orchestrator-route":    "Выбор сценария",
@@ -633,7 +676,10 @@ var debugStages = map[string]string{
 }
 
 var debugReasons = map[string]string{
-	"route_message":                                "Контекст подготовлен, передаём сообщение роутеру",
+	"prepare_context":                              "Контекст подготовлен",
+	"ambiguous_slot_reply":                         "Модель предложила уточнить выбранное время",
+	"advice_continue":                              "Модель предложила уточнение, сценарий продолжен по проверенным параметрам",
+	"advice_no_clarification":                      "Модель не предложила уточнений",
 	"handoff_already_active":                       "Диалог уже ожидает оператора",
 	"start_booking":                                "Запускаем сценарий записи",
 	"courtesy_only":                                "Благодарность без нового запроса",

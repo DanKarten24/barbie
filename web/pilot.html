@@ -29,6 +29,7 @@
 {{range .DebugRows}}
 <li><details class="debug-details">
   <summary><strong>{{.Heading}}</strong></summary>
+  {{if .StartedByOrchestrator}}<p>Запустил Orchestrator</p>{{end}}
   {{range .Entries}}
   {{template "debug-event-details" .}}
   {{if .HasPayload}}
