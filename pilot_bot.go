@@ -589,15 +589,6 @@ func (turn pilotTurn) NoReply() bool {
 	return turn.Intent == "no_reply"
 }
 
-func (turn pilotTurn) ReplyModel() string {
-	for _, event := range turn.Events {
-		if event.Component == "Conversation UX" && event.Model != "" {
-			return event.Model
-		}
-	}
-	return ""
-}
-
 func (turn pilotTurn) TestTime() string {
 	if turn.CreatedAt.IsZero() {
 		return ""
