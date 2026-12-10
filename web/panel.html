@@ -276,17 +276,10 @@
       <form method="dialog"><button class="test-connection" aria-label="Закрыть" type="submit">×</button></form>
     </header>
     <p><small>Trace ID {{.Turn.TraceID}}</small></p>
-    {{range .Turn.Events}}
+    {{range .Turn.DebugRows}}
     <details class="debug-details">
-      <summary><strong>{{.DebugHeading}}</strong> · {{.Explanation}}</summary><p><code>{{.Component}} · {{.Result}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}</code></p>
-      <p>{{.Reason}} · {{.DurationMS}} мс{{if .Model}} · {{.Model}}{{end}}</p>
-    </details>
-    {{end}}
-    {{range .Turn.Payloads}}
-    <details class="debug-details">
-      <summary title="Открыть запрос и ответ модели"><span aria-hidden="true">ⓘ</span> Данные модели · шаг {{.Event}}</summary>
-      <p><strong>Запрос</strong></p><pre class="pilot-payload">{{.Request}}</pre>
-      <p><strong>Ответ</strong></p><pre class="pilot-payload">{{.Response}}</pre>
+      <summary><strong>{{.Heading}}</strong></summary>
+      {{range .Entries}}{{template "debug-event-details" .}}{{template "debug-inline-payload" .Payload}}{{end}}
     </details>
     {{end}}
   </dialog>

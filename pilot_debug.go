@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -160,4 +161,89 @@ func (event pilotEvent) DebugHeading() string {
 		return component
 	}
 	return component + " · " + stage
+}
+
+type pilotDebugEntry struct {
+	pilotEvent
+	Index   int
+	Payload pilotPayload
+}
+
+type pilotDebugRow struct {
+	Outcome pilotDebugEntry
+	Calls   []pilotDebugEntry
+}
+
+func (row pilotDebugRow) Heading() string {
+	if row.Outcome.Component == "booking-extraction" && row.Outcome.Result == "ok" {
+		return "Нормализация · Параметры записи проверены"
+	}
+	if len(row.Calls) != 0 && row.Outcome.Attempt == 0 {
+		component, _, _ := strings.Cut(row.Calls[0].Component, " · ")
+		return component + " · " + row.Outcome.Explanation()
+	}
+	return row.Outcome.DebugHeading() + " · " + row.Outcome.Explanation()
+}
+
+func (row pilotDebugRow) Entries() []pilotDebugEntry {
+	return append(slices.Clone(row.Calls), row.Outcome)
+}
+
+func (turn pilotTurn) DebugRows() []pilotDebugRow {
+	payloads := make(map[int]pilotPayload, len(turn.Payloads))
+	for _, payload := range turn.Payloads {
+		payloads[payload.Event] = payload
+	}
+	var rows []pilotDebugRow
+	for index, event := range turn.Events {
+		entry := pilotDebugEntry{event, index, payloads[index]}
+		row := pilotDebugRow{Outcome: entry}
+		for len(rows) > 0 {
+			last := rows[len(rows)-1]
+			if !debugCallMatches(event, last.Outcome.pilotEvent) {
+				break
+			}
+			calls := append(last.Calls, last.Outcome)
+			row.Calls = append(calls, row.Calls...)
+			rows = rows[:len(rows)-1]
+			if event.Component != "slot-search" {
+				break
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// Calls and their outcomes are emitted synchronously in the turn. Match the
+// operation as well as adjacency so separate calls on the same trace stay distinct.
+func debugCallMatches(outcome, call pilotEvent) bool {
+	if outcome.Attempt > 1 {
+		return outcome.Attempt == call.Attempt+1 && outcome.Component == call.Component &&
+			outcome.Reason == call.Reason && outcome.Model == call.Model
+	}
+	switch outcome.Component {
+	case "router":
+		return call.Component == "Router"
+	case "booking-extraction":
+		return call.Component == "Нормализация"
+	case "orchestrator-model":
+		return call.Component == "Orchestrator · проверка неоднозначности"
+	case "conversation-ux":
+		return call.Component == "Conversation UX"
+	}
+	if call.Component != "YCLIENTS" {
+		return false
+	}
+	switch outcome.Component {
+	case "branch-directory-read":
+		return call.Reason == "eligible_branches"
+	case "service-catalog-read":
+		return call.Reason == "services"
+	case "master-directory-read":
+		return call.Reason == "masters"
+	case "slot-search":
+		return call.Reason == "slots" || call.Reason == "masters"
+	}
+	return false
 }

@@ -1,0 +1,13 @@
+{{define "debug-event-details"}}
+<p><code>{{.Component}} · {{.Result}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}</code>
+  {{if .Attempt}} · Попытка {{.Attempt}}{{end}}</p>
+<p>{{.Reason}} · {{.DurationMS}} мс{{if .Model}} · {{.Model}}{{end}}</p>
+{{with .Tokens}}<p>{{.InputTokens}} токенов на входе · {{.OutputTokens}} на выходе{{with .Cost}} · {{.}} ₽{{end}}</p>{{end}}
+{{end}}
+
+{{define "debug-inline-payload"}}
+{{if or .Request .Response}}
+<p><strong>Запрос</strong></p><pre class="pilot-payload">{{.Request}}</pre>
+<p><strong>Ответ</strong></p><pre class="pilot-payload">{{.Response}}</pre>
+{{end}}
+{{end}}

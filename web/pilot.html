@@ -25,18 +25,21 @@
 {{with .Usage}}{{if or .InputTokens .OutputTokens .Cost}}<p>Токены {{.InputTokens}} на входе, {{.OutputTokens}} на выходе{{with .Cost}} · стоимость {{.}} ₽{{end}}</p>{{end}}{{end}}
 {{$version := .State.Version}}
 <ol class="pilot-journal-steps">
-{{range $index, $event := .Events}}
-<li>
-  <details class="debug-details"><summary><strong>{{.DebugHeading}}</strong> · {{.Explanation}}</summary><p><code>{{.Component}} · {{.Result}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}</code></p>{{with .Model}}<p><code>{{.}}</code></p>{{end}}
-  <p>{{.Reason}} · {{.DurationMS}} мс</p>
-  {{with .Tokens}}<p>{{.InputTokens}} токенов на входе · {{.OutputTokens}} на выходе{{with .Cost}} · {{.}} ₽{{end}}</p>{{end}}
+{{$id := $.ID}}
+{{range .DebugRows}}
+<li><details class="debug-details">
+  <summary><strong>{{.Heading}}</strong></summary>
+  {{range .Entries}}
+  {{template "debug-event-details" .}}
   {{if .HasPayload}}
-  <div class="integration-actions">
-    <button class="test-connection" type="button" data-payload="/pilot/debug?id={{$.ID}}&amp;version={{$version}}&amp;event={{$index}}" data-field="Request" aria-label="Запрос в LLM" title="Запрос в LLM">↗</button>
-    <button class="test-connection" type="button" data-payload="/pilot/debug?id={{$.ID}}&amp;version={{$version}}&amp;event={{$index}}" data-field="Response" aria-label="Ответ LLM" title="Ответ LLM">↙</button>
+  <div data-payload-group>
+    <div class="integration-actions">
+    <button class="test-connection" type="button" data-payload="/pilot/debug?id={{$id}}&amp;version={{$version}}&amp;event={{.Index}}" data-field="Request">Запрос{{if gt .Attempt 1}} (попытка {{.Attempt}}){{end}}</button>
+    <button class="test-connection" type="button" data-payload="/pilot/debug?id={{$id}}&amp;version={{$version}}&amp;event={{.Index}}" data-field="Response">Ответ{{if gt .Attempt 1}} (попытка {{.Attempt}}){{end}}</button>
+    </div>
+    <pre class="pilot-payload" hidden aria-live="polite"></pre>
   </div>
-  <pre class="pilot-payload" hidden aria-live="polite"></pre>
-  {{end}}
+  {{end}}{{end}}
 </details></li>
 {{end}}
 </ol>
@@ -61,7 +64,7 @@ for (const button of document.querySelectorAll("[data-journal]")) {
 }
 for (const button of document.querySelectorAll("[data-payload]")) {
   button.addEventListener("click", async () => {
-    const target = button.closest("li").querySelector("pre");
+    const target = button.closest("[data-payload-group]").querySelector("pre");
     target.hidden = false;
     target.textContent = "Загрузка…";
     try {
