@@ -42,6 +42,21 @@ test("ordering preserves submillisecond provider timestamps", () => {
   assert.equal(run("ordered().map(entry => entry[1].ID).join(',')"), "2,1");
 });
 
+test("lazy avatars wait for loading and recover after an error", () => {
+  const run = panel();
+  run(`
+    const events = {};
+    const image = {
+      currentSrc: "", complete: true, naturalWidth: 0, hidden: false,
+      addEventListener(name, callback) { events[name] = callback; }
+    };
+    watchAvatars({querySelectorAll: () => [image]});
+  `);
+  assert.equal(run("image.hidden"), false);
+  assert.equal(run("events.error(); image.hidden"), true);
+  assert.equal(run("events.load(); image.hidden"), false);
+});
+
 test("linked Umnico sources show one copy of the same provider message", () => {
   const run = panel();
   run(`

@@ -11,7 +11,8 @@ toggle.addEventListener("click", () => {
 function watchAvatars(container) {
   container.querySelectorAll(".dialog-avatar-image").forEach(image => {
     image.addEventListener("error", () => { image.hidden = true; });
-    if (image.complete && !image.naturalWidth) image.hidden = true;
+    image.addEventListener("load", () => { image.hidden = false; });
+    if (image.currentSrc && image.complete && !image.naturalWidth) image.hidden = true;
   });
 }
 watchAvatars(document);
@@ -183,6 +184,7 @@ function advanceLatestLocal(rows) {
 }
 
 const dialogList = document.querySelector(".dialog-list");
+let dialogListMarkup = dialogList?.innerHTML;
 dialogList?.addEventListener("click", event => {
   const button = event.target.closest(".load-older-dialogs");
   if (button) refreshDialogs(button);
@@ -203,7 +205,8 @@ async function refreshDialogs(button) {
     const list = dialogList;
     const next = template.content.querySelector(".dialog-list");
     if (next) list.dataset.through = next.dataset.through;
-    if (next && list.innerHTML !== next.innerHTML) {
+    if (next && dialogListMarkup !== next.innerHTML) {
+      dialogListMarkup = next.innerHTML;
       const scroll = list.scrollTop;
       list.replaceChildren(...next.childNodes);
       watchAvatars(list);
