@@ -263,7 +263,7 @@
   </div>
   {{if .Turn.State.Handoff}}
   <p><em>Передаю оператору</em></p>
-  {{else}}
+  {{else if not .Turn.NoReply}}
   <article class="chat-bubble bot-example">
     {{if .Error}}<p>{{.Error}}</p>{{else}}<p>{{.Turn.Reply}}</p>
     {{end}}

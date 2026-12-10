@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -108,6 +107,7 @@ type pilotEvent struct {
 	DurationMS int64
 	Result     string
 	Reason     string
+	Detail     string      `json:",omitempty"`
 	Model      string      `json:",omitempty"`
 	HTTPStatus int         `json:",omitempty"`
 	HasPayload bool        `json:",omitempty"`
@@ -126,6 +126,8 @@ type pilotTurn struct {
 	Usage       pilotUsage
 	Payloads    []pilotPayload `json:"-"`
 }
+
+var pilotCourtesy = regexp.MustCompile(`(?i)^\s*(большое спасибо|спасибо(?: большое)?|благодарю)[\s\p{P}\p{S}\x{FE0E}\x{FE0F}\x{200D}]*$`)
 
 var pilotDraftClock = regexp.MustCompile(`\b(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\b`)
 
@@ -167,7 +169,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	draft := pilotDraftInput{Message: modelText(message)}
 	defer func() {
-		if state.Handoff != nil || ctx.Err() != nil {
+		if state.Handoff != nil || turn.NoReply() || ctx.Err() != nil {
 			return
 		}
 		draft.Branch, draft.Service, draft.Date = state.Branch.Name, state.Service.Name, state.Date
@@ -203,18 +205,31 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			turn.State = previous
 			return
 		}
-		reason := state.Step
+		addEvent("orchestrator", state.Mode, draft.Action, started)
 		if detailed {
-			reason = previous.Step + " → " + state.Step + "; версия " + strconv.FormatInt(state.Version, 10)
+			turn.Events[len(turn.Events)-1].Detail = fmt.Sprintf("Шаг: %s → %s · версия %d",
+				pilotStepForDebug(previous.Step), pilotStepForDebug(state.Step), state.Version)
 		}
-		addEvent("orchestrator", state.Mode, reason, started)
 	}()
 	if previous.Handoff != nil {
+		addEvent("orchestrator-start", "ok", "handoff_already_active", started)
 		state.Step, state.Mode = "handoff", "test_handoff"
 		draft.Action = "awaiting_operator"
 		return turn
 	}
-	route := func(in pilotModelInput, instruction, component string) (pilotDecision, error) {
+	addEvent("orchestrator-start", "ok", "route_message", started)
+	if detailed {
+		history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
+		turn.Events[len(turn.Events)-1].Detail = fmt.Sprintf("Шаг: %s · сообщений из истории: %d",
+			pilotStepForDebug(previous.Step), len(history))
+	}
+	if pilotCourtesy.MatchString(strings.TrimSpace(message)) {
+		turn.Intent = "no_reply"
+		addEvent("router", "ok", "courtesy_only", time.Now())
+		draft.Action = "no_reply"
+		return turn
+	}
+	route := func(in pilotModelInput, instruction, component, stage string) (pilotDecision, error) {
 		modelCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 		defer cancel()
 		start := time.Now()
@@ -227,11 +242,14 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			addEvent(component, "error", "route_invalid_or_unavailable", start)
 			return d, err
 		}
-		addEvent(component, "ok", d.Intent, start)
+		if stage == "" {
+			stage = d.Intent
+		}
+		addEvent(component, "ok", stage, start)
 		return d, nil
 	}
 	in := pilotModelInput{Message: message, Now: now, State: previous}
-	d, err := route(in, pilotRouterInstruction, "router")
+	d, err := route(in, pilotRouterInstruction, "router", "")
 	if err != nil {
 		handoff("routing_unavailable")
 		return turn
@@ -240,6 +258,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	switch d.Intent {
 	case "intent_booking_create":
 		state.Intent = d.Intent
+		addEvent("orchestrator-route", "ok", "start_booking", time.Now())
 	case "unknown":
 		draft.Action = "clarify_intent"
 		return turn
@@ -278,7 +297,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		initialBranch = branches[0]
 	}
 	in.Now, in.Branches = routingNow(initialBranch), branches
-	d, err = route(in, pilotExtractionInstruction, "booking-extraction")
+	d, err = route(in, pilotExtractionInstruction, "booking-extraction", "branch_parameters_checked")
 	if err != nil || d.Intent != state.Intent {
 		handoff("route_conflict")
 		return turn
@@ -347,7 +366,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	addEvent("service-catalog-read", "ok", "branch_catalog", start)
 	in.Now, in.Services = routingNow(state.Branch), services
-	d, err = route(in, pilotExtractionInstruction, "booking-extraction")
+	d, err = route(in, pilotExtractionInstruction, "booking-extraction", "service_parameters_checked")
 	if err != nil || d.Intent != state.Intent || (d.BranchID != 0 && d.BranchID != state.Branch.ID) {
 		handoff("route_conflict")
 		return turn
@@ -378,7 +397,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	addEvent("master-directory-read", "ok", "service_binding", start)
 	in.Masters = masters
-	d, err = route(in, pilotExtractionInstruction, "booking-extraction")
+	d, err = route(in, pilotExtractionInstruction, "booking-extraction", "master_parameters_checked")
 	if err != nil || d.Intent != state.Intent || (d.BranchID != 0 && d.BranchID != state.Branch.ID) || (d.ServiceID != 0 && d.ServiceID != state.Service.ID) {
 		handoff("route_conflict")
 		return turn
@@ -533,6 +552,17 @@ func pilotValidate(in pilotModelInput, d pilotDecision) error {
 	return nil
 }
 
+func pilotStepForDebug(step string) string {
+	if step == "" {
+		return "нет активного шага"
+	}
+	return step
+}
+
+func (turn pilotTurn) NoReply() bool {
+	return turn.Intent == "no_reply"
+}
+
 func (turn pilotTurn) ReplyModel() string {
 	for _, event := range turn.Events {
 		if event.Component == "Conversation UX" && event.Model != "" {
@@ -550,6 +580,9 @@ func (turn pilotTurn) TestTime() string {
 }
 
 func (turn pilotTurn) ReplyActionLabel() string {
+	if turn.NoReply() {
+		return pilotActionLabels["no_reply"]
+	}
 	if turn.State.Handoff != nil {
 		return "Передать оператору"
 	}
@@ -562,6 +595,7 @@ func (turn pilotTurn) ReplyActionLabel() string {
 }
 
 var pilotActionLabels = map[string]string{
+	"no_reply":               "Ответ не требуется",
 	"clarify_intent":         "Уточнить запрос клиента",
 	"clarify_slot":           "Уточнить выбранное время",
 	"ask_branch":             "Уточнить филиал",
@@ -579,6 +613,8 @@ var pilotActionLabels = map[string]string{
 }
 
 var debugStages = map[string]string{
+	"orchestrator-start":    "Начало обработки",
+	"orchestrator-route":    "Выбор сценария",
 	"Router":                "Определение цели сообщения",
 	"booking-extraction":    "Сопоставление параметров записи",
 	"Нормализация":          "Запрос параметров у модели",
@@ -597,6 +633,13 @@ var debugStages = map[string]string{
 }
 
 var debugReasons = map[string]string{
+	"route_message":                                "Контекст подготовлен, передаём сообщение роутеру",
+	"handoff_already_active":                       "Диалог уже ожидает оператора",
+	"start_booking":                                "Запускаем сценарий записи",
+	"courtesy_only":                                "Благодарность без нового запроса",
+	"branch_parameters_checked":                    "Проверили упоминание филиала",
+	"service_parameters_checked":                   "Проверили упоминание услуги",
+	"master_parameters_checked":                    "Проверили параметры записи и мастера",
 	"eligible_branches":                            "Запросили доступные филиалы для сопоставления с сообщением клиента",
 	"tenant_catalog":                               "Получили список филиалов этой сети",
 	"branch_catalog":                               "Получили каталог услуг",
@@ -650,6 +693,8 @@ func (event pilotEvent) Explanation() string {
 		return debugReasons[event.Reason] + ". Для этого сценария пилот выбрал оператора."
 	case event.Component == "orchestrator" && event.Result == "test_handoff":
 		return "Предложена передача оператору в тестовом режиме"
+	case event.Component == "orchestrator" && event.Result == "draft_only" && pilotActionLabels[event.Reason] != "":
+		return pilotActionLabels[event.Reason]
 	case event.Component == "orchestrator" && event.Result == "draft_only":
 		return "Выбран следующий шаг для предпросмотра"
 	case event.Result == "error" && debugReasons[event.Reason] == "":

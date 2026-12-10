@@ -2,6 +2,7 @@
 <p><code>{{.Component}} · {{.Result}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}</code>
   {{if .Attempt}} · Попытка {{.Attempt}}{{end}}</p>
 <p>{{.Reason}} · {{.DurationMS}} мс{{if .Model}} · {{.Model}}{{end}}</p>
+{{with .Detail}}<p>{{.}}</p>{{end}}
 {{with .Tokens}}<p>{{.InputTokens}} токенов на входе · {{.OutputTokens}} на выходе{{with .Cost}} · {{.}} ₽{{end}}</p>{{end}}
 {{end}}
 

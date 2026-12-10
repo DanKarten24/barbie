@@ -148,7 +148,7 @@ func (event pilotEvent) DebugHeading() string {
 	switch component {
 	case "router":
 		component = "Router"
-	case "orchestrator", "orchestrator-model", "validation", "confirmation":
+	case "orchestrator", "orchestrator-start", "orchestrator-route", "orchestrator-model", "validation", "confirmation":
 		component = "Orchestrator"
 	case "conversation-ux":
 		component = "Conversation UX"
@@ -175,12 +175,15 @@ type pilotDebugRow struct {
 }
 
 func (row pilotDebugRow) Heading() string {
-	if row.Outcome.Component == "booking-extraction" && row.Outcome.Result == "ok" {
+	if row.Outcome.Component == "booking-extraction" && row.Outcome.Result == "ok" && row.Outcome.Reason == "intent_booking_create" {
 		return "Нормализация · Параметры записи проверены"
 	}
 	if len(row.Calls) != 0 && row.Outcome.Attempt == 0 {
 		component, _, _ := strings.Cut(row.Calls[0].Component, " · ")
 		return component + " · " + row.Outcome.Explanation()
+	}
+	if row.Outcome.Component == "router" {
+		return "Router · " + row.Outcome.Explanation()
 	}
 	return row.Outcome.DebugHeading() + " · " + row.Outcome.Explanation()
 }

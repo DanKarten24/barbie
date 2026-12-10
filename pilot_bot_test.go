@@ -22,6 +22,8 @@ func (m scriptedPilotModel) Draft(_ context.Context, in pilotDraftInput) (string
 		return "", pilotUsage{}, errors.New("provider unavailable")
 	}
 	switch in.Action {
+	case "clarify_intent":
+		return "Уточните, пожалуйста, ваш вопрос.", pilotUsage{}, nil
 	case "offer_slots", "ask_confirmation":
 		return strings.Join(in.Times, " и "), pilotUsage{}, nil
 	case "answer_price":
@@ -130,9 +132,48 @@ func TestPilotOperationalRequestHandsOffBeforeCatalogOrDraft(t *testing.T) {
 		turn.Reply != "" || turn.DraftFailed {
 		t.Fatalf("unexpected handoff: %+v", turn)
 	}
-	for i, heading := range []string{"Router · Выбор сценария", "Handoff · Причина передачи оператору", "Orchestrator · Решение сценария"} {
+	for i, heading := range []string{"Orchestrator · Начало обработки", "Router · Выбор сценария", "Handoff · Причина передачи оператору", "Orchestrator · Решение сценария"} {
 		if i >= len(turn.Events) || turn.Events[i].DebugHeading() != heading {
 			t.Fatalf("expected %q at event %d, got %+v", heading, i, turn.Events)
+		}
+	}
+}
+
+func TestPilotTraceStartsInOrchestratorAndClosesCourtesy(t *testing.T) {
+	previous := pilotState{Intent: "intent_booking_create", Step: "confirmation"}
+	turn := pilotRun(context.Background(), nil, nil, previous, "Спасибо ☺️", pilotID(), time.Now(), true)
+	if !turn.NoReply() || turn.Reply != "" || turn.DraftFailed || turn.State.Step != previous.Step || turn.State.Intent != previous.Intent {
+		t.Fatalf("unexpected courtesy result: %+v", turn)
+	}
+	rows := turn.DebugRows()
+	if len(rows) != 3 || rows[0].Outcome.Component != "orchestrator-start" ||
+		rows[1].Heading() != "Router · Благодарность без нового запроса" ||
+		rows[2].Outcome.Reason != "no_reply" {
+		t.Fatalf("unexpected courtesy trace: %+v", rows)
+	}
+	for _, message := range []string{"Спасибо, а сколько стоит?", "Спасибо, давайте в 10:00"} {
+		if pilotCourtesy.MatchString(message) {
+			t.Fatalf("actionable message matched courtesy: %q", message)
+		}
+	}
+}
+
+func TestPilotTraceShowsClarificationDecisionBeforeDraft(t *testing.T) {
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "unknown"}}
+	turn := pilotRun(context.Background(), nil, model, pilotState{}, "Можно спросить?", pilotID(), time.Now(), true)
+	rows := turn.DebugRows()
+	want := []string{
+		"Orchestrator · Начало обработки · Контекст подготовлен, передаём сообщение роутеру",
+		"Router · Цель обращения не определена",
+		"Orchestrator · Решение сценария · Уточнить запрос клиента",
+		"Conversation UX · Подготовка ответа · Уточнить запрос клиента",
+	}
+	if len(rows) != len(want) || turn.DraftFailed || turn.Reply == "" {
+		t.Fatalf("unexpected clarification trace: %+v", turn)
+	}
+	for index, heading := range want {
+		if got := rows[index].Heading(); got != heading {
+			t.Fatalf("row %d: got %q, want %q", index, got, heading)
 		}
 	}
 }

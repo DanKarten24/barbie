@@ -12,7 +12,7 @@
   <button type="button" class="test-connection" data-journal="journal-{{.TraceID}}" aria-label="Открыть журнал хода" title="Журнал хода">☰</button>
 </header>
 <p><strong>Вы</strong> {{.Message}}</p>
-{{if .State.Handoff}}<p><em>Передаю оператору</em></p>{{else if .DraftFailed}}<p role="status">Модель не сформировала черновик. Повторите сообщение.</p>{{else}}<p><strong>Бот</strong> {{.Reply}}<br>{{with .ReplyModel}}<small style="color:#64748b">{{.}}</small>{{end}} <small style="color:#64748b">{{.TestTime}}</small></p>{{end}}
+{{if .State.Handoff}}<p><em>Передаю оператору</em></p>{{else if .NoReply}}<em>Ответ не требуется</em>{{else if .DraftFailed}}<p role="status">Модель не сформировала черновик. Повторите сообщение.</p>{{else}}<p><strong>Бот</strong> {{.Reply}}<br>{{with .ReplyModel}}<small style="color:#64748b">{{.}}</small>{{end}} <small style="color:#64748b">{{.TestTime}}</small></p>{{end}}
 <p>Намерение {{.Intent}} · Шаг {{.State.Step}} · Версия {{.State.Version}}</p>
 <dialog class="pilot-journal" id="journal-{{.TraceID}}" aria-labelledby="heading-{{.TraceID}}">
 <header class="pilot-turn-header">
@@ -43,7 +43,7 @@
 </details></li>
 {{end}}
 </ol>
-<p><strong>Итог</strong> {{if .State.Handoff}}Передаю оператору{{else if .DraftFailed}}Черновик не сформирован.{{else}}{{.Reply}}{{end}}</p>
+<p><strong>Итог</strong> {{if .State.Handoff}}Передаю оператору{{else if .NoReply}}<em>Ответ не требуется</em>{{else if .DraftFailed}}Черновик не сформирован.{{else}}{{.Reply}}{{end}}</p>
 <p><strong>Следующий шаг</strong> {{if .State.Step}}{{.State.Step}}{{else}}Ожидание сообщения{{end}}</p>
 </dialog>
 </article>
