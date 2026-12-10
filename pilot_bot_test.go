@@ -22,6 +22,8 @@ func (m scriptedPilotModel) Draft(_ context.Context, in pilotDraftInput) (string
 		return "", pilotUsage{}, errors.New("provider unavailable")
 	}
 	switch in.Action {
+	case "ask_date_month":
+		return "Какой месяц вы имеете в виду?", pilotUsage{}, nil
 	case "clarify_intent":
 		return "Уточните, пожалуйста, ваш вопрос.", pilotUsage{}, nil
 	case "offer_slots", "ask_confirmation":
@@ -225,5 +227,29 @@ func TestPilotOffersNearestSlotsInBothBranchesAndChecksSelectedBranch(t *testing
 	confirmed := pilotRun(context.Background(), booking, model, picked.State, "Подтверждаю", pilotID(), now.Add(3*time.Minute), true)
 	if confirmed.State.ConfirmedOfferID != picked.State.OfferID || confirmed.State.Branch.ID != 2 {
 		t.Fatalf("did not confirm the same branch and offer: %+v", confirmed)
+	}
+}
+
+func TestPilotSearchesFromFirstAllowedDateAndClarifiesMissingMonth(t *testing.T) {
+	zone, err := time.LoadLocation("Europe/Moscow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, zone)
+	ctx := context.Background()
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", BranchIDs: []int64{1, 2}, ServiceID: 1, DateFrom: "2026-12-24", After: "19:00"}}
+	turn := pilotRun(ctx, pilotFixture{}, model, pilotState{}, "После 23 декабря, после 19:00", pilotID(), now, true)
+	if turn.State.Handoff != nil || len(turn.State.Options) != 2 || turn.State.DateFrom != "2026-12-24" {
+		t.Fatalf("unexpected date-range outcome: %+v", turn)
+	}
+	for _, slot := range turn.State.Options {
+		if slot.StartAt.Format(time.DateOnly) != "2026-12-24" || slot.StartAt.Format("15:04") != "19:00" {
+			t.Fatalf("unexpected date or time for slot: %+v", slot)
+		}
+	}
+	model.decision = pilotDecision{Intent: "intent_booking_create", DateNeedsClarification: true}
+	clarify := pilotRun(ctx, pilotFixture{}, model, turn.State, "После 23 числа есть запись?", pilotID(), now, true)
+	if clarify.State.Handoff != nil || clarify.ReplyActionLabel() != "Уточнить месяц" || clarify.State.DateFrom != "" || len(clarify.State.Options) != 0 {
+		t.Fatalf("unexpected month clarification: %+v", clarify)
 	}
 }

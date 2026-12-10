@@ -24,6 +24,7 @@ type pilotState struct {
 	Branch           BookingBranch
 	Service          BookingService
 	Master           BookingMaster
+	DateFrom         string `json:",omitempty"`
 	Date             string
 	After            string
 	Options          []BookingSlot
@@ -43,19 +44,21 @@ type pilotHandoff struct {
 }
 
 type pilotDecision struct {
-	Intent      string
-	Secondary   []string
-	BranchIDs   []int64
-	Nearest     bool
-	BranchID    int64
-	ServiceID   int64
-	MasterID    int64
-	Date        string
-	After       string
-	Time        string
-	Confirm     bool
-	AnyMaster   bool
-	Alternative bool
+	Intent                 string
+	Secondary              []string
+	BranchIDs              []int64
+	Nearest                bool
+	BranchID               int64
+	ServiceID              int64
+	MasterID               int64
+	DateFrom               string
+	DateNeedsClarification bool
+	Date                   string
+	After                  string
+	Time                   string
+	Confirm                bool
+	AnyMaster              bool
+	Alternative            bool
 }
 
 type pilotModelInput struct {
@@ -71,6 +74,17 @@ type pilotUsage struct {
 	InputTokens  int
 	OutputTokens int
 	Cost         *float64
+}
+
+func (usage *pilotUsage) add(other pilotUsage) {
+	usage.InputTokens += other.InputTokens
+	usage.OutputTokens += other.OutputTokens
+	if other.Cost != nil {
+		if usage.Cost == nil {
+			usage.Cost = new(float64)
+		}
+		*usage.Cost += *other.Cost
+	}
 }
 
 type pilotModel interface {
@@ -99,10 +113,13 @@ Use handoff for a clear request requiring staff to act outside salon customer se
 Continue the active booking for corrections and answers to a pending question. Treat a price question during booking as secondary intent_consultation and preserve intent_booking_create.
 Do not choose tools, invent facts, or make claims about booking.`
 
-const pilotBranchInstruction = `Extract booking parameters for the already chosen scenario. Return only BranchIDs (array of integer IDs), Date (YYYY-MM-DD), After and Time (HH:MM), Confirm, Alternative and Nearest (booleans).
-Return every explicitly acceptable branch, for example both branches in “на Говорова или на Сакко”. Never guess a branch. Return an empty BranchIDs array if the latest message adds no branch preference. Return Nearest only for an explicit request for the nearest available slots without a specific date. Use Today to resolve relative dates. Confirm only explicit agreement to the active confirmation; changes are never confirmation.`
+const pilotBranchInstruction = `Extract booking parameters for the already chosen scenario. Return only BranchIDs (array of integer IDs), Date, DateFrom, After and Time (strings), Confirm, Alternative, Nearest and DateNeedsClarification (booleans).
+Return every explicitly acceptable branch, for example both branches in “на Говорова или на Сакко”. Never guess a branch. Return an empty BranchIDs array if the latest message adds no branch preference. Return Nearest only for an explicit request for the nearest available slots without a specific date. Use Today to resolve relative dates. Confirm only explicit agreement to the active confirmation; changes are never confirmation.` + pilotDateInstruction
 const pilotServiceInstruction = `Match the requested booking service against the supplied branch catalog. Return only ServiceID (integer), or 0 if no service matches. Use the latest message first and relevant history for a follow-up.`
-const pilotTimingInstruction = `Extract the remaining booking parameters for the supplied branch and service. Return only MasterID (integer from the catalog, or 0), Date (YYYY-MM-DD), After and Time (HH:MM), Confirm, AnyMaster, Alternative and Nearest (booleans). Use Today for relative dates. Return Nearest only when the latest message requests the nearest availability without a specific date. Confirm only explicit agreement to the active confirmation; changes are never confirmation.`
+const pilotTimingInstruction = `Extract the remaining booking parameters for the supplied branch and service. Return only MasterID (integer from the catalog, or 0), Date, DateFrom, After and Time (strings), Confirm, AnyMaster, Alternative, Nearest and DateNeedsClarification (booleans). Use Today for relative dates. Return Nearest only when the latest message requests the nearest availability without a specific date. Confirm only explicit agreement to the active confirmation; changes are never confirmation.` + pilotDateInstruction
+
+const pilotDateInstruction = `
+Date is a single day (YYYY-MM-DD). DateFrom is the first allowed day of a multi-day search (YYYY-MM-DD). Use only one. “с 23 декабря” -> DateFrom December 23. “после 23 декабря” -> DateFrom December 24. If “после 23 числа” or another day of month has no unambiguous month in the conversation, set DateNeedsClarification=true and leave Date and DateFrom empty. A follow-up naming a month resolves the earlier day. After is only a time of day, e.g. “после 18:00” -> "18:00". After and Time must be HH:MM strings, or "" when absent. Never use a boolean or a date in After.`
 
 var pilotIntents = []string{"intent_booking_create", "intent_booking_reschedule", "intent_booking_cancel", "intent_appointment_check", "intent_consultation", "intent_branch_hours", "intent_loyalty_samosale", "intent_promo_welcome", "intent_complaint_postservice", "handoff", "unknown"}
 
@@ -169,16 +186,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	dispatch := func(action, why string) {
 		addEvent("orchestrator-dispatch", "ok", action, time.Now()).Why = why
 	}
-	recordUsage := func(usage pilotUsage) {
-		turn.Usage.InputTokens += usage.InputTokens
-		turn.Usage.OutputTokens += usage.OutputTokens
-		if usage.Cost != nil {
-			if turn.Usage.Cost == nil {
-				turn.Usage.Cost = new(float64)
-			}
-			*turn.Usage.Cost += *usage.Cost
-		}
-	}
 	draft := pilotDraftInput{Message: modelText(message)}
 	defer func() {
 		if state.Handoff != nil || turn.Reply != "" || turn.NoReply() || ctx.Err() != nil {
@@ -193,7 +200,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		defer cancel()
 		start := time.Now()
 		reply, usage, err := model.Draft(draftCtx, draft)
-		recordUsage(usage)
+		turn.Usage.add(usage)
 		reply = strings.TrimSpace(reply)
 		if err != nil || reply == "" || !utf8.ValidString(reply) || utf8.RuneCountInString(reply) > 1600 || !draftTimesMatch(reply, draft.Times) {
 			turn.DraftFailed = true
@@ -259,7 +266,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			d, usage, err = model.Extract(modelCtx, instruction, in)
 			d.Intent = state.Intent
 		}
-		recordUsage(usage)
+		turn.Usage.add(usage)
 		if err == nil {
 			err = pilotValidate(in, d)
 		}
@@ -350,13 +357,13 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		start := time.Now()
 		clarify, usage, err := advisor.Clarify(adviceCtx, d, previous.Step)
 		cancel()
-		recordUsage(usage)
+		turn.Usage.add(usage)
 		if err != nil {
 			if ctx.Err() != nil {
 				return turn
 			}
 			addEvent("orchestrator-model", "error", "advice_unavailable", start)
-		} else if clarify && len(d.BranchIDs) == 0 && d.BranchID == 0 && d.Date == "" && d.Time == "" && !d.AnyMaster && !d.Alternative && len(d.Secondary) == 0 && previous.Step == "slot" {
+		} else if clarify && !d.DateNeedsClarification && d.DateFrom == "" && len(d.BranchIDs) == 0 && d.BranchID == 0 && d.Date == "" && d.Time == "" && !d.AnyMaster && !d.Alternative && len(d.Secondary) == 0 && previous.Step == "slot" {
 			addEvent("orchestrator-model", "ok", "ambiguous_slot_reply", start)
 			draft.Action = "clarify_slot"
 			return turn
@@ -367,25 +374,47 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 	}
 	branchChoice := d
+	if d.DateNeedsClarification {
+		if len(d.BranchIDs) > 0 {
+			state.BranchChoices = slices.Clone(d.BranchIDs)
+		}
+		state.Date, state.DateFrom, state.Nearest = "", "", false
+		state.Options, state.Selected, state.OfferID, state.ConfirmedOfferID, state.OfferAt = nil, nil, "", "", time.Time{}
+		state.Step, state.Pending = "date", []string{"date"}
+		draft.Action = "ask_date_month"
+		return turn
+	}
+	if d.DateFrom != "" {
+		state.Date, state.DateFrom = "", d.DateFrom
+	}
+	if d.Date != "" {
+		state.DateFrom = ""
+	}
 	choiceIDs := previous.BranchChoices
 	if len(d.BranchIDs) > 0 {
 		choiceIDs = d.BranchIDs
 	}
-	if len(choiceIDs) == 0 && d.Nearest {
+	if len(choiceIDs) == 0 && (d.Nearest || state.DateFrom != "") {
 		if state.Branch.ID != 0 {
 			choiceIDs = []int64{state.Branch.ID}
 		} else if len(branches) == 1 {
 			choiceIDs = []int64{branches[0].ID}
 		}
 	}
-	if len(choiceIDs) > 1 || (len(choiceIDs) > 0 && (d.Nearest || previous.Nearest || len(previous.BranchChoices) > 1)) {
-		flex := pilotFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: branchChoice,
+	runFlexible := func(choiceIDs []int64, choice pilotDecision) {
+		flex := pilotFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: choice,
 			Previous: previous, Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: route, Handoff: handoff, CatalogSource: catalogSource}
 		flex.run(&turn, &draft)
 		if turn.Reply != "" {
 			addEvent("conversation-ux", "ok", draft.Action, time.Now())
 		}
+	}
+	if len(choiceIDs) > 1 || (len(choiceIDs) > 0 && (d.Nearest || state.DateFrom != "" || previous.DateFrom != "" || previous.Nearest || len(previous.BranchChoices) > 1)) {
+		runFlexible(choiceIDs, branchChoice)
 		return turn
+	}
+	if len(choiceIDs) == 1 {
+		d.BranchID = choiceIDs[0]
 	}
 	state.BranchChoices, state.FlexibleBooking, state.Nearest = nil, nil, false
 	if d.BranchID != 0 {
@@ -477,6 +506,17 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return turn
 	}
 	d.Secondary = secondary
+	if branchChoice.Date == "" && d.DateNeedsClarification {
+		resetOffer()
+		state.Date, state.DateFrom = "", ""
+		ask("date", "ask_date_month")
+		return turn
+	}
+	if branchChoice.Date == "" && d.DateFrom != "" {
+		state.Date, state.DateFrom = "", d.DateFrom
+		runFlexible([]int64{state.Branch.ID}, d)
+		return turn
+	}
 	if d.Date == "" {
 		d.Date = branchChoice.Date
 	}
@@ -613,7 +653,9 @@ func pilotValidate(in pilotModelInput, d pilotDecision) error {
 		(d.ServiceID == 0 || slices.ContainsFunc(in.Services, func(s BookingService) bool { return s.ID == d.ServiceID })) &&
 		(d.MasterID == 0 || slices.ContainsFunc(in.Masters, func(m BookingMaster) bool { return m.ID == d.MasterID })) &&
 		!(d.MasterID != 0 && d.AnyMaster)
-	if !valid || (d.Date != "" && !validBookingRange(d.Date, d.Date, 0)) {
+	if !valid || (d.Date != "" && !validBookingRange(d.Date, d.Date, 0)) ||
+		(d.DateFrom != "" && !validBookingRange(d.DateFrom, d.DateFrom, 0)) ||
+		(d.Date != "" && d.DateFrom != "") || (d.DateNeedsClarification && (d.Date != "" || d.DateFrom != "")) {
 		return fmt.Errorf("invalid routing fields")
 	}
 	for _, value := range []string{d.Time, d.After} {
@@ -671,6 +713,7 @@ var pilotActionLabels = map[string]string{
 	"ask_branch":             "Уточнить филиал",
 	"ask_service":            "Уточнить услугу",
 	"ask_master":             "Уточнить мастера",
+	"ask_date_month":         "Уточнить месяц",
 	"ask_date":               "Уточнить дату",
 	"answer_price":           "Сообщить стоимость",
 	"offer_slots":            "Предложить свободное время",
@@ -683,6 +726,7 @@ var pilotActionLabels = map[string]string{
 }
 
 var pilotActionReasons = map[string]string{
+	"ask_date_month":         "Из запроса и истории неясно, о каком месяце речь",
 	"no_reply":               "Благодарность без нового запроса",
 	"clarify_intent":         "Роутер не определил цель обращения",
 	"clarify_slot":           "Выбранное время неоднозначно",
@@ -840,9 +884,11 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	state.BranchChoices, state.FlexibleBooking = nil, nil
 	state.Nearest = f.Decision.Date == "" && (f.Decision.Nearest || f.Previous.Nearest)
 	if f.Decision.Date != "" {
-		state.Date = f.Decision.Date
+		state.Date, state.DateFrom = f.Decision.Date, ""
+	} else if f.Decision.DateFrom != "" {
+		state.Date, state.DateFrom = "", f.Decision.DateFrom
 	} else if f.Decision.Nearest {
-		state.Date = ""
+		state.Date, state.DateFrom = "", ""
 	}
 	if f.Decision.After != "" {
 		state.After = f.Decision.After
@@ -883,13 +929,13 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		}
 		return
 	}
-	if state.Date == "" && !state.Nearest {
+	if state.Date == "" && state.DateFrom == "" && !state.Nearest {
 		clearOffer()
 		ask("date", "ask_date")
 		return
 	}
 	canSelect := f.Decision.Time != "" && f.Previous.Step == "slot" && f.Previous.OfferID != "" &&
-		f.Now.Sub(f.Previous.OfferAt) <= 30*time.Minute && state.Date == f.Previous.Date && state.After == f.Previous.After &&
+		f.Now.Sub(f.Previous.OfferAt) <= 30*time.Minute && state.Date == f.Previous.Date && state.DateFrom == f.Previous.DateFrom && state.After == f.Previous.After &&
 		!f.Decision.Alternative && !f.Decision.Nearest
 	if canSelect {
 		var choices []BookingSlot
@@ -921,7 +967,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 				}
 				clearOffer()
 				state.Branch, state.Service, state.Master = candidate.Branch, candidate.Service, candidate.Master
-				state.Date = selected.StartAt.Format(time.DateOnly)
+				state.Date, state.DateFrom = selected.StartAt.Format(time.DateOnly), ""
 				state.BranchChoices, state.FlexibleBooking, state.Nearest = nil, nil, false
 				state.Selected, state.OfferID, state.OfferAt = &selected, f.Trace, f.Now
 				if index := slices.IndexFunc(candidate.Masters, func(master BookingMaster) bool { return master.ID == selected.MasterID }); index >= 0 {
@@ -991,6 +1037,7 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 		candidate.Today = f.Now.In(zone)
 	}
 	in := f.Input
+	in.Services, in.Masters = nil, nil
 	in.Now, in.State.Branch, in.State.Service, in.State.Master = candidate.Today, branch, BookingService{}, BookingMaster{}
 	for _, previous := range f.Previous.FlexibleBooking {
 		if previous.BranchID == branch.ID {
@@ -1061,12 +1108,20 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 
 func (f pilotFlexibleInput) search(candidate pilotFlexibleBranch, state pilotState) ([]BookingSlot, error) {
 	days, date := 1, state.Date
-	if date == "" && state.Nearest {
+	firstDay := candidate.Today
+	if date == "" && (state.Nearest || state.DateFrom != "") {
 		days = pilotNearestDays
+		if state.DateFrom > candidate.Today.Format(time.DateOnly) {
+			parsed, err := time.ParseInLocation(time.DateOnly, state.DateFrom, candidate.Today.Location())
+			if err != nil {
+				return nil, err
+			}
+			firstDay = parsed
+		}
 	}
 	for day := 0; day < days; day++ {
 		if state.Date == "" {
-			date = candidate.Today.AddDate(0, 0, day).Format(time.DateOnly)
+			date = firstDay.AddDate(0, 0, day).Format(time.DateOnly)
 		}
 		if date < candidate.Today.Format(time.DateOnly) {
 			return nil, nil

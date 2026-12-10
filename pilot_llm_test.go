@@ -162,3 +162,61 @@ func TestPolzaNormalizationCannotReturnIntent(t *testing.T) {
 		t.Fatal("normalizer accepted a field that could reclassify the scenario")
 	}
 }
+
+func TestNormalizationCorrectsAnInvalidFormatOnce(t *testing.T) {
+	for _, correct := range []bool{false, true} {
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			var request struct {
+				ResponseFormat struct {
+					Type       string
+					JSONSchema struct {
+						Strict bool
+						Schema struct {
+							Properties map[string]struct{ Type string }
+						}
+					} `json:"json_schema"`
+				} `json:"response_format"`
+				Messages []struct{ Content string }
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) != 2 {
+				t.Error("invalid outgoing request")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			schema := request.ResponseFormat.JSONSchema
+			if request.ResponseFormat.Type != "json_schema" || !schema.Strict || schema.Schema.Properties["DateFrom"].Type != "string" ||
+				schema.Schema.Properties["After"].Type != "string" {
+				t.Error("normalizer request did not include strict date and time field types")
+			}
+			reply := `{"Date":"2026-12-23","After":true}`
+			if calls == 2 {
+				if !strings.Contains(request.Messages[0].Content, "Never use a boolean for After") {
+					t.Error("correction instruction missing")
+				}
+				if correct {
+					reply = `{"DateFrom":"2026-12-24","After":""}`
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []any{map[string]any{"message": map[string]string{"content": reply}}},
+				"usage":   map[string]any{"completion_tokens": 10},
+			})
+		}))
+		turn := pilotTurn{}
+		ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: &turn})
+		model := polzaModel{config: pilotModelConfig{Extraction: "text/extraction"}, endpoint: server.URL, client: server.Client(), strictExtraction: func() bool { return true }}
+		got, usage, err := model.Extract(ctx, pilotBranchInstruction, pilotModelInput{})
+		server.Close()
+		if calls != 2 || len(turn.Events) != 2 || turn.Events[1].Attempt != 2 || usage.OutputTokens != 20 {
+			t.Fatalf("calls=%d events=%+v usage=%+v", calls, turn.Events, usage)
+		}
+		if correct && (err != nil || got.DateFrom != "2026-12-24" || got.Date != "") {
+			t.Fatalf("invalid corrected result: got=%+v err=%v", got, err)
+		}
+		if !correct && err == nil {
+			t.Fatal("invalid result accepted after the correction attempt")
+		}
+	}
+}
