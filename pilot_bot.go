@@ -521,9 +521,12 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		state.OfferID, state.ConfirmedOfferID, state.Options, state.Selected = "", "", nil, nil
 		state.OfferAt = time.Time{}
 	}
-	if state.OfferID != "" && now.Sub(state.OfferAt) > 30*time.Minute {
+	if state.OfferID != "" && now.Sub(state.OfferAt) > pilotOfferTTL() {
 		resetOffer()
-		addEvent("validation", "expired", "offer_timeout", time.Now())
+		event := addEvent("validation", "expired", "offer_timeout", time.Now())
+		if activeSpecBundle != nil {
+			event.Detail = draftOfferTTLRuleID + " = " + pilotOfferTTL().String()
+		}
 	}
 	if state.Branch.ID != previous.Branch.ID {
 		state.Service, state.Master = BookingService{}, BookingMaster{}
@@ -1024,7 +1027,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		return
 	}
 	canSelect := f.Decision.Time != "" && f.Previous.Step == "slot" && f.Previous.OfferID != "" &&
-		f.Now.Sub(f.Previous.OfferAt) <= 30*time.Minute && state.Date == f.Previous.Date && state.DateFrom == f.Previous.DateFrom && state.DateTo == f.Previous.DateTo && state.After == f.Previous.After &&
+		f.Now.Sub(f.Previous.OfferAt) <= pilotOfferTTL() && state.Date == f.Previous.Date && state.DateFrom == f.Previous.DateFrom && state.DateTo == f.Previous.DateTo && state.After == f.Previous.After &&
 		!f.Decision.Alternative && !f.Decision.Nearest
 	if canSelect {
 		var choices []BookingSlot
@@ -1120,6 +1123,13 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	state.OfferID, state.OfferAt = f.Trace, f.Now
 	ask("slot", "offer_slots")
 	turn.Reply = f.optionsText("Ближайшие доступные окна:", state.Options, candidates)
+}
+
+func pilotOfferTTL() time.Duration {
+	if bundle := activeSpecBundle; bundle != nil {
+		return time.Duration(bundle.offerTTLMinutes) * time.Minute
+	}
+	return 30 * time.Minute
 }
 
 func pilotSlotOfferLimit() int {

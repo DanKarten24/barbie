@@ -39,7 +39,10 @@ var pilotBookingSteps = map[string]string{
 	"confirmed_in_test_only": "confirmed_draft",
 }
 
+const draftOfferTTLRuleID = "transitions.spec.draft_only_offer_ttl_minutes"
+
 type specBundle struct {
+	offerTTLMinutes int
 	bookingSteps map[string]string
 	intents            []string
 	intentActions      map[string]string
@@ -173,6 +176,7 @@ func loadSpecBundle(path string) (*specBundle, error) {
 					TargetModuleID string `yaml:"target_module_id"`
 				} `yaml:"modules"`
 			} `yaml:"intent_catalog"`
+			OfferTTLMinutes int `yaml:"draft_only_offer_ttl_minutes"`
 			Steps map[string]string `yaml:"draft_only_booking_steps"`
 			Actions map[string]string `yaml:"draft_only_intent_actions"`
 		} `yaml:"spec"`
@@ -205,6 +209,10 @@ func loadSpecBundle(path string) (*specBundle, error) {
 		default:
 			return nil, errors.New("invalid transition action for intent " + intent)
 		}
+	}
+	bundle.offerTTLMinutes = transitions.Spec.OfferTTLMinutes
+	if bundle.offerTTLMinutes < 1 || bundle.offerTTLMinutes > 30 {
+		return nil, errors.New("invalid " + draftOfferTTLRuleID + ": expected 1 to 30 minutes")
 	}
 	bundle.bookingSteps = transitions.Spec.Steps
 	if len(bundle.bookingSteps) != len(pilotBookingSteps) {

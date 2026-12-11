@@ -36,6 +36,7 @@ metadata:
   - secondary-intent-lifecycle
 spec:
   matrix_id: transition_matrix_v2
+  draft_only_offer_ttl_minutes: 30
   draft_only_booking_steps:
     ask_branch: branch
     ask_service: service
