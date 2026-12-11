@@ -163,13 +163,8 @@ const pilotTimingInstruction = "timing"
 
 
 
-var pilotIntents = []string{"intent_booking_create", "intent_booking_reschedule", "intent_booking_cancel", "intent_appointment_check", "intent_consultation", "intent_branch_hours", "intent_loyalty_samosale", "intent_promo_welcome", "intent_complaint_postservice", "handoff", "unknown"}
-
 func pilotAllowedIntents() []string {
-	if bundle := activeSpecBundle; bundle != nil {
-		return bundle.intents
-	}
-	return pilotIntents
+	return activeSpecBundle.intents
 }
 
 type pilotEvent struct {
@@ -241,11 +236,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	draft := pilotDraftInput{Message: modelText(message)}
 	failureAction := func(reason string) string {
-		actions := testFailureActions
-		if bundle := activeSpecBundle; bundle != nil {
-			actions = bundle.failureActions
-		}
-		action := actions[reason]
+		action := activeSpecBundle.failureActions[reason]
 		event := addEvent("orchestrator-route", "ok", action, time.Now())
 		event.Detail = draftFailureActionsRuleID + "." + reason + " = " + action
 		return action
@@ -415,46 +406,16 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return turn
 	}
 	decide := func(checkpoint string, facts map[string]bool) string {
-		decisions := testBookingDecisions
-		if bundle := activeSpecBundle; bundle != nil {
-			decisions = bundle.bookingDecisions
-		}
-		rule := selectBookingDecision(decisions[checkpoint], facts)
+		rule := selectBookingDecision(activeSpecBundle.bookingDecisions[checkpoint], facts)
 		event := addEvent("orchestrator-route", "ok", rule.Action, time.Now())
 		event.Detail = draftBookingDecisionsRuleID + "." + checkpoint + " · " + rule.When
 		return rule.Action
 	}
 	turn.Intent = d.Intent
 	secondary := d.Secondary
-	action := "handoff"
-	if bundle := activeSpecBundle; bundle != nil {
-		action = bundle.intentActions[d.Intent]
-		event := addEvent("orchestrator-route", "ok", "draft_intent_transition", time.Now())
-		event.Detail = draftIntentActionsRuleID + "." + d.Intent + " = " + action
-	} else {
-		switch d.Intent {
-		case "intent_booking_create":
-			action = "start_booking"
-		case "intent_promo_welcome":
-			action = "read_promo_information"
-		case "intent_loyalty_samosale":
-			action = "check_loyalty_source"
-		case "intent_booking_cancel":
-			action = "prepare_cancel"
-		case "intent_booking_reschedule":
-			action = "prepare_reschedule"
-		case "intent_appointment_check":
-			action = "read_appointment_information"
-		case "intent_complaint_postservice":
-			action = "triage_complaint"
-		case "intent_consultation":
-			action = "read_service_information"
-		case "intent_branch_hours":
-			action = "read_branch_information"
-		case "unknown":
-			action = "clarify_intent"
-		}
-	}
+	action := activeSpecBundle.intentActions[d.Intent]
+	event := addEvent("orchestrator-route", "ok", "draft_intent_transition", time.Now())
+	event.Detail = draftIntentActionsRuleID + "." + d.Intent + " = " + action
 	routingNow := func(branch BookingBranch) time.Time {
 		if zone, err := time.LoadLocation(branch.TimeZone); err == nil {
 			return now.In(zone)
@@ -1484,7 +1445,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		"date_missing": state.Date == "" && state.DateFrom == "" && state.DateTo == "" && !state.Nearest,
 	}); action != "search_slots" {
 		clearOffer()
-		ask(pilotBookingSteps[action], action)
+		ask(activeSpecBundle.bookingSteps[action], action)
 		return
 	}
 	canSelect := f.Decision.Time != "" && f.Previous.Step == "slot" && f.Previous.OfferID != "" &&
@@ -1567,7 +1528,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		"no_slots": len(slots) == 0,
 	}); action != "offer_slots" {
 		clearOffer()
-		ask(pilotBookingSteps[action], action)
+		ask(activeSpecBundle.bookingSteps[action], action)
 		if action == "no_slots_in_range" {
 			turn.Reply = "В проверенном диапазоне подходящих окон нет. Посмотреть другие даты?"
 		}
@@ -1591,17 +1552,11 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 }
 
 func pilotOfferTTL() time.Duration {
-	if bundle := activeSpecBundle; bundle != nil {
-		return time.Duration(bundle.offerTTLMinutes) * time.Minute
-	}
-	return 30 * time.Minute
+	return time.Duration(activeSpecBundle.offerTTLMinutes) * time.Minute
 }
 
 func pilotSlotOfferLimit() int {
-	if bundle := activeSpecBundle; bundle != nil {
-		return bundle.maxOfferOptions
-	}
-	return 3
+	return activeSpecBundle.maxOfferOptions
 }
 
 func (f pilotFlexibleInput) optionsText(prefix string, slots []BookingSlot, candidates []pilotFlexibleBranch) string {

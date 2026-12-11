@@ -147,7 +147,7 @@ func TestPilotOperationalRequestHandsOffBeforeCatalogOrDraft(t *testing.T) {
 		turn.Reply != "" || turn.DraftFailed {
 		t.Fatalf("unexpected handoff: %+v", turn)
 	}
-	for i, heading := range []string{"Orchestrator · Начало обработки", "orchestrator-dispatch", "Router · Выбор сценария", "orchestrator-dispatch", "Handoff · Причина передачи оператору", "Orchestrator · Решение сценария"} {
+	for i, heading := range []string{"Orchestrator · Начало обработки", "Orchestrator · Начало обработки", "orchestrator-dispatch", "Orchestrator · Выбор сценария", "Router · Выбор сценария", "Orchestrator · Выбор сценария", "orchestrator-dispatch", "Handoff · Причина передачи оператору", "Orchestrator · Решение сценария"} {
 		if i >= len(turn.Events) || turn.Events[i].DebugHeading() != heading {
 			t.Fatalf("expected %q at event %d, got %+v", heading, i, turn.Events)
 		}
@@ -161,9 +161,9 @@ func TestPilotTraceStartsInOrchestratorAndClosesCourtesy(t *testing.T) {
 		t.Fatalf("unexpected courtesy result: %+v", turn)
 	}
 	rows := turn.DebugRows()
-	if len(rows) != 4 || rows[0].Outcome.Component != "orchestrator-start" ||
-		rows[1].Outcome.Component != "orchestrator-dispatch" || rows[2].Heading() != "Router · Благодарность без нового запроса" ||
-		rows[3].Outcome.Reason != "no_reply" {
+	if len(rows) != 5 || rows[0].Outcome.Reason != "spec_bundle_loaded" || rows[1].Outcome.Component != "orchestrator-start" ||
+		rows[2].Outcome.Component != "orchestrator-dispatch" || rows[3].Heading() != "Router · Благодарность без нового запроса" ||
+		rows[4].Outcome.Reason != "no_reply" {
 		t.Fatalf("unexpected courtesy trace: %+v", rows)
 	}
 	for _, message := range []string{"Спасибо, а сколько стоит?", "Спасибо, давайте в 10:00"} {
@@ -176,7 +176,14 @@ func TestPilotTraceStartsInOrchestratorAndClosesCourtesy(t *testing.T) {
 func TestPilotTraceShowsClarificationDecisionBeforeDraft(t *testing.T) {
 	model := scriptedPilotModel{decision: pilotDecision{Intent: "unknown"}}
 	turn := pilotRun(context.Background(), nil, model, pilotState{}, "Можно спросить?", pilotID(), time.Now(), true)
-	rows := turn.DebugRows()
+	var rows []pilotDebugRow
+	for _, row := range turn.DebugRows() {
+		switch row.Outcome.Reason {
+		case "spec_bundle_loaded", "router_spec_rule", "draft_intent_transition":
+			continue
+		}
+		rows = append(rows, row)
+	}
 	want := []string{
 		"Orchestrator · Начало обработки · Контекст подготовлен · Учесть историю и текущий шаг",
 		"Orchestrator · Вызываю Router · Определить цель последнего сообщения",

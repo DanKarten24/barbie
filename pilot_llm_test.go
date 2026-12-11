@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,24 +12,28 @@ import (
 )
 
 func init() {
+	root := os.DirFS("chatbot-specs-main 12.11.2026/chatbot-specs-main")
 	sources := make(map[string]string)
-	for _, path := range []string{routerSpecPath, uxSpecPath, branchInformationSpecPath, consultationSpecPath, complaintSpecPath, appointmentSpecPath, cancelSpecPath, rescheduleSpecPath, promoSpecPath, transitionSpecPath} {
-		content, err := os.ReadFile("chatbot-specs-main 12.11.2026/chatbot-specs-main/" + path)
+	err := fs.WalkDir(root, "specs", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			panic(err)
+			return err
 		}
-		sources[path] = string(content)
-	}
-	var err error
-	testFailureActions, err = loadFailureActions(sources[transitionSpecPath])
+		if entry.IsDir() && entry.Name() == "core_archive" {
+			return fs.SkipDir
+		}
+		if !entry.IsDir() && strings.HasSuffix(path, ".yaml") && path != "specs/index.yaml" {
+			content, err := fs.ReadFile(root, path)
+			if err != nil {
+				return err
+			}
+			sources[path] = string(content)
+		}
+		return nil
+	})
 	if err != nil {
 		panic(err)
 	}
-	testBookingDecisions, err = loadBookingDecisions(sources[transitionSpecPath])
-	if err != nil {
-		panic(err)
-	}
-	testPilotPrompts, err = loadPilotPrompts(sources)
+	activeSpecBundle, err = compileSpecBundle(specBundle{Sources: sources, SHA256: "test-spec-bundle"})
 	if err != nil {
 		panic(err)
 	}

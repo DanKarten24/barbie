@@ -31,13 +31,10 @@ const draftIntentActionsRuleID = "transitions.spec.draft_only_intent_actions"
 
 const draftBookingStepsRuleID = "transitions.spec.draft_only_booking_steps"
 
-var pilotBookingSteps = map[string]string{
-	"ask_branch": "branch", "ask_service": "service",
-	"ask_date": "date", "ask_date_month": "date", "ask_date_days": "date",
-	"ask_master": "master", "master_unavailable": "master",
-	"no_slots": "date", "no_slots_in_range": "date", "offer_slots": "slot",
-	"ask_confirmation": "confirmation", "clarify_slot": "slot",
-	"confirmed_in_test_only": "confirmed_draft",
+var pilotBookingActions = []string{
+	"ask_branch", "ask_service", "ask_date", "ask_date_month", "ask_date_days",
+	"ask_master", "master_unavailable", "no_slots", "no_slots_in_range",
+	"offer_slots", "ask_confirmation", "clarify_slot", "confirmed_in_test_only",
 }
 
 const draftOfferTTLRuleID = "transitions.spec.draft_only_offer_ttl_minutes"
@@ -110,6 +107,12 @@ func loadSpecBundle(path string) (*specBundle, error) {
 	if digest != hex.EncodeToString(sum[:]) {
 		return nil, errors.New("spec bundle checksum mismatch")
 	}
+	bundle.SHA256 = digest
+	return compileSpecBundle(bundle)
+}
+
+func compileSpecBundle(bundle specBundle) (*specBundle, error) {
+	var err error
 	var router struct {
 		RuntimeContract struct {
 			Validation struct {
@@ -278,10 +281,10 @@ func loadSpecBundle(path string) (*specBundle, error) {
 		return nil, errors.New("invalid " + draftOfferTTLRuleID + ": expected 1 to 30 minutes")
 	}
 	bundle.bookingSteps = transitions.Spec.Steps
-	if len(bundle.bookingSteps) != len(pilotBookingSteps) {
+	if len(bundle.bookingSteps) != len(pilotBookingActions) {
 		return nil, errors.New("incomplete or unknown actions in " + draftBookingStepsRuleID)
 	}
-	for action := range pilotBookingSteps {
+	for _, action := range pilotBookingActions {
 		switch bundle.bookingSteps[action] {
 		case "branch", "service", "date", "master", "slot", "confirmation", "confirmed_draft":
 		default:
@@ -300,18 +303,12 @@ func loadSpecBundle(path string) (*specBundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	bundle.SHA256 = digest
 	return &bundle, nil
 }
 
 
-var testPilotPrompts map[string]string
-
 func pilotPrompt(key string) string {
-	if bundle := activeSpecBundle; bundle != nil {
-		return bundle.prompts[key]
-	}
-	return testPilotPrompts[key]
+	return activeSpecBundle.prompts[key]
 }
 
 func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
@@ -345,8 +342,6 @@ func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
 	}
 	return prompts, nil
 }
-
-var testBookingDecisions map[string][]bookingDecisionRule
 
 func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, error) {
 	var matrix struct {
@@ -411,8 +406,6 @@ func selectBookingDecision(rules []bookingDecisionRule, facts map[string]bool) b
 	}
 	panic("booking decisions require a default")
 }
-
-var testFailureActions map[string]string
 
 func loadFailureActions(source string) (map[string]string, error) {
 	var matrix struct {
