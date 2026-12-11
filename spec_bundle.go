@@ -13,7 +13,10 @@ import (
 
 const routerExpectedAnswerRuleID = "router.runtime_contract.validation.message_relation_check.expected_answer_rule"
 
+const uxSpecRuleID = "conversation-ux-layer-spec.prompt_behavior"
+
 type specBundle struct {
+	uxRules                  []string
 	routerExpectedAnswerRule string
 	FormatVersion int               `json:"format_version"`
 	Sources       map[string]string `json:"sources"`
@@ -63,6 +66,26 @@ func loadSpecBundle(path string) (*specBundle, error) {
 	if bundle.routerExpectedAnswerRule == "" {
 		return nil, errors.New("missing " + routerExpectedAnswerRuleID)
 	}
+	var ux struct {
+		PromptBehavior struct {
+			Rules         []string `yaml:"rules"`
+			ResponseShape struct {
+				PreferredOrder []string `yaml:"preferred_order"`
+				Rules          []string `yaml:"rules"`
+			} `yaml:"response_shape"`
+		} `yaml:"prompt_behavior"`
+	}
+	if err := yaml.Unmarshal([]byte(bundle.Sources["specs/core/conversation_ux_layer.yaml"]), &ux); err != nil {
+		return nil, errors.New("invalid Conversation UX spec")
+	}
+	behavior := ux.PromptBehavior
+	if len(behavior.Rules) == 0 || len(behavior.ResponseShape.PreferredOrder) == 0 || len(behavior.ResponseShape.Rules) == 0 {
+		return nil, errors.New("missing rules in " + uxSpecRuleID)
+	}
+	bundle.uxRules = append(bundle.uxRules, behavior.Rules...)
+	bundle.uxRules = append(bundle.uxRules, "Preferred response order:")
+	bundle.uxRules = append(bundle.uxRules, behavior.ResponseShape.PreferredOrder...)
+	bundle.uxRules = append(bundle.uxRules, behavior.ResponseShape.Rules...)
 	bundle.SHA256 = digest
 	return &bundle, nil
 }

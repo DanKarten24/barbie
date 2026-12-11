@@ -207,6 +207,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			draft.PriceMin, draft.PriceMax = state.Service.PriceMin, state.Service.PriceMax
 		}
 		dispatch("Вызываю Conversation UX", "Сформулировать черновик для выбранного действия")
+		if activeSpecBundle != nil {
+			turn.Events[len(turn.Events)-1].Detail = uxSpecRuleID
+		}
 		draftCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 		defer cancel()
 		start := time.Now()
