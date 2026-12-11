@@ -45,6 +45,7 @@ const draftOfferTTLRuleID = "transitions.spec.draft_only_offer_ttl_minutes"
 const routerOutboundContextRuleID = "router.runtime_contract.validation.non_bot_outbound_context_check"
 
 const routerSpecPath = "specs/core/router.yaml"
+const consultationSpecPath = "specs/modules/intent/consultation.yaml"
 const branchInformationSpecPath = "specs/modules/intent/branch-hours.yaml"
 const uxSpecPath = "specs/core/conversation_ux_layer.yaml"
 
@@ -236,6 +237,10 @@ func loadSpecBundle(path string) (*specBundle, error) {
 			if intent != "intent_booking_create" {
 				return nil, errors.New("booking transition incompatible with intent " + intent)
 			}
+		case "read_service_information":
+			if intent != "intent_consultation" {
+				return nil, errors.New("service information transition incompatible with intent " + intent)
+			}
 		case "read_branch_information":
 			if intent != "intent_branch_hours" {
 				return nil, errors.New("branch information transition incompatible with intent " + intent)
@@ -295,6 +300,7 @@ func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
 		{routerSpecPath, []string{pilotRouterInstruction, pilotBranchInstruction, pilotServiceInstruction, pilotTimingInstruction}},
 		{uxSpecPath, []string{"ux"}},
 		{branchInformationSpecPath, []string{pilotBranchInformationInstruction}},
+		{consultationSpecPath, []string{pilotServiceInformationInstruction}},
 	} {
 		var document struct {
 			Prompts map[string]string `yaml:"pilot_prompts"`
@@ -325,6 +331,8 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 	}
 	expected := map[string]map[string]string{
 		"flexible_before_search": {"master_missing": "master_unavailable", "branch_missing": "ask_branch", "service_missing": "ask_service", "date_missing": "ask_date", "": "search_slots"},
+		"consultation_scope": {"requires_human": "handoff", "branch_unresolved": "ask_branch", "": "read_service_catalog"},
+		"consultation_facts": {"service_unresolved": "ask_service", "facts_unavailable": "handoff", "": "answer_service_information"},
 		"branch_information": {"special_schedule_or_access_issue": "handoff", "scope_unresolved": "clarify_intent", "facts_unavailable": "handoff", "": "answer_branch_information"},
 		"after_initial_parameters": {"service_request_missing": "ask_service", "": "continue_booking"},
 		"after_branch_resolution": {"branch_changed": "reset_branch_dependents", "": "keep_parameters"},

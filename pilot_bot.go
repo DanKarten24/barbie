@@ -56,7 +56,14 @@ type pilotBranchInformation struct {
 	SpecialScheduleOrAccessIssue bool
 }
 
+type pilotAttachmentContextKey struct{}
+
+type pilotConsultation struct {
+	PriceRequested, DurationRequested, RequiresHuman bool
+}
+
 type pilotDecision struct {
+	Consultation pilotConsultation
 	BranchInformation pilotBranchInformation
 	Intent                 string
 	Secondary              []string
@@ -128,6 +135,7 @@ type pilotDraftInput struct {
 
 const pilotRouterInstruction = "router"
 const pilotBranchInformationInstruction = "branch_information"
+const pilotServiceInformationInstruction = "service_information"
 
 const pilotBranchInstruction = "branch"
 const pilotServiceInstruction = "service"
@@ -337,7 +345,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		} else {
 			d, usage, err = model.Extract(modelCtx, instruction, in)
 			d.Intent = state.Intent
-			if instruction == pilotBranchInformationInstruction {
+			if in.State.Intent == "intent_consultation" || instruction == pilotBranchInformationInstruction {
 				d.Intent = in.State.Intent
 			}
 		}
@@ -407,6 +415,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		switch d.Intent {
 		case "intent_booking_create":
 			action = "start_booking"
+		case "intent_consultation":
+			action = "read_service_information"
 		case "intent_branch_hours":
 			action = "read_branch_information"
 		case "unknown":
@@ -414,6 +424,97 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 	}
 	switch action {
+	case "read_service_information":
+		if attached, _ := ctx.Value(pilotAttachmentContextKey{}).(bool); attached {
+			handoff("consultation_media_requires_human_assessment_mvp")
+			return turn
+		}
+		catalogStart := time.Now()
+		dispatch("Запрашиваю справочник филиалов", "Установить область консультации")
+		branches, err := booking.GetBranches(ctx)
+		if err != nil {
+			addEvent("branch-directory-read", "error", "branch_lookup_failed", catalogStart)
+			fail("branch_lookup_failed")
+			return turn
+		}
+		if len(branches) == 0 {
+			fail("branch_not_configured")
+			return turn
+		}
+		addEvent("branch-directory-read", "ok", "branch_catalog", catalogStart)
+		in.Branches, in.State.Intent = branches, d.Intent
+		query, err := route(in, pilotServiceInformationInstruction, "booking-extraction", "consultation_scope_checked")
+		if err != nil {
+			fail("normalization_unavailable")
+			return turn
+		}
+		info := query.Consultation
+		var branch BookingBranch
+		if len(query.BranchIDs) == 1 {
+			for _, candidate := range branches {
+				if candidate.ID == query.BranchIDs[0] {
+					branch = candidate
+				}
+			}
+		} else if len(query.BranchIDs) == 0 && len(branches) == 1 {
+			branch = branches[0]
+		}
+		switch decide("consultation_scope", map[string]bool{
+			"requires_human": info.RequiresHuman || (!info.PriceRequested && !info.DurationRequested),
+			"branch_unresolved": branch.ID == 0,
+		}) {
+		case "handoff":
+			handoff(d.Intent)
+			return turn
+		case "ask_branch":
+			draft.Action = "ask_branch"
+			return turn
+		}
+		catalogStart = time.Now()
+		dispatch("Запрашиваю каталог услуг", "Проверить цену и длительность услуги")
+		services, err := booking.GetServices(ctx, branch.ID)
+		if err != nil {
+			addEvent("service-catalog-read", "error", "catalog_unavailable", catalogStart)
+			fail("catalog_unavailable")
+			return turn
+		}
+		addEvent("service-catalog-read", "ok", "branch_catalog", catalogStart)
+		in.State.Branch, in.Services = branch, services
+		match, err := route(in, pilotServiceInstruction, "booking-extraction", "consultation_service_checked")
+		if err != nil {
+			fail("normalization_unavailable")
+			return turn
+		}
+		index := slices.IndexFunc(services, func(service BookingService) bool { return service.ID == match.ServiceID })
+		var service BookingService
+		if index >= 0 {
+			service = services[index]
+		}
+		switch decide("consultation_facts", map[string]bool{
+			"service_unresolved": service.ID == 0,
+			"facts_unavailable": (info.PriceRequested && (service.PriceMin == nil || service.PriceMax == nil)) ||
+				(info.DurationRequested && service.DurationSeconds <= 0),
+		}) {
+		case "handoff":
+			handoff(d.Intent)
+		case "ask_service":
+			draft.Action = "ask_service"
+		case "answer_service_information":
+			draft.Action = "answer_service_information"
+			facts := []string{modelText(branch.Name), modelText(service.Name)}
+			if info.PriceRequested {
+				if *service.PriceMin == *service.PriceMax {
+					facts = append(facts, fmt.Sprintf("%g ₽", *service.PriceMin))
+				} else {
+					facts = append(facts, fmt.Sprintf("%g–%g ₽", *service.PriceMin, *service.PriceMax))
+				}
+			}
+			if info.DurationRequested {
+				facts = append(facts, fmt.Sprintf("%d мин.", (service.DurationSeconds+59)/60))
+			}
+			turn.Reply = strings.Join(facts, " — ")
+		}
+		return turn
 	case "read_branch_information":
 		catalogStart := time.Now()
 		dispatch("Запрашиваю справочник филиалов", "Проверить адреса и обычный график работы")

@@ -256,6 +256,15 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		return m.complete(ctx, "Нормализация", m.config.Extraction, prompt, payload, dest)
 	}
 	switch instruction {
+	case pilotServiceInformationInstruction:
+		var result struct {
+			BranchIDs []int64
+			PriceRequested, DurationRequested, RequiresHuman bool
+		}
+		usage, err := call(&result)
+		return pilotDecision{BranchIDs: result.BranchIDs, Consultation: pilotConsultation{
+			PriceRequested: result.PriceRequested, DurationRequested: result.DurationRequested, RequiresHuman: result.RequiresHuman,
+		}}, usage, err
 	case pilotBranchInformationInstruction:
 		var result struct {
 			BranchIDs []int64

@@ -418,3 +418,18 @@ func TestPilotBranchInformationUsesDirectory(t *testing.T) {
 		t.Fatalf("unverified special opening hours: %+v", turn)
 	}
 }
+
+func TestPilotConsultationUsesCatalogAndHandsOffMedia(t *testing.T) {
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_consultation", BranchIDs: []int64{2}, ServiceID: 1,
+		Consultation: pilotConsultation{PriceRequested: true, DurationRequested: true}}}
+	msg := "Сколько стоит и длится маникюр на Арбате?"
+	turn := pilotRun(context.Background(), branchInformationFixture{}, model, pilotState{}, msg, pilotID(), time.Now(), false)
+	if turn.Reply != "Арбат — Маникюр — 2500 ₽ — 60 мин." || turn.State.Handoff != nil {
+		t.Fatalf("unexpected consultation: %+v", turn)
+	}
+	ctx := context.WithValue(context.Background(), pilotAttachmentContextKey{}, true)
+	turn = pilotRun(ctx, branchInformationFixture{}, model, pilotState{}, msg, pilotID(), time.Now(), false)
+	if turn.State.Handoff == nil || turn.State.Handoff.Reason != "consultation_media_requires_human_assessment_mvp" || turn.Reply != "" {
+		t.Fatalf("unexpected media consultation: %+v", turn)
+	}
+}
