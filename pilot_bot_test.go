@@ -362,7 +362,7 @@ func TestPilotFollowsOutboundBookingProposal(t *testing.T) {
 	})
 	model := scriptedPilotModel{decision: pilotDecision{
 		Intent: "intent_booking_create", BranchID: 2, ServiceID: 1,
-		Date: "2026-12-08", After: "18:31", Alternative: true,
+		Date: "2026-12-08", After: "18:30", AfterExclusive: true, Alternative: true,
 	}}
 	turn := pilotRun(ctx, pilotFixture{}, model, pilotState{}, "А есть немного позже?", pilotID(), now, true)
 	if turn.State.Branch.ID != 2 || turn.State.Service.ID != 1 || turn.State.Date != "2026-12-08" ||

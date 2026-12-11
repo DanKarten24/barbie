@@ -28,6 +28,7 @@ type pilotState struct {
 	DateTo           string `json:",omitempty"`
 	DateFrom         string `json:",omitempty"`
 	Date             string
+	AfterExclusive   bool `json:",omitempty"`
 	After            string
 	Options          []BookingSlot
 	Selected         *BookingSlot
@@ -61,6 +62,7 @@ type pilotDecision struct {
 	DateFrom               string
 	DateNeedsClarification bool
 	Date                   string
+	AfterExclusive         bool
 	After                  string
 	Time                   string
 	Confirm                bool
@@ -120,15 +122,15 @@ Use handoff for a clear request requiring staff to act outside salon customer se
 Continue the active booking for corrections and answers to a pending question. Treat a price question during booking as secondary intent_consultation and preserve intent_booking_create.
 Do not choose tools, invent facts, or make claims about booking.`
 
-const pilotBranchInstruction = `Extract booking parameters for the already chosen scenario. Return only BranchIDs (array of integer IDs), Date, DateFrom, DateTo, Month, MonthPart, After and Time (strings), Confirm, Alternative, Nearest and DateNeedsClarification (booleans).
+const pilotBranchInstruction = `Extract booking parameters for the already chosen scenario. Return only BranchIDs (array of integer IDs), Date, DateFrom, DateTo, Month, MonthPart, After and Time (strings), Confirm, Alternative, Nearest, AfterExclusive and DateNeedsClarification (booleans).
 Return every explicitly acceptable branch, for example both branches in “на Говорова или на Сакко”. Never guess a branch. If the latest message adds no branch preference, return an empty BranchIDs array unless an unambiguous linked outbound proposal supplies a branch under the context rules below. Return Nearest only for an explicit request for the nearest available slots without a specific date. Use Today to resolve relative dates. Confirm only explicit agreement to the active confirmation; changes are never confirmation.` + pilotDateInstruction
 const pilotServiceInstruction = `Match the requested booking service against the supplied branch catalog. Return only ServiceID (integer), or 0 if no service matches. Use the latest message first and relevant history for a follow-up.`
-const pilotTimingInstruction = `Extract the remaining booking parameters for the supplied branch and service. Return only MasterID (integer from the catalog, or 0), Date, DateFrom, DateTo, Month, MonthPart, After and Time (strings), Confirm, AnyMaster, Alternative, Nearest and DateNeedsClarification (booleans). Use Today for relative dates. Return Nearest only when the latest message requests the nearest availability without a specific date. Confirm only explicit agreement to the active confirmation; changes are never confirmation.` + pilotDateInstruction
+const pilotTimingInstruction = `Extract the remaining booking parameters for the supplied branch and service. Return only MasterID (integer from the catalog, or 0), Date, DateFrom, DateTo, Month, MonthPart, After and Time (strings), Confirm, AnyMaster, Alternative, Nearest, AfterExclusive and DateNeedsClarification (booleans). Use Today for relative dates. Return Nearest only when the latest message requests the nearest availability without a specific date. Confirm only explicit agreement to the active confirmation; changes are never confirmation.` + pilotDateInstruction
 
 const pilotDateInstruction = `
 Date is an exact day. DateFrom and DateTo are inclusive lower and upper bounds. All three are YYYY-MM-DD or empty. Use Date alone for a specific day. “после 23-го” starts on the 24th; “до 23-го” ends on the 22nd; “по 23-е” includes the 23rd. Use both bounds for an explicit interval.
 For a named calendar month or a part of it without exact days, return Month as YYYY-MM and MonthPart as "whole", "start", "middle" or "end". The server expands the period; leave the day and bounds empty. The month is known when its name is explicit, including in an answer to a previous question. Do not mark DateNeedsClarification merely because a day is not exact. Use Today to choose the next occurrence of an explicit month without a year. A follow-up naming a month resolves an earlier day if that day was already specified.
-Use prior explicit dates with the same day of month if they resolve the client’s request unambiguously. With no date conflict and no other month indicated, a bare future day of month is in the current month. Set DateNeedsClarification=true only when a necessary date detail still cannot be recovered. Leave Date, DateFrom, DateTo and MonthPart empty; retain Month if it is known. After and Time are times of day in HH:MM or empty strings. Never use a boolean or calendar date in After.`
+Use prior explicit dates with the same day of month if they resolve the client’s request unambiguously. With no date conflict and no other month indicated, a bare future day of month is in the current month. Set DateNeedsClarification=true only when a necessary date detail still cannot be recovered. Leave Date, DateFrom, DateTo and MonthPart empty; retain Month if it is known. After and Time are times of day in HH:MM or empty strings. Set AfterExclusive=true for strictly later than After, including requests for a later option than the linked proposal. For a lower bound phrased as “с HH:MM”, set AfterExclusive=false. Never use a boolean or calendar date in After.`
 
 var pilotIntents = []string{"intent_booking_create", "intent_booking_reschedule", "intent_booking_cancel", "intent_appointment_check", "intent_consultation", "intent_branch_hours", "intent_loyalty_samosale", "intent_promo_welcome", "intent_complaint_postservice", "handoff", "unknown"}
 
@@ -603,7 +605,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		d.Date = branchChoice.Date
 	}
 	if d.After == "" {
-		d.After = branchChoice.After
+		d.After, d.AfterExclusive = branchChoice.After, branchChoice.AfterExclusive
 	}
 	if d.Time == "" {
 		d.Time = branchChoice.Time
@@ -629,9 +631,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		state.Date = d.Date
 	}
 	if d.After != "" {
-		state.After = d.After
+		state.After, state.AfterExclusive = d.After, d.AfterExclusive
 	}
-	if state.Date != previous.Date || state.After != previous.After || state.Master.ID != previous.Master.ID || d.Alternative {
+	if state.Date != previous.Date || state.After != previous.After || state.AfterExclusive != previous.AfterExclusive || state.Master.ID != previous.Master.ID || d.Alternative {
 		resetOffer()
 	}
 	addEvent("validation", "ok", "tenant_branch_service_master_and_offer_scope", time.Now())
@@ -654,7 +656,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			addEvent("slot-search", "error", "slot_query_failed", start)
 			return nil, err
 		}
-		filtered := pilotFilterSlots(slots, state.Branch.ID, state.Service.ID, state.Master.ID, masters, state.Date, state.After, now)
+		filtered := pilotFilterSlots(slots, state.Branch.ID, state.Service.ID, state.Master.ID, masters, state.Date, state.After, state.AfterExclusive, now)
 		addEvent("slot-search", "ok", "branch_service_master_date_verified", start)
 		return filtered, nil
 	}
@@ -983,7 +985,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		state.Date, state.DateFrom, state.DateTo = "", "", ""
 	}
 	if f.Decision.After != "" {
-		state.After = f.Decision.After
+		state.After, state.AfterExclusive = f.Decision.After, f.Decision.AfterExclusive
 	}
 	var candidates []pilotFlexibleBranch
 	masterNotFound := false
@@ -1027,7 +1029,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		return
 	}
 	canSelect := f.Decision.Time != "" && f.Previous.Step == "slot" && f.Previous.OfferID != "" &&
-		f.Now.Sub(f.Previous.OfferAt) <= pilotOfferTTL() && state.Date == f.Previous.Date && state.DateFrom == f.Previous.DateFrom && state.DateTo == f.Previous.DateTo && state.After == f.Previous.After &&
+		f.Now.Sub(f.Previous.OfferAt) <= pilotOfferTTL() && state.Date == f.Previous.Date && state.DateFrom == f.Previous.DateFrom && state.DateTo == f.Previous.DateTo && state.After == f.Previous.After && state.AfterExclusive == f.Previous.AfterExclusive &&
 		!f.Decision.Alternative && !f.Decision.Nearest
 	if canSelect {
 		var choices []BookingSlot
@@ -1263,7 +1265,7 @@ func (f pilotFlexibleInput) search(candidate pilotFlexibleBranch, state pilotSta
 			f.Event("slot-search", "error", "slot_query_failed", started)
 			return nil, err
 		}
-		filtered := pilotFilterSlots(slots, candidate.Branch.ID, candidate.Service.ID, candidate.Master.ID, candidate.Masters, date, state.After, f.Now)
+		filtered := pilotFilterSlots(slots, candidate.Branch.ID, candidate.Service.ID, candidate.Master.ID, candidate.Masters, date, state.After, state.AfterExclusive, f.Now)
 		f.Event("slot-search", "ok", "branch_service_master_date_verified", started)
 		if len(filtered) > 0 {
 			return filtered, nil
@@ -1272,13 +1274,13 @@ func (f pilotFlexibleInput) search(candidate pilotFlexibleBranch, state pilotSta
 	return nil, nil
 }
 
-func pilotFilterSlots(slots []BookingSlot, branchID, serviceID, masterID int64, masters []BookingMaster, date, after string, now time.Time) []BookingSlot {
+func pilotFilterSlots(slots []BookingSlot, branchID, serviceID, masterID int64, masters []BookingMaster, date, after string, afterExclusive bool, now time.Time) []BookingSlot {
 	filtered := make([]BookingSlot, 0, len(slots))
 	for _, slot := range slots {
 		if slot.BranchID != branchID || slot.ServiceID != serviceID || (masterID != 0 && slot.MasterID != masterID) ||
 			!slices.ContainsFunc(masters, func(master BookingMaster) bool { return master.ID == slot.MasterID }) ||
 			slot.StartAt.Format(time.DateOnly) != date || !slot.StartAt.After(now) ||
-			!slot.EndAt.After(slot.StartAt) || (after != "" && slot.StartAt.Format("15:04") < after) {
+			!slot.EndAt.After(slot.StartAt) || (after != "" && (slot.StartAt.Format("15:04") < after || afterExclusive && slot.StartAt.Format("15:04") == after)) {
 			continue
 		}
 		filtered = append(filtered, slot)

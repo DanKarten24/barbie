@@ -258,10 +258,10 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		var result struct {
 			BranchIDs                                             []int64
 			Date, DateFrom, DateTo, Month, MonthPart, After, Time string
-			Confirm, Alternative, Nearest, DateNeedsClarification bool
+			Confirm, Alternative, Nearest, AfterExclusive, DateNeedsClarification bool
 		}
 		usage, err := call(&result)
-		return pilotDecision{BranchIDs: result.BranchIDs, Date: result.Date, DateFrom: result.DateFrom, DateTo: result.DateTo, Month: result.Month, MonthPart: result.MonthPart, DateNeedsClarification: result.DateNeedsClarification, After: result.After, Time: result.Time, Confirm: result.Confirm, Alternative: result.Alternative, Nearest: result.Nearest}, usage, err
+		return pilotDecision{BranchIDs: result.BranchIDs, Date: result.Date, DateFrom: result.DateFrom, DateTo: result.DateTo, Month: result.Month, MonthPart: result.MonthPart, DateNeedsClarification: result.DateNeedsClarification, After: result.After, AfterExclusive: result.AfterExclusive, Time: result.Time, Confirm: result.Confirm, Alternative: result.Alternative, Nearest: result.Nearest}, usage, err
 	case pilotServiceInstruction:
 		var result struct{ ServiceID int64 }
 		usage, err := call(&result)
@@ -270,10 +270,10 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		var result struct {
 			MasterID                                                         int64
 			Date, DateFrom, DateTo, Month, MonthPart, After, Time            string
-			Confirm, AnyMaster, Alternative, Nearest, DateNeedsClarification bool
+			Confirm, AnyMaster, Alternative, Nearest, AfterExclusive, DateNeedsClarification bool
 		}
 		usage, err := call(&result)
-		return pilotDecision{MasterID: result.MasterID, Date: result.Date, DateFrom: result.DateFrom, DateTo: result.DateTo, Month: result.Month, MonthPart: result.MonthPart, DateNeedsClarification: result.DateNeedsClarification, After: result.After, Time: result.Time, Confirm: result.Confirm, AnyMaster: result.AnyMaster, Alternative: result.Alternative, Nearest: result.Nearest}, usage, err
+		return pilotDecision{MasterID: result.MasterID, Date: result.Date, DateFrom: result.DateFrom, DateTo: result.DateTo, Month: result.Month, MonthPart: result.MonthPart, DateNeedsClarification: result.DateNeedsClarification, After: result.After, AfterExclusive: result.AfterExclusive, Time: result.Time, Confirm: result.Confirm, AnyMaster: result.AnyMaster, Alternative: result.Alternative, Nearest: result.Nearest}, usage, err
 	default:
 		return pilotDecision{}, pilotUsage{}, errors.New("unknown normalization stage")
 	}
