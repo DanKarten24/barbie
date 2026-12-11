@@ -49,6 +49,9 @@ spec:
     advice_unavailable: continue
     draft_invalid_or_unavailable: restore_state
   draft_only_booking_decisions:
+    after_initial_parameters:
+    - {when: service_request_missing, action: ask_service}
+    - {action: continue_booking}
     after_branch_resolution:
     - {when: branch_changed, action: reset_branch_dependents}
     - {action: keep_parameters}

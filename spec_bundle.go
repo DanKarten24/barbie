@@ -319,6 +319,7 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 	}
 	expected := map[string]map[string]string{
 		"flexible_before_search": {"master_missing": "master_unavailable", "branch_missing": "ask_branch", "service_missing": "ask_service", "date_missing": "ask_date", "": "search_slots"},
+		"after_initial_parameters": {"service_request_missing": "ask_service", "": "continue_booking"},
 		"after_branch_resolution": {"branch_changed": "reset_branch_dependents", "": "keep_parameters"},
 		"branch_question": {"branch_missing": "ask_branch", "": "read_service_catalog"},
 		"after_service_resolution": {"service_changed": "reset_service_dependents", "": "keep_parameters"},

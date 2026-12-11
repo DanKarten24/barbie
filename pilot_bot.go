@@ -23,6 +23,7 @@ type pilotState struct {
 	FlexibleBooking  []pilotBranchBooking `json:",omitempty"`
 	Nearest          bool                 `json:",omitempty"`
 	Branch           BookingBranch
+	RequestedService string `json:",omitempty"`
 	Service          BookingService
 	Master           BookingMaster
 	DateTo           string `json:",omitempty"`
@@ -54,6 +55,7 @@ type pilotDecision struct {
 	BranchIDs              []int64
 	Nearest                bool
 	BranchID               int64
+	RequestedService       string
 	ServiceID              int64
 	MasterID               int64
 	DateTo                 string
@@ -444,7 +446,38 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	if len(d.BranchIDs) == 1 {
 		d.BranchID = d.BranchIDs[0]
 	}
+	decide := func(checkpoint string, facts map[string]bool) string {
+		decisions := testBookingDecisions
+		if bundle := activeSpecBundle; bundle != nil {
+			decisions = bundle.bookingDecisions
+		}
+		rule := selectBookingDecision(decisions[checkpoint], facts)
+		event := addEvent("orchestrator-route", "ok", rule.Action, time.Now())
+		event.Detail = draftBookingDecisionsRuleID + "." + checkpoint + " · " + rule.When
+		return rule.Action
+	}
 	d.Secondary = secondary
+	if wording := modelText(d.RequestedService); wording != "" {
+		state.RequestedService = wording
+	}
+	in.State.RequestedService = state.RequestedService
+	if decide("after_initial_parameters", map[string]bool{
+		"service_request_missing": !d.DateNeedsClarification && state.RequestedService == "" && previous.Service.ID == 0 &&
+			len(previous.FlexibleBooking) == 0 && len(d.BranchIDs) == 0 && d.BranchID == 0 &&
+			previous.Branch.ID == 0 && len(previous.BranchChoices) == 0 && len(branches) > 1,
+	}) == "ask_service" {
+		if d.Date != "" {
+			state.Date, state.DateFrom, state.DateTo = d.Date, "", ""
+		} else if d.DateFrom != "" || d.DateTo != "" {
+			state.Date, state.DateFrom, state.DateTo = "", d.DateFrom, d.DateTo
+		}
+		if d.After != "" {
+			state.After, state.AfterExclusive = d.After, d.AfterExclusive
+		}
+		state.Nearest = d.Nearest
+		state.Step, state.Pending, draft.Action = "service", []string{"service"}, "ask_service"
+		return turn
+	}
 	advisor, advisory := model.(pilotOutputAdvisor)
 	if advisory && advisor.ClarificationEnabled() && !d.Confirm {
 		dispatch("Вызываю модель проверки неоднозначности", "Проверить, нужен ли дополнительный вопрос")
@@ -496,16 +529,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		} else if len(branches) == 1 {
 			choiceIDs = []int64{branches[0].ID}
 		}
-	}
-	decide := func(checkpoint string, facts map[string]bool) string {
-		decisions := testBookingDecisions
-		if bundle := activeSpecBundle; bundle != nil {
-			decisions = bundle.bookingDecisions
-		}
-		rule := selectBookingDecision(decisions[checkpoint], facts)
-		event := addEvent("orchestrator-route", "ok", rule.Action, time.Now())
-		event.Detail = draftBookingDecisionsRuleID + "." + checkpoint + " · " + rule.When
-		return rule.Action
 	}
 	runFlexible := func(choiceIDs []int64, choice pilotDecision) {
 		flex := pilotFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: choice,

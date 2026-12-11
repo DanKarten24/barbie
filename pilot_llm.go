@@ -209,6 +209,7 @@ func pilotModelPayload(ctx context.Context, in pilotModelInput, intents []string
 		Intent                        string
 		Step                          string
 		ExpectedAnswerFor             string `json:",omitempty"`
+		RequestedService              string `json:",omitempty"`
 		BranchID, ServiceID, MasterID int64
 		Date, DateFrom, DateTo, After string
 		BranchChoices                 []int64 `json:",omitempty"`
@@ -217,6 +218,7 @@ func pilotModelPayload(ctx context.Context, in pilotModelInput, intents []string
 	}{
 		History: history, Message: modelText(in.Message), Today: in.Now.Format("2006-01-02"), Intent: in.State.Intent, Step: in.State.Step,
 		ExpectedAnswerFor: in.State.ExpectedAnswerFor,
+		RequestedService: in.State.RequestedService,
 		BranchID: in.State.Branch.ID, ServiceID: in.State.Service.ID, MasterID: in.State.Master.ID,
 		Date: in.State.Date, DateFrom: in.State.DateFrom, DateTo: in.State.DateTo, After: in.State.After, Intents: intents, BranchChoices: in.State.BranchChoices,
 	}
@@ -256,12 +258,13 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 	switch instruction {
 	case pilotBranchInstruction:
 		var result struct {
-			BranchIDs                                             []int64
+			BranchIDs []int64
+			RequestedService string
 			Date, DateFrom, DateTo, Month, MonthPart, After, Time string
 			Confirm, Alternative, Nearest, AfterExclusive, DateNeedsClarification bool
 		}
 		usage, err := call(&result)
-		return pilotDecision{BranchIDs: result.BranchIDs, Date: result.Date, DateFrom: result.DateFrom, DateTo: result.DateTo, Month: result.Month, MonthPart: result.MonthPart, DateNeedsClarification: result.DateNeedsClarification, After: result.After, AfterExclusive: result.AfterExclusive, Time: result.Time, Confirm: result.Confirm, Alternative: result.Alternative, Nearest: result.Nearest}, usage, err
+		return pilotDecision{BranchIDs: result.BranchIDs, RequestedService: result.RequestedService, Date: result.Date, DateFrom: result.DateFrom, DateTo: result.DateTo, Month: result.Month, MonthPart: result.MonthPart, DateNeedsClarification: result.DateNeedsClarification, After: result.After, AfterExclusive: result.AfterExclusive, Time: result.Time, Confirm: result.Confirm, Alternative: result.Alternative, Nearest: result.Nearest}, usage, err
 	case pilotServiceInstruction:
 		var result struct{ ServiceID int64 }
 		usage, err := call(&result)

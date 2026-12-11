@@ -28,6 +28,10 @@ func (m scriptedPilotModel) Draft(_ context.Context, in pilotDraftInput) (string
 		return "Какой месяц вы имеете в виду?", pilotUsage{}, nil
 	case "clarify_intent":
 		return "Уточните, пожалуйста, ваш вопрос.", pilotUsage{}, nil
+	case "ask_service":
+		return "Какая услуга вам нужна?", pilotUsage{}, nil
+	case "ask_branch":
+		return "Какой филиал вам подходит?", pilotUsage{}, nil
 	case "offer_slots", "ask_confirmation":
 		return strings.Join(in.Times, " и "), pilotUsage{}, nil
 	case "answer_price":
@@ -368,5 +372,19 @@ func TestPilotFollowsOutboundBookingProposal(t *testing.T) {
 	if turn.State.Branch.ID != 2 || turn.State.Service.ID != 1 || turn.State.Date != "2026-12-08" ||
 		len(turn.State.Options) != 1 || turn.Reply != "19:00" || turn.State.ConfirmedOfferID != "" {
 		t.Fatalf("unexpected continuation: %+v", turn)
+	}
+}
+
+func TestPilotAsksServiceBeforeBranch(t *testing.T) {
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create"}}
+	first := pilotRun(context.Background(), pilotFixture{}, model, pilotState{}, "Хочу записаться", pilotID(), now, false)
+	if first.State.Step != "service" || first.Reply == "" {
+		t.Fatalf("expected service question, got %+v", first)
+	}
+	model.decision.RequestedService = "маникюр"
+	second := pilotRun(context.Background(), pilotFixture{}, model, first.State, "Маникюр", pilotID(), now, false)
+	if second.State.Step != "branch" || second.State.RequestedService != "маникюр" || second.Reply == "" {
+		t.Fatalf("expected branch question after service, got %+v", second)
 	}
 }
