@@ -353,3 +353,20 @@ func TestPilotUsesContextDateWithoutChangingNewBookingParameters(t *testing.T) {
 	}
 	t.Fatal("debug trace did not record the contextual date decision")
 }
+
+func TestPilotFollowsOutboundBookingProposal(t *testing.T) {
+	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	ctx := context.WithValue(context.Background(), dialogPreviewContextKey{}, []dialogPreviewLine{
+		{Role: "client", Text: "Есть маникюр завтра?"},
+		{Role: "operator", Text: "Есть завтра в 18:30 во втором филиале."},
+	})
+	model := scriptedPilotModel{decision: pilotDecision{
+		Intent: "intent_booking_create", BranchID: 2, ServiceID: 1,
+		Date: "2026-12-08", After: "18:31", Alternative: true,
+	}}
+	turn := pilotRun(ctx, pilotFixture{}, model, pilotState{}, "А есть немного позже?", pilotID(), now, true)
+	if turn.State.Branch.ID != 2 || turn.State.Service.ID != 1 || turn.State.Date != "2026-12-08" ||
+		len(turn.State.Options) != 1 || turn.Reply != "19:00" || turn.State.ConfirmedOfferID != "" {
+		t.Fatalf("unexpected continuation: %+v", turn)
+	}
+}
