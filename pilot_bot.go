@@ -253,13 +253,13 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if activeSpecBundle != nil {
 			turn.Events[len(turn.Events)-1].Detail = uxSpecRuleID
 		}
-		draftCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+		draftCtx, cancel := context.WithTimeout(ctx, time.Duration(activeSpecBundle.modelLimits.TurnComponentTimeoutSeconds)*time.Second)
 		defer cancel()
 		start := time.Now()
 		reply, usage, err := model.Draft(draftCtx, draft)
 		turn.Usage.add(usage)
 		reply = strings.TrimSpace(reply)
-		if err != nil || reply == "" || !utf8.ValidString(reply) || utf8.RuneCountInString(reply) > 1600 || !draftTimesMatch(reply, draft.Times) {
+		if err != nil || reply == "" || !utf8.ValidString(reply) || utf8.RuneCountInString(reply) > activeSpecBundle.modelLimits.DraftMaxCharacters || !draftTimesMatch(reply, draft.Times) {
 			turn.DraftFailed = true
 			addEvent("conversation-ux", "error", "draft_invalid_or_unavailable", start)
 			if failureAction("draft_invalid_or_unavailable") == "restore_state" {
@@ -345,7 +345,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return turn
 	}
 	route := func(in pilotModelInput, instruction, component, stage string) (pilotDecision, error) {
-		modelCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+		modelCtx, cancel := context.WithTimeout(ctx, time.Duration(activeSpecBundle.modelLimits.TurnComponentTimeoutSeconds)*time.Second)
 		defer cancel()
 		start := time.Now()
 		var d pilotDecision
@@ -496,9 +496,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			return turn
 		}
 		today := routingNow(branch)
-		from, to := today, today.AddDate(0, 0, 365)
+		from, to := today, today.AddDate(0, 0, activeSpecBundle.readLimits.AppointmentLookaheadDays)
 		if mode == "last_visit" {
-			from, to = today.AddDate(0, 0, -365), today
+			from, to = today.AddDate(0, 0, -activeSpecBundle.readLimits.AppointmentHistoryDays), today
 		}
 		query := BookingClientQuery{BranchID: branch.ID, Phone: phone, DateFrom: from.Format(time.DateOnly), DateTo: to.Format(time.DateOnly)}
 		if request.Date != "" {
@@ -840,7 +840,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	advisor, advisory := model.(pilotOutputAdvisor)
 	if advisory && advisor.ClarificationEnabled() && !d.Confirm {
 		dispatch("Вызываю модель проверки неоднозначности", "Проверить, нужен ли дополнительный вопрос")
-		adviceCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+		adviceCtx, cancel := context.WithTimeout(ctx, time.Duration(activeSpecBundle.modelLimits.TurnComponentTimeoutSeconds)*time.Second)
 		start := time.Now()
 		clarify, usage, err := advisor.Clarify(adviceCtx, d, previous.Step)
 		cancel()
@@ -1365,8 +1365,6 @@ func (event pilotEvent) Explanation() string {
 	}
 }
 
-const pilotNearestDays = 7
-
 type pilotBranchBooking struct {
 	BranchID  int64
 	ServiceID int64
@@ -1655,9 +1653,9 @@ func (f pilotFlexibleInput) search(candidate pilotFlexibleBranch, state pilotSta
 	days, date := 1, state.Date
 	firstDay := candidate.Today
 	if date == "" && (state.Nearest || state.DateFrom != "" || state.DateTo != "") {
-		days = pilotNearestDays
+		days = activeSpecBundle.readLimits.NearestDays
 		if state.DateTo != "" {
-			days = 31
+			days = activeSpecBundle.readLimits.ExplicitRangeDays
 		}
 		if state.DateFrom > candidate.Today.Format(time.DateOnly) {
 			parsed, err := time.ParseInLocation(time.DateOnly, state.DateFrom, candidate.Today.Location())

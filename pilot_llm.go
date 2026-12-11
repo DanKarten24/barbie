@@ -163,8 +163,6 @@ func (s credentialStore) pilotModel(ctx context.Context, tenantID int64) (pilotM
 	}
 }
 
-const maxModelAttempts = 10
-
 type polzaModel struct {
 	db               *sql.DB
 	tenantID         int64
@@ -374,27 +372,28 @@ var errStructuredModelReply = errors.New("LLM structured result invalid")
 
 func (m polzaModel) complete(ctx context.Context, component, model, instruction string, input, dest any) (usage pilotUsage, err error) {
 	corrected := false
-	for n := 0; n < maxModelAttempts; n++ {
+	limits := activeSpecBundle.modelLimits
+	for n := 0; n < limits.MaxAttempts; n++ {
 		if ctx.Err() != nil {
 			return usage, ctx.Err()
 		}
-		attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
+		attempt, cancel := context.WithTimeout(ctx, time.Duration(limits.AttemptTimeoutSeconds)*time.Second)
 		delay := time.Second << n
 		retry := false
 		var attemptUsage pilotUsage
 		attemptUsage, err = m.completeAttempt(attempt, component, model, instruction, input, dest, &retry, &delay, n+1)
 		cancel()
 		usage.add(attemptUsage)
-		if component == "Нормализация" && errors.Is(err, errStructuredModelReply) && !corrected && n+1 < maxModelAttempts {
+		if component == "Нормализация" && errors.Is(err, errStructuredModelReply) && !corrected && n+1 < limits.MaxAttempts {
 			corrected = true
-			instruction += "\nYour previous response did not match the output contract. Return every requested key with its declared type. Date, DateFrom and DateTo are YYYY-MM-DD strings; Month is YYYY-MM; After and Time are HH:MM strings, or empty strings when absent. Never use a boolean for After."
+			instruction += "\n" + limits.CorrectionInstruction
 			reflect.ValueOf(dest).Elem().SetZero()
 			continue
 		}
-		if err == nil || !retry || n+1 == maxModelAttempts {
+		if err == nil || !retry || n+1 == limits.MaxAttempts {
 			return usage, err
 		}
-		delay = min(delay, time.Minute)
+		delay = min(delay, time.Duration(limits.RetryDelayCapSeconds)*time.Second)
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
 			return usage, err
 		}
@@ -421,7 +420,7 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 			}
 			event.Tokens = &usage
 			if err != nil && !errors.Is(err, context.Canceled) {
-				event.Exhausted = number == maxModelAttempts
+				event.Exhausted = number == activeSpecBundle.modelLimits.MaxAttempts
 				if m.db != nil {
 					event.LogID = logProviderFailure(m.db, m.tenantID, trace.turn.TraceID, event)
 				}
@@ -441,7 +440,7 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 		"messages": []map[string]string{{"role": "system", "content": instruction}, {"role": "user", "content": string(raw)}},
 	}
 	if component != "Router" {
-		request["max_tokens"] = 500
+		request["max_tokens"] = activeSpecBundle.modelLimits.NonRouterOutputTokens
 	}
 	if component == "Нормализация" && m.strictExtraction != nil && m.strictExtraction() {
 		request["response_format"] = polzaExtractionSchema(dest)

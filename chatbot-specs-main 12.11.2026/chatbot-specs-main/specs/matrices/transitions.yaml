@@ -37,6 +37,11 @@ metadata:
 spec:
   matrix_id: transition_matrix_v2
   draft_only_offer_ttl_minutes: 30
+  draft_only_read_limits:
+    nearest_days: 7
+    explicit_range_days: 31
+    appointment_lookahead_days: 365
+    appointment_history_days: 365
   draft_only_failure_actions:
     routing_unavailable: handoff
     branch_lookup_failed: handoff

@@ -61,7 +61,26 @@ type bookingDecisionRule struct {
 
 const draftFailureActionsRuleID = "transitions.spec.draft_only_failure_actions"
 
+type pilotReadLimits struct {
+	NearestDays              int `yaml:"nearest_days"`
+	ExplicitRangeDays        int `yaml:"explicit_range_days"`
+	AppointmentLookaheadDays int `yaml:"appointment_lookahead_days"`
+	AppointmentHistoryDays   int `yaml:"appointment_history_days"`
+}
+
+type pilotModelLimits struct {
+	MaxAttempts int `yaml:"max_attempts"`
+	AttemptTimeoutSeconds int `yaml:"attempt_timeout_seconds"`
+	RetryDelayCapSeconds int `yaml:"retry_delay_cap_seconds"`
+	TurnComponentTimeoutSeconds int `yaml:"turn_component_timeout_seconds"`
+	NonRouterOutputTokens int `yaml:"non_router_output_tokens"`
+	DraftMaxCharacters int `yaml:"draft_max_characters"`
+	CorrectionInstruction string `yaml:"correction_instruction"`
+}
+
 type specBundle struct {
+	readLimits pilotReadLimits
+	modelLimits pilotModelLimits
 	failureActions map[string]string
 	bookingDecisions map[string][]bookingDecisionRule
 	prompts map[string]string
@@ -217,6 +236,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 				} `yaml:"modules"`
 			} `yaml:"intent_catalog"`
 			OfferTTLMinutes int `yaml:"draft_only_offer_ttl_minutes"`
+			ReadLimits pilotReadLimits `yaml:"draft_only_read_limits"`
 			Steps map[string]string `yaml:"draft_only_booking_steps"`
 			Actions map[string]string `yaml:"draft_only_intent_actions"`
 		} `yaml:"spec"`
@@ -276,6 +296,28 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 			return nil, errors.New("invalid transition action for intent " + intent)
 		}
 	}
+	bundle.readLimits = transitions.Spec.ReadLimits
+	read := bundle.readLimits
+	if read.NearestDays < 1 || read.NearestDays > read.ExplicitRangeDays || read.ExplicitRangeDays > 31 ||
+		read.AppointmentLookaheadDays < 1 || read.AppointmentLookaheadDays > 365 ||
+		read.AppointmentHistoryDays < 1 || read.AppointmentHistoryDays > 365 {
+		return nil, errors.New("invalid draft_only_read_limits in " + transitionSpecPath)
+	}
+	var orchestrator struct {
+		ModelLimits pilotModelLimits `yaml:"pilot_model_limits"`
+	}
+	if err := yaml.Unmarshal([]byte(bundle.Sources["specs/core/orchestrator.yaml"]), &orchestrator); err != nil {
+		return nil, errors.New("invalid pilot_model_limits in orchestrator spec")
+	}
+	limits := orchestrator.ModelLimits
+	if limits.MaxAttempts < 1 || limits.MaxAttempts > 10 || limits.AttemptTimeoutSeconds < 1 ||
+		limits.AttemptTimeoutSeconds > 120 || limits.RetryDelayCapSeconds < 1 || limits.RetryDelayCapSeconds > 120 ||
+		limits.TurnComponentTimeoutSeconds < limits.AttemptTimeoutSeconds || limits.TurnComponentTimeoutSeconds > 900 ||
+		limits.NonRouterOutputTokens < 1 || limits.NonRouterOutputTokens > 8192 ||
+		limits.DraftMaxCharacters < 1 || limits.DraftMaxCharacters > 8192 || strings.TrimSpace(limits.CorrectionInstruction) == "" {
+		return nil, errors.New("invalid pilot_model_limits in orchestrator spec")
+	}
+	bundle.modelLimits = limits
 	bundle.offerTTLMinutes = transitions.Spec.OfferTTLMinutes
 	if bundle.offerTTLMinutes < 1 || bundle.offerTTLMinutes > 30 {
 		return nil, errors.New("invalid " + draftOfferTTLRuleID + ": expected 1 to 30 minutes")

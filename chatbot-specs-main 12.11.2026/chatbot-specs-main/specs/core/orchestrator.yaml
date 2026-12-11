@@ -11,6 +11,15 @@ metadata:
   notes: "Executes bounded transient atomic slot-search plans through the existing logged read-tool wrapper and aggregates coverage without weakening freshness or write gates."
   updated: "2026-09-20T00:00:00Z"
 
+pilot_model_limits:
+  max_attempts: 10
+  attempt_timeout_seconds: 10
+  retry_delay_cap_seconds: 60
+  turn_component_timeout_seconds: 720
+  non_router_output_tokens: 500
+  draft_max_characters: 1600
+  correction_instruction: |-
+    Your previous response did not match the output contract. Return every requested key with its declared type. Date, DateFrom and DateTo are YYYY-MM-DD strings; Month is YYYY-MM; After and Time are HH:MM strings, or empty strings when absent. Never use a boolean for After.
 runtime_contract:
   module_id: "orchestrator_mvp"
   module_version: "v11"
