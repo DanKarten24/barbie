@@ -45,6 +45,7 @@ const draftOfferTTLRuleID = "transitions.spec.draft_only_offer_ttl_minutes"
 const routerOutboundContextRuleID = "router.runtime_contract.validation.non_bot_outbound_context_check"
 
 const routerSpecPath = "specs/core/router.yaml"
+const promoSpecPath = "specs/modules/intent/promo-welcome.yaml"
 const cancelSpecPath = "specs/modules/intent/intent-booking-cancel.yaml"
 const rescheduleSpecPath = "specs/modules/intent/intent-booking-reschedule.yaml"
 const appointmentSpecPath = "specs/modules/intent/appointment-check.yaml"
@@ -241,6 +242,11 @@ func loadSpecBundle(path string) (*specBundle, error) {
 			if intent != "intent_booking_create" {
 				return nil, errors.New("booking transition incompatible with intent " + intent)
 			}
+		case "read_promo_information", "check_loyalty_source":
+			if (bundle.intentActions[intent] == "read_promo_information" && intent != "intent_promo_welcome") ||
+				(bundle.intentActions[intent] == "check_loyalty_source" && intent != "intent_loyalty_samosale") {
+				return nil, errors.New("promo or loyalty transition incompatible with intent " + intent)
+			}
 		case "prepare_cancel", "prepare_reschedule":
 			if (bundle.intentActions[intent] == "prepare_cancel" && intent != "intent_booking_cancel") ||
 				(bundle.intentActions[intent] == "prepare_reschedule" && intent != "intent_booking_reschedule") {
@@ -321,6 +327,7 @@ func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
 		{complaintSpecPath, []string{pilotComplaintInstruction, "complaint_context_question"}},
 		{appointmentSpecPath, []string{pilotAppointmentInstruction, "appointment_phone_question"}},
 		{cancelSpecPath, []string{"prepare_cancel"}},
+		{promoSpecPath, []string{pilotPromoInstruction, "welcome_explanation"}},
 		{rescheduleSpecPath, []string{"prepare_reschedule"}},
 	} {
 		var document struct {
@@ -352,6 +359,8 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 	}
 	expected := map[string]map[string]string{
 		"flexible_before_search": {"master_missing": "master_unavailable", "branch_missing": "ask_branch", "service_missing": "ask_service", "date_missing": "ask_date", "": "search_slots"},
+		"promo_information": {"general_welcome_question": "explain_general_welcome", "": "handoff"},
+		"loyalty_information": {"samosale_unavailable": "handoff", "": "handoff"},
 		"appointment_lookup_scope": {"unsupported_or_third_party": "handoff", "identity_missing": "ask_appointment_phone", "branch_unresolved": "handoff", "": "lookup_appointment"},
 		"appointment_mutation_result": {"record_unresolved": "handoff", "reschedule_supported": "check_replacement_slots", "": "prepare_cancel_handoff"},
 		"appointment_lookup_result": {"record_unresolved": "handoff", "": "answer_appointment_information"},

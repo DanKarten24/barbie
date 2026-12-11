@@ -11,6 +11,11 @@ metadata:
   updated: '2026-09-08T00:00:00Z'
   author: prompt-engineer
   created: '2026-06-10T00:00:00Z'
+pilot_prompts:
+  promo_information: |-
+    Return only GeneralWelcomeQuestion (boolean). Set true only when the client asks how Welcome works in general. Set false for current promotions, a specific offer, price, promo code, personal eligibility, a booking request, a dispute or a loyalty question. When in doubt, set false.
+  welcome_explanation: |-
+    Welcome — это предложение для первого визита на услугу из категории, в которой действует акция. Условия зависят от услуги и филиала.
 runtime_contract:
   module_id: intent_promo_welcome
   module_version: v2

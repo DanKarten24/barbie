@@ -77,6 +77,7 @@ type pilotComplaint struct {
 }
 
 type pilotDecision struct {
+	GeneralWelcomeQuestion bool
 	AppointmentRequest pilotAppointmentRequest
 	Complaint pilotComplaint
 	Consultation pilotConsultation
@@ -154,6 +155,7 @@ const pilotBranchInformationInstruction = "branch_information"
 const pilotServiceInformationInstruction = "service_information"
 const pilotComplaintInstruction = "complaint_triage"
 const pilotAppointmentInstruction = "appointment_information"
+const pilotPromoInstruction = "promo_information"
 
 const pilotBranchInstruction = "branch"
 const pilotServiceInstruction = "service"
@@ -433,6 +435,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		switch d.Intent {
 		case "intent_booking_create":
 			action = "start_booking"
+		case "intent_promo_welcome":
+			action = "read_promo_information"
+		case "intent_loyalty_samosale":
+			action = "check_loyalty_source"
 		case "intent_booking_cancel":
 			action = "prepare_cancel"
 		case "intent_booking_reschedule":
@@ -456,6 +462,28 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return now
 	}
 	switch action {
+	case "read_promo_information":
+		state.Intent, in.State.Intent = d.Intent, d.Intent
+		dispatch("Уточняю вид запроса об акции", "Отличить общие условия Welcome от персонального предложения")
+		query, err := route(in, pilotPromoInstruction, "booking-extraction", "promo_scope_checked")
+		if err != nil {
+			fail("normalization_unavailable")
+			return turn
+		}
+		if decide("promo_information", map[string]bool{"general_welcome_question": query.GeneralWelcomeQuestion}) == "explain_general_welcome" {
+			draft.Action = "explain_general_welcome"
+			turn.Reply = pilotPrompt("welcome_explanation")
+		} else {
+			handoff(d.Intent)
+		}
+		return turn
+	case "check_loyalty_source":
+		state.Intent = d.Intent
+		// The draft runtime has no Samosale adapter. CRM figures are not a substitute.
+		if decide("loyalty_information", map[string]bool{"samosale_unavailable": true}) == "handoff" {
+			handoff(d.Intent)
+		}
+		return turn
 	case "read_appointment_information", "prepare_cancel", "prepare_reschedule":
 		state.Intent, in.State.Intent = d.Intent, d.Intent
 		mutation := action != "read_appointment_information"

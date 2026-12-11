@@ -49,6 +49,12 @@ spec:
     advice_unavailable: continue
     draft_invalid_or_unavailable: restore_state
   draft_only_booking_decisions:
+    promo_information:
+    - {when: general_welcome_question, action: explain_general_welcome}
+    - {action: handoff}
+    loyalty_information:
+    - {when: samosale_unavailable, action: handoff}
+    - {action: handoff}
     appointment_lookup_scope:
     - {when: unsupported_or_third_party, action: handoff}
     - {when: identity_missing, action: ask_appointment_phone}
@@ -152,8 +158,8 @@ spec:
     intent_appointment_check: read_appointment_information
     intent_booking_reschedule: prepare_reschedule
     intent_booking_cancel: prepare_cancel
-    intent_promo_welcome: handoff
-    intent_loyalty_samosale: handoff
+    intent_promo_welcome: read_promo_information
+    intent_loyalty_samosale: check_loyalty_source
     intent_branch_hours: read_branch_information
     intent_complaint_postservice: triage_complaint
     unknown: clarify_intent

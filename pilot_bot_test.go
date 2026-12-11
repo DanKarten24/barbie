@@ -539,3 +539,20 @@ func TestPilotPreparesMutationsWithoutWrites(t *testing.T) {
 		t.Fatalf("unexpected reschedule preparation: %+v", move)
 	}
 }
+
+func TestPilotPromoAndLoyaltyRequireAuthoritativeFacts(t *testing.T) {
+	now := time.Now()
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_promo_welcome", GeneralWelcomeQuestion: true}}
+	turn := pilotRun(context.Background(), pilotFixture{}, model, pilotState{},
+		"Как работает Welcome?", pilotID(), now, false)
+	if turn.Reply != pilotPrompt("welcome_explanation") || turn.State.Handoff != nil {
+		t.Fatalf("unexpected general welcome reply: %+v", turn)
+	}
+	for _, intent := range []string{"intent_promo_welcome", "intent_loyalty_samosale"} {
+		model.decision = pilotDecision{Intent: intent}
+		turn = pilotRun(context.Background(), pilotFixture{}, model, pilotState{}, "Проверьте мои условия", pilotID(), now, false)
+		if turn.State.Handoff == nil || turn.Reply != "" {
+			t.Fatalf("unverified promo or loyalty reply: %+v", turn)
+		}
+	}
+}
