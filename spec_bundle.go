@@ -24,7 +24,10 @@ var normalizationSpecs = map[string][]string{
 
 const slotOfferLimitRuleID = "slot-offer-formatting.runtime_contract.max_offer_options"
 
+const nextQuestionRuleID = "next-best-question-builder.runtime_contract.expected_answer_for_contract.source_mapping"
+
 type specBundle struct {
+	expectedAnswerByMissing map[string]string
 	maxOfferOptions int
 	normalizationRules map[string][]string
 	uxRules                  []string
@@ -128,6 +131,25 @@ func loadSpecBundle(path string) (*specBundle, error) {
 	if bundle.maxOfferOptions < 1 {
 		return nil, errors.New("missing or invalid " + slotOfferLimitRuleID)
 	}
+	var questions struct {
+		RuntimeContract struct {
+			ExpectedAnswer struct {
+				AllowedValues []string          `yaml:"allowed_values"`
+				SourceMapping map[string]string `yaml:"source_mapping"`
+			} `yaml:"expected_answer_for_contract"`
+		} `yaml:"runtime_contract"`
+	}
+	if err := yaml.Unmarshal([]byte(bundle.Sources["specs/modules/shared/next-best-question-builder.yaml"]), &questions); err != nil {
+		return nil, errors.New("invalid next-best-question-builder spec")
+	}
+	answers := questions.RuntimeContract.ExpectedAnswer
+	for _, key := range []string{"missing_service", "missing_branch", "missing_date", "missing_master"} {
+		value := answers.SourceMapping[key]
+		if value == "" || !slices.Contains(answers.AllowedValues, value) {
+			return nil, errors.New("missing or invalid " + nextQuestionRuleID + "." + key)
+		}
+	}
+	bundle.expectedAnswerByMissing = answers.SourceMapping
 	bundle.SHA256 = digest
 	return &bundle, nil
 }

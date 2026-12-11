@@ -35,6 +35,8 @@ type pilotState struct {
 	OfferAt          time.Time
 	ConfirmedOfferID string
 	Pending          []string
+	ExpectedAnswerFor string `json:",omitempty"`
+
 	Paused           []string
 	Handoff          *pilotHandoff
 }
@@ -242,6 +244,15 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		decision := addEvent("orchestrator", state.Mode, draft.Action, started)
 		decision.Why = pilotActionReasons[draft.Action]
+		state.ExpectedAnswerFor = ""
+		if bundle := activeSpecBundle; bundle != nil {
+			switch draft.Action {
+			case "ask_service", "ask_branch", "ask_date", "ask_master":
+				key := "missing_" + strings.TrimPrefix(draft.Action, "ask_")
+				state.ExpectedAnswerFor = bundle.expectedAnswerByMissing[key]
+				decision.Detail = nextQuestionRuleID + "." + key + " = " + state.ExpectedAnswerFor
+			}
+		}
 		if draft.Action == "offer_slots" && activeSpecBundle != nil {
 			decision.Detail = fmt.Sprintf("%s = %d", slotOfferLimitRuleID, pilotSlotOfferLimit())
 		}

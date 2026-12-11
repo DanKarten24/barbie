@@ -208,6 +208,7 @@ func pilotModelPayload(ctx context.Context, in pilotModelInput, intents []string
 		Today                         string
 		Intent                        string
 		Step                          string
+		ExpectedAnswerFor             string `json:",omitempty"`
 		BranchID, ServiceID, MasterID int64
 		Date, DateFrom, DateTo, After string
 		BranchChoices                 []int64 `json:",omitempty"`
@@ -215,6 +216,7 @@ func pilotModelPayload(ctx context.Context, in pilotModelInput, intents []string
 		Intents                       []string `json:",omitempty"`
 	}{
 		History: history, Message: modelText(in.Message), Today: in.Now.Format("2006-01-02"), Intent: in.State.Intent, Step: in.State.Step,
+		ExpectedAnswerFor: in.State.ExpectedAnswerFor,
 		BranchID: in.State.Branch.ID, ServiceID: in.State.Service.ID, MasterID: in.State.Master.ID,
 		Date: in.State.Date, DateFrom: in.State.DateFrom, DateTo: in.State.DateTo, After: in.State.After, Intents: intents, BranchChoices: in.State.BranchChoices,
 	}
