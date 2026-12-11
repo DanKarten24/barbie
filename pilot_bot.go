@@ -307,7 +307,14 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return d, nil
 	}
 	in := pilotModelInput{Message: message, Now: now, State: previous}
-	d, err := route(in, pilotRouterInstruction, "router", "")
+	instruction := pilotRouterInstruction
+	if bundle := activeSpecBundle; bundle != nil {
+		instruction += "\n" + bundle.routerExpectedAnswerRule +
+			" For an ambiguous relation under this rule, return Intent=unknown and an empty Secondary array."
+		event := addEvent("orchestrator-route", "ok", "router_spec_rule", time.Now())
+		event.Detail = routerExpectedAnswerRuleID
+	}
+	d, err := route(in, instruction, "router", "")
 	if err != nil {
 		handoff("routing_unavailable")
 		return turn
@@ -794,6 +801,7 @@ var debugStages = map[string]string{
 
 var debugReasons = map[string]string{
 	"spec_bundle_loaded":                          "Версия пакета спеков закреплена",
+	"router_spec_rule":                            "Правило Router передано модели",
 	"prepare_context":                              "Контекст подготовлен",
 	"ambiguous_slot_reply":                         "Модель предложила уточнить выбранное время",
 	"advice_continue":                              "Модель предложила уточнение, сценарий продолжен по проверенным параметрам",

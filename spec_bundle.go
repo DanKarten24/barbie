@@ -7,9 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+
+	"gopkg.in/yaml.v3"
 )
 
+const routerExpectedAnswerRuleID = "router.runtime_contract.validation.message_relation_check.expected_answer_rule"
+
 type specBundle struct {
+	routerExpectedAnswerRule string
 	FormatVersion int               `json:"format_version"`
 	Sources       map[string]string `json:"sources"`
 	SHA256        string            `json:"sha256,omitempty"`
@@ -41,6 +46,22 @@ func loadSpecBundle(path string) (*specBundle, error) {
 	sum := sha256.Sum256(bytes.TrimSuffix(canonical.Bytes(), []byte("\n")))
 	if digest != hex.EncodeToString(sum[:]) {
 		return nil, errors.New("spec bundle checksum mismatch")
+	}
+	var router struct {
+		RuntimeContract struct {
+			Validation struct {
+				MessageRelationCheck struct {
+					ExpectedAnswerRule string `yaml:"expected_answer_rule"`
+				} `yaml:"message_relation_check"`
+			} `yaml:"validation"`
+		} `yaml:"runtime_contract"`
+	}
+	if err := yaml.Unmarshal([]byte(bundle.Sources["specs/core/router.yaml"]), &router); err != nil {
+		return nil, errors.New("invalid Router spec")
+	}
+	bundle.routerExpectedAnswerRule = router.RuntimeContract.Validation.MessageRelationCheck.ExpectedAnswerRule
+	if bundle.routerExpectedAnswerRule == "" {
+		return nil, errors.New("missing " + routerExpectedAnswerRuleID)
 	}
 	bundle.SHA256 = digest
 	return &bundle, nil
