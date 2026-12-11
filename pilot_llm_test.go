@@ -20,6 +20,10 @@ func init() {
 		sources[path] = string(content)
 	}
 	var err error
+	testFailureActions, err = loadFailureActions(sources[transitionSpecPath])
+	if err != nil {
+		panic(err)
+	}
 	testBookingDecisions, err = loadBookingDecisions(sources[transitionSpecPath])
 	if err != nil {
 		panic(err)

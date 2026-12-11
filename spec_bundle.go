@@ -55,7 +55,10 @@ type bookingDecisionRule struct {
 	Action string `yaml:"action"`
 }
 
+const draftFailureActionsRuleID = "transitions.spec.draft_only_failure_actions"
+
 type specBundle struct {
+	failureActions map[string]string
 	bookingDecisions map[string][]bookingDecisionRule
 	prompts map[string]string
 	outboundContextRules []string
@@ -252,6 +255,10 @@ func loadSpecBundle(path string) (*specBundle, error) {
 			return nil, errors.New("invalid next step for " + action)
 		}
 	}
+	bundle.failureActions, err = loadFailureActions(bundle.Sources[transitionSpecPath])
+	if err != nil {
+		return nil, err
+	}
 	bundle.bookingDecisions, err = loadBookingDecisions(bundle.Sources[transitionSpecPath])
 	if err != nil {
 		return nil, err
@@ -348,4 +355,34 @@ func selectBookingDecision(rules []bookingDecisionRule, facts map[string]bool) b
 		}
 	}
 	panic("booking decisions require a default")
+}
+
+var testFailureActions map[string]string
+
+func loadFailureActions(source string) (map[string]string, error) {
+	var matrix struct {
+		Spec struct {
+			Actions map[string]string `yaml:"draft_only_failure_actions"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal([]byte(source), &matrix); err != nil {
+		return nil, err
+	}
+	actions := matrix.Spec.Actions
+	terminalReasons := []string{"routing_unavailable", "branch_lookup_failed", "branch_not_configured",
+		"normalization_unavailable", "catalog_unavailable", "masters_unavailable", "slot_recheck_failed", "slot_query_failed"}
+	if len(actions) != len(terminalReasons)+2 {
+		return nil, errors.New("incomplete or unknown reasons in " + draftFailureActionsRuleID)
+	}
+	for _, reason := range terminalReasons {
+		switch actions[reason] {
+		case "handoff", "clarify_intent":
+		default:
+			return nil, errors.New("invalid failure action for " + reason)
+		}
+	}
+	if actions["advice_unavailable"] != "continue" || actions["draft_invalid_or_unavailable"] != "restore_state" {
+		return nil, errors.New("invalid advisory or draft action in " + draftFailureActionsRuleID)
+	}
+	return actions, nil
 }

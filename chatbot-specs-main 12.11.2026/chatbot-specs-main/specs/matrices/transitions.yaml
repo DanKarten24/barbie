@@ -37,6 +37,17 @@ metadata:
 spec:
   matrix_id: transition_matrix_v2
   draft_only_offer_ttl_minutes: 30
+  draft_only_failure_actions:
+    routing_unavailable: handoff
+    branch_lookup_failed: handoff
+    branch_not_configured: handoff
+    normalization_unavailable: handoff
+    catalog_unavailable: handoff
+    masters_unavailable: handoff
+    slot_recheck_failed: handoff
+    slot_query_failed: handoff
+    advice_unavailable: continue
+    draft_invalid_or_unavailable: restore_state
   draft_only_booking_decisions:
     before_search:
     - {when: price_only, action: answer_price}

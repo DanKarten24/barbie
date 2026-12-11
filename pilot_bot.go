@@ -201,6 +201,16 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		addEvent("orchestrator-dispatch", "ok", action, time.Now()).Why = why
 	}
 	draft := pilotDraftInput{Message: modelText(message)}
+	failureAction := func(reason string) string {
+		actions := testFailureActions
+		if bundle := activeSpecBundle; bundle != nil {
+			actions = bundle.failureActions
+		}
+		action := actions[reason]
+		event := addEvent("orchestrator-route", "ok", action, time.Now())
+		event.Detail = draftFailureActionsRuleID + "." + reason + " = " + action
+		return action
+	}
 	defer func() {
 		if state.Handoff != nil || turn.Reply != "" || turn.NoReply() || ctx.Err() != nil {
 			return
@@ -221,11 +231,12 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		reply = strings.TrimSpace(reply)
 		if err != nil || reply == "" || !utf8.ValidString(reply) || utf8.RuneCountInString(reply) > 1600 || !draftTimesMatch(reply, draft.Times) {
 			turn.DraftFailed = true
-			// A question or offer only becomes active after its draft is available.
-			version := state.Version
-			*state = previous
-			state.Version, state.SpecsVersion = version, pilotSpecsVersion
 			addEvent("conversation-ux", "error", "draft_invalid_or_unavailable", start)
+			if failureAction("draft_invalid_or_unavailable") == "restore_state" {
+				version := state.Version
+				*state = previous
+				state.Version, state.SpecsVersion = version, pilotSpecsVersion
+			}
 			return
 		}
 		turn.Reply = reply
@@ -237,6 +248,17 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		state.Step, state.Mode = "handoff", "test_handoff"
 		draft.Action = "test_handoff"
 		addEvent("handoff", "requested", reason, time.Now())
+	}
+	fail := func(reason string) {
+		switch failureAction(reason) {
+		case "clarify_intent":
+			version := state.Version
+			*state = previous
+			state.Version, state.SpecsVersion, state.Mode = version, pilotSpecsVersion, "draft_only"
+			draft.Action = "clarify_intent"
+		default:
+			handoff(reason)
+		}
 	}
 	defer func() {
 		if ctx.Err() != nil {
@@ -347,7 +369,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	d, err := route(in, instruction, "router", "")
 	if err != nil {
-		handoff("routing_unavailable")
+		fail("routing_unavailable")
 		return turn
 	}
 	turn.Intent = d.Intent
@@ -393,11 +415,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	branches, err := booking.GetBranches(ctx)
 	if err != nil {
 		addEvent("branch-directory-read", "error", "branch_lookup_failed", start)
-		handoff("branch_lookup_failed")
+		fail("branch_lookup_failed")
 		return turn
 	}
 	if len(branches) == 0 {
-		handoff("branch_not_configured")
+		fail("branch_not_configured")
 		return turn
 	}
 	addEvent("branch-directory-read", "ok", "tenant_catalog", start)
@@ -416,7 +438,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	dispatch("Вызываю нормализацию филиала", "Найти филиал из сообщения в каталоге сети")
 	d, err = route(in, pilotBranchInstruction, "booking-extraction", "branch_parameters_checked")
 	if err != nil {
-		handoff("normalization_unavailable")
+		fail("normalization_unavailable")
 		return turn
 	}
 	if len(d.BranchIDs) == 1 {
@@ -436,6 +458,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 				return turn
 			}
 			addEvent("orchestrator-model", "error", "advice_unavailable", start)
+			failureAction("advice_unavailable")
 		} else if clarify && !d.DateNeedsClarification && d.DateFrom == "" && d.DateTo == "" && len(d.BranchIDs) == 0 && d.BranchID == 0 && d.Date == "" && d.Time == "" && !d.AnyMaster && !d.Alternative && len(d.Secondary) == 0 && previous.Step == "slot" {
 			addEvent("orchestrator-model", "ok", "ambiguous_slot_reply", start)
 			draft.Action = "clarify_slot"
@@ -486,7 +509,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	runFlexible := func(choiceIDs []int64, choice pilotDecision) {
 		flex := pilotFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: choice,
-			Previous: previous, Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: route, Handoff: handoff, Decide: decide, CatalogSource: catalogSource}
+			Previous: previous, Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: route, Fail: fail, Decide: decide, CatalogSource: catalogSource}
 		flex.run(&turn, &draft)
 		if turn.Reply != "" {
 			addEvent("conversation-ux", "ok", draft.Action, time.Now())
@@ -545,7 +568,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	services, err := booking.GetServices(ctx, state.Branch.ID)
 	if err != nil {
 		addEvent("service-catalog-read", "error", "catalog_unavailable", start)
-		handoff("catalog_unavailable")
+		fail("catalog_unavailable")
 		return turn
 	}
 	addEvent("service-catalog-read", "ok", "branch_catalog", start)
@@ -554,7 +577,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	dispatch("Вызываю нормализацию услуги", "Сопоставить услугу из сообщения с каталогом")
 	d, err = route(in, pilotServiceInstruction, "booking-extraction", "service_parameters_checked")
 	if err != nil {
-		handoff("normalization_unavailable")
+		fail("normalization_unavailable")
 		return turn
 	}
 	if d.ServiceID != 0 {
@@ -579,7 +602,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	masters, err := booking.GetMasters(ctx, state.Branch.ID, state.Service.ID)
 	if err != nil {
 		addEvent("master-directory-read", "error", "masters_unavailable", start)
-		handoff("masters_unavailable")
+		fail("masters_unavailable")
 		return turn
 	}
 	addEvent("master-directory-read", "ok", "service_binding", start)
@@ -588,7 +611,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера и уточнить дату и время")
 	d, err = route(in, pilotTimingInstruction, "booking-extraction", "master_parameters_checked")
 	if err != nil {
-		handoff("normalization_unavailable")
+		fail("normalization_unavailable")
 		return turn
 	}
 	d.Secondary = secondary
@@ -675,7 +698,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			}),
 		}) {
 		case "handoff":
-			handoff("slot_recheck_failed")
+			fail("slot_recheck_failed")
 			return turn
 		case "confirmed_in_test_only":
 			state.ConfirmedOfferID, state.Step, state.Pending = state.OfferID, "confirmed_draft", nil
@@ -689,7 +712,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	slots, err := search()
 	if err != nil {
-		handoff("slot_query_failed")
+		fail("slot_query_failed")
 		return turn
 	}
 	var selected []BookingSlot
@@ -975,7 +998,7 @@ type pilotFlexibleInput struct {
 	Dispatch      func(string, string)
 	Event         func(string, string, string, time.Time) *pilotEvent
 	Normalize     func(pilotModelInput, string, string, string) (pilotDecision, error)
-	Handoff       func(string)
+	Fail func(string)
 	CatalogSource string
 	Decide func(string, map[string]bool) string
 }
@@ -1055,7 +1078,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 				check.Date = offered.StartAt.Format(time.DateOnly)
 				slots, err := f.search(candidate, check)
 				if err != nil {
-					f.Handoff("slot_recheck_failed")
+					f.Fail("slot_recheck_failed")
 					return
 				}
 				if slices.ContainsFunc(slots, func(slot BookingSlot) bool { return samePilotSlot(offered, slot) }) {
@@ -1107,7 +1130,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	for _, candidate := range candidates {
 		found, err := f.search(candidate, *state)
 		if err != nil {
-			f.Handoff("slot_query_failed")
+			f.Fail("slot_query_failed")
 			return
 		}
 		slots = append(slots, found...)
@@ -1194,7 +1217,7 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 	services, err := f.Booking.GetServices(f.Context, branch.ID)
 	if err != nil {
 		f.Event("service-catalog-read", "error", "catalog_unavailable", started)
-		f.Handoff("catalog_unavailable")
+		f.Fail("catalog_unavailable")
 		return candidate, false, false
 	}
 	f.Event("service-catalog-read", "ok", "branch_catalog", started)
@@ -1202,7 +1225,7 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 	f.Dispatch("Вызываю нормализацию услуги", "Сопоставить услугу с каталогом филиала "+branch.Name)
 	service, err := f.Normalize(in, pilotServiceInstruction, "booking-extraction", "service_parameters_checked")
 	if err != nil {
-		f.Handoff("normalization_unavailable")
+		f.Fail("normalization_unavailable")
 		return candidate, false, false
 	}
 	serviceID := service.ServiceID
@@ -1222,7 +1245,7 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 	candidate.Masters, err = f.Booking.GetMasters(f.Context, branch.ID, serviceID)
 	if err != nil {
 		f.Event("master-directory-read", "error", "masters_unavailable", started)
-		f.Handoff("masters_unavailable")
+		f.Fail("masters_unavailable")
 		return candidate, false, false
 	}
 	f.Event("master-directory-read", "ok", "service_binding", started)
@@ -1230,7 +1253,7 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 	f.Dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера в филиале "+branch.Name)
 	d, err := f.Normalize(in, pilotTimingInstruction, "booking-extraction", "master_parameters_checked")
 	if err != nil {
-		f.Handoff("normalization_unavailable")
+		f.Fail("normalization_unavailable")
 		return candidate, false, false
 	}
 	masterID := d.MasterID
