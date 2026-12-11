@@ -311,6 +311,9 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 		return nil, err
 	}
 	expected := map[string]map[string]string{
+		"flexible_before_search": {"master_missing": "master_unavailable", "branch_missing": "ask_branch", "service_missing": "ask_service", "date_missing": "ask_date", "": "search_slots"},
+		"flexible_after_recheck": {"unique_selected_slot": "ask_confirmation", "multiple_selected_slots": "clarify_slot", "": "search_slots"},
+		"flexible_after_search": {"no_slots_in_range": "no_slots_in_range", "no_slots": "no_slots", "": "offer_slots"},
 		"before_search": {"price_only": "answer_price", "date_missing": "ask_date", "": "search_slots"},
 		"after_search": {"no_slots": "no_slots", "unique_selected_slot": "ask_confirmation", "multiple_selected_slots": "ask_master", "": "offer_slots"},
 	}

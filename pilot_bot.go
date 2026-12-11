@@ -474,9 +474,19 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			choiceIDs = []int64{branches[0].ID}
 		}
 	}
+	decide := func(checkpoint string, facts map[string]bool) string {
+		decisions := testBookingDecisions
+		if bundle := activeSpecBundle; bundle != nil {
+			decisions = bundle.bookingDecisions
+		}
+		rule := selectBookingDecision(decisions[checkpoint], facts)
+		event := addEvent("orchestrator-route", "ok", rule.Action, time.Now())
+		event.Detail = draftBookingDecisionsRuleID + "." + checkpoint + " · " + rule.When
+		return rule.Action
+	}
 	runFlexible := func(choiceIDs []int64, choice pilotDecision) {
 		flex := pilotFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: choice,
-			Previous: previous, Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: route, Handoff: handoff, CatalogSource: catalogSource}
+			Previous: previous, Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: route, Handoff: handoff, Decide: decide, CatalogSource: catalogSource}
 		flex.run(&turn, &draft)
 		if turn.Reply != "" {
 			addEvent("conversation-ux", "ok", draft.Action, time.Now())
@@ -630,16 +640,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	addEvent("validation", "ok", "tenant_branch_service_master_and_offer_scope", time.Now())
 	draft.DiscussPrice = slices.Contains(d.Secondary, "intent_consultation")
-	decide := func(checkpoint string, facts map[string]bool) string {
-		decisions := testBookingDecisions
-		if bundle := activeSpecBundle; bundle != nil {
-			decisions = bundle.bookingDecisions
-		}
-		rule := selectBookingDecision(decisions[checkpoint], facts)
-		event := addEvent("orchestrator-route", "ok", rule.Action, time.Now())
-		event.Detail = draftBookingDecisionsRuleID + "." + checkpoint + " · " + rule.When
-		return rule.Action
-	}
 	switch decide("before_search", map[string]bool{
 		"price_only": draft.DiscussPrice && previous.OfferID == state.OfferID && previous.Step == state.Step && d.Date == "" && d.Time == "" && d.After == "" && !d.Confirm,
 		"date_missing": state.Date == "" || state.Date < in.Now.Format(time.DateOnly),
@@ -968,6 +968,7 @@ type pilotFlexibleInput struct {
 	Normalize     func(pilotModelInput, string, string, string) (pilotDecision, error)
 	Handoff       func(string)
 	CatalogSource string
+	Decide func(string, map[string]bool) string
 }
 
 type pilotFlexibleBranch struct {
@@ -1018,20 +1019,14 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	clearOffer := func() {
 		state.Options, state.Selected, state.OfferID, state.ConfirmedOfferID, state.OfferAt = nil, nil, "", "", time.Time{}
 	}
-	if len(candidates) == 0 {
+	if action := f.Decide("flexible_before_search", map[string]bool{
+		"master_missing": len(candidates) == 0 && masterNotFound,
+		"branch_missing": len(candidates) == 0 && len(state.BranchChoices) == 0,
+		"service_missing": len(candidates) == 0,
+		"date_missing": state.Date == "" && state.DateFrom == "" && state.DateTo == "" && !state.Nearest,
+	}); action != "search_slots" {
 		clearOffer()
-		if masterNotFound {
-			ask("master", "master_unavailable")
-		} else if len(state.BranchChoices) == 0 {
-			ask("branch", "ask_branch")
-		} else {
-			ask("service", "ask_service")
-		}
-		return
-	}
-	if state.Date == "" && state.DateFrom == "" && state.DateTo == "" && !state.Nearest {
-		clearOffer()
-		ask("date", "ask_date")
+		ask(pilotBookingSteps[action], action)
 		return
 	}
 	canSelect := f.Decision.Time != "" && f.Previous.Step == "slot" && f.Previous.OfferID != "" &&
@@ -1059,7 +1054,11 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 				}
 			}
 		}
-		if len(choices) == 1 {
+		switch f.Decide("flexible_after_recheck", map[string]bool{
+			"unique_selected_slot": len(choices) == 1,
+			"multiple_selected_slots": len(choices) > 1,
+		}) {
+		case "ask_confirmation":
 			selected := choices[0]
 			for _, candidate := range candidates {
 				if selected.BranchID != candidate.Branch.ID {
@@ -1077,8 +1076,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 				ask("confirmation", "ask_confirmation")
 				return
 			}
-		}
-		if len(choices) > 1 {
+		case "clarify_slot":
 			state.Options = choices
 			ask("slot", "clarify_slot")
 			turn.Reply = f.optionsText("Уточните, пожалуйста, какой вариант вам подходит:", choices, candidates)
@@ -1106,13 +1104,14 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		slots = append(slots, found...)
 	}
 	slices.SortStableFunc(slots, func(a, b BookingSlot) int { return a.StartAt.Compare(b.StartAt) })
-	if len(slots) == 0 {
+	if action := f.Decide("flexible_after_search", map[string]bool{
+		"no_slots_in_range": len(slots) == 0 && state.DateTo != "",
+		"no_slots": len(slots) == 0,
+	}); action != "offer_slots" {
 		clearOffer()
-		if state.DateTo != "" {
-			ask("date", "no_slots_in_range")
+		ask(pilotBookingSteps[action], action)
+		if action == "no_slots_in_range" {
 			turn.Reply = "В проверенном диапазоне подходящих окон нет. Посмотреть другие даты?"
-		} else {
-			ask("date", "no_slots")
 		}
 		return
 	}
