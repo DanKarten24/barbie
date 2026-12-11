@@ -663,20 +663,29 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		addEvent("slot-search", "ok", "branch_service_master_date_verified", start)
 		return filtered, nil
 	}
-	if d.Confirm && d.Time == "" && state.Selected != nil && state.OfferID != "" && previous.Step == "confirmation" && previous.OfferID == state.OfferID {
+	if decide("before_confirmation", map[string]bool{
+		"current_offer_confirmed": d.Confirm && d.Time == "" && state.Selected != nil &&
+			state.OfferID != "" && previous.Step == "confirmation" && previous.OfferID == state.OfferID,
+	}) == "recheck_slot" {
 		slots, err := search()
-		if err != nil {
+		switch decide("after_confirmation_recheck", map[string]bool{
+			"read_failed": err != nil,
+			"selected_slot_available": err == nil && slices.ContainsFunc(slots, func(slot BookingSlot) bool {
+				return samePilotSlot(slot, *state.Selected)
+			}),
+		}) {
+		case "handoff":
 			handoff("slot_recheck_failed")
 			return turn
-		}
-		if slices.ContainsFunc(slots, func(slot BookingSlot) bool { return samePilotSlot(slot, *state.Selected) }) {
+		case "confirmed_in_test_only":
 			state.ConfirmedOfferID, state.Step, state.Pending = state.OfferID, "confirmed_draft", nil
 			draft.Action = "confirmed_in_test_only"
 			addEvent("confirmation", "ok", "current_offer_rechecked", time.Now())
 			return turn
+		case "search_new_slots":
+			resetOffer()
+			draft.PreviousSlotUnavailable = true
 		}
-		resetOffer()
-		draft.PreviousSlotUnavailable = true
 	}
 	slots, err := search()
 	if err != nil {
@@ -1032,7 +1041,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	canSelect := f.Decision.Time != "" && f.Previous.Step == "slot" && f.Previous.OfferID != "" &&
 		f.Now.Sub(f.Previous.OfferAt) <= pilotOfferTTL() && state.Date == f.Previous.Date && state.DateFrom == f.Previous.DateFrom && state.DateTo == f.Previous.DateTo && state.After == f.Previous.After && state.AfterExclusive == f.Previous.AfterExclusive &&
 		!f.Decision.Alternative && !f.Decision.Nearest
-	if canSelect {
+	if f.Decide("flexible_before_recheck", map[string]bool{"selection_matches_current_offer": canSelect}) == "recheck_slot" {
 		var choices []BookingSlot
 		for _, offered := range f.Previous.Options {
 			if offered.StartAt.Format("15:04") != f.Decision.Time {
