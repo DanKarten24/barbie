@@ -49,7 +49,15 @@ type pilotHandoff struct {
 	Pending []string
 }
 
+type pilotBranchInformation struct {
+	AllBranches bool
+	AddressRequested bool
+	HoursRequested bool
+	SpecialScheduleOrAccessIssue bool
+}
+
 type pilotDecision struct {
+	BranchInformation pilotBranchInformation
 	Intent                 string
 	Secondary              []string
 	BranchIDs              []int64
@@ -119,6 +127,7 @@ type pilotDraftInput struct {
 }
 
 const pilotRouterInstruction = "router"
+const pilotBranchInformationInstruction = "branch_information"
 
 const pilotBranchInstruction = "branch"
 const pilotServiceInstruction = "service"
@@ -328,6 +337,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		} else {
 			d, usage, err = model.Extract(modelCtx, instruction, in)
 			d.Intent = state.Intent
+			if instruction == pilotBranchInformationInstruction {
+				d.Intent = in.State.Intent
+			}
 		}
 		turn.Usage.add(usage)
 		dateSource := ""
@@ -374,6 +386,16 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		fail("routing_unavailable")
 		return turn
 	}
+	decide := func(checkpoint string, facts map[string]bool) string {
+		decisions := testBookingDecisions
+		if bundle := activeSpecBundle; bundle != nil {
+			decisions = bundle.bookingDecisions
+		}
+		rule := selectBookingDecision(decisions[checkpoint], facts)
+		event := addEvent("orchestrator-route", "ok", rule.Action, time.Now())
+		event.Detail = draftBookingDecisionsRuleID + "." + checkpoint + " · " + rule.When
+		return rule.Action
+	}
 	turn.Intent = d.Intent
 	secondary := d.Secondary
 	action := "handoff"
@@ -385,11 +407,67 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		switch d.Intent {
 		case "intent_booking_create":
 			action = "start_booking"
+		case "intent_branch_hours":
+			action = "read_branch_information"
 		case "unknown":
 			action = "clarify_intent"
 		}
 	}
 	switch action {
+	case "read_branch_information":
+		catalogStart := time.Now()
+		dispatch("Запрашиваю справочник филиалов", "Проверить адреса и обычный график работы")
+		branches, err := booking.GetBranches(ctx)
+		if err != nil {
+			addEvent("branch-directory-read", "error", "branch_lookup_failed", catalogStart)
+			fail("branch_lookup_failed")
+			return turn
+		}
+		if len(branches) == 0 {
+			fail("branch_not_configured")
+			return turn
+		}
+		addEvent("branch-directory-read", "ok", "branch_catalog", catalogStart)
+		in.Branches = branches
+		in.State.Intent = d.Intent
+		dispatch("Вызываю нормализацию справочного запроса", "Определить филиал и запрошенные данные")
+		query, err := route(in, pilotBranchInformationInstruction, "booking-extraction", "branch_information_checked")
+		if err != nil {
+			fail("normalization_unavailable")
+			return turn
+		}
+		info := query.BranchInformation
+		lines := make([]string, 0, len(branches))
+		unavailable := false
+		for _, branch := range branches {
+			if !info.AllBranches && !slices.Contains(query.BranchIDs, branch.ID) {
+				continue
+			}
+			address, hours := modelText(branch.Address), modelText(branch.Hours)
+			unavailable = unavailable || (info.AddressRequested && address == "") || (info.HoursRequested && hours == "")
+			parts := []string{modelText(branch.Name)}
+			if info.AddressRequested {
+				parts = append(parts, address)
+			}
+			if info.HoursRequested {
+				parts = append(parts, hours)
+			}
+			lines = append(lines, strings.Join(parts, " — "))
+		}
+		switch decide("branch_information", map[string]bool{
+			"special_schedule_or_access_issue": info.SpecialScheduleOrAccessIssue,
+			"scope_unresolved": len(lines) == 0 || (!info.AddressRequested && !info.HoursRequested),
+			"facts_unavailable": unavailable,
+		}) {
+		case "handoff":
+			handoff("intent_branch_hours")
+		case "clarify_intent":
+			draft.Action = "clarify_intent"
+		case "answer_branch_information":
+			draft.Action = "answer_branch_information"
+			turn.Reply = strings.Join(lines, "\n")
+		}
+		return turn
 	case "start_booking":
 		state.Intent = d.Intent
 		addEvent("orchestrator-route", "ok", "start_booking", time.Now()).Why = "Роутер определил запрос на новую запись"
@@ -445,16 +523,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	if len(d.BranchIDs) == 1 {
 		d.BranchID = d.BranchIDs[0]
-	}
-	decide := func(checkpoint string, facts map[string]bool) string {
-		decisions := testBookingDecisions
-		if bundle := activeSpecBundle; bundle != nil {
-			decisions = bundle.bookingDecisions
-		}
-		rule := selectBookingDecision(decisions[checkpoint], facts)
-		event := addEvent("orchestrator-route", "ok", rule.Action, time.Now())
-		event.Detail = draftBookingDecisionsRuleID + "." + checkpoint + " · " + rule.When
-		return rule.Action
 	}
 	d.Secondary = secondary
 	if wording := modelText(d.RequestedService); wording != "" {

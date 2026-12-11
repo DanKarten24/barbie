@@ -12,7 +12,7 @@ import (
 
 func init() {
 	sources := make(map[string]string)
-	for _, path := range []string{routerSpecPath, uxSpecPath, transitionSpecPath} {
+	for _, path := range []string{routerSpecPath, uxSpecPath, branchInformationSpecPath, transitionSpecPath} {
 		content, err := os.ReadFile("chatbot-specs-main 12.11.2026/chatbot-specs-main/" + path)
 		if err != nil {
 			panic(err)

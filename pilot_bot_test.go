@@ -388,3 +388,33 @@ func TestPilotAsksServiceBeforeBranch(t *testing.T) {
 		t.Fatalf("expected branch question after service, got %+v", second)
 	}
 }
+
+type branchInformationFixture struct{ pilotFixture }
+
+func (branchInformationFixture) GetBranches(context.Context) ([]BookingBranch, error) {
+	return []BookingBranch{{ID: 2, Name: "Арбат", Address: "Арбат, 1", Hours: "ежедневно с 10:00 до 20:00"}}, nil
+}
+
+func (branchInformationFixture) SearchAvailableSlots(context.Context, BookingSlotQuery) ([]BookingSlot, error) {
+	panic("information scenario must not call slot search")
+}
+
+func TestPilotBranchInformationUsesDirectory(t *testing.T) {
+	model := scriptedPilotModel{decision: pilotDecision{
+		Intent: "intent_branch_hours",
+		BranchIDs: []int64{2},
+		BranchInformation: pilotBranchInformation{AddressRequested: true, HoursRequested: true},
+	}}
+	previous := pilotState{Intent: "intent_booking_create", Date: "2026-12-13", Step: "date"}
+	turn := pilotRun(context.Background(), branchInformationFixture{}, model, previous,
+		"Где вы и до скольки работаете?", pilotID(), time.Now(), false)
+	if turn.Reply != "Арбат — Арбат, 1 — ежедневно с 10:00 до 20:00" || turn.State.Intent != previous.Intent || turn.State.Date != previous.Date {
+		t.Fatalf("unexpected branch information: %+v", turn)
+	}
+	model.decision.BranchInformation.SpecialScheduleOrAccessIssue = true
+	turn = pilotRun(context.Background(), branchInformationFixture{}, model, previous,
+		"А в праздники?", pilotID(), time.Now(), false)
+	if turn.State.Handoff == nil || turn.Reply != "" {
+		t.Fatalf("unverified special opening hours: %+v", turn)
+	}
+}

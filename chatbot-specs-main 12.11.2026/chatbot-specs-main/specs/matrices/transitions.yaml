@@ -49,6 +49,11 @@ spec:
     advice_unavailable: continue
     draft_invalid_or_unavailable: restore_state
   draft_only_booking_decisions:
+    branch_information:
+    - {when: special_schedule_or_access_issue, action: handoff}
+    - {when: scope_unresolved, action: clarify_intent}
+    - {when: facts_unavailable, action: handoff}
+    - {action: answer_branch_information}
     after_initial_parameters:
     - {when: service_request_missing, action: ask_service}
     - {action: continue_booking}
@@ -125,7 +130,7 @@ spec:
     intent_booking_cancel: handoff
     intent_promo_welcome: handoff
     intent_loyalty_samosale: handoff
-    intent_branch_hours: handoff
+    intent_branch_hours: read_branch_information
     intent_complaint_postservice: handoff
     unknown: clarify_intent
     handoff: handoff
