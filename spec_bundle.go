@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 )
@@ -15,7 +16,14 @@ const routerExpectedAnswerRuleID = "router.runtime_contract.validation.message_r
 
 const uxSpecRuleID = "conversation-ux-layer-spec.prompt_behavior"
 
+var normalizationSpecs = map[string][]string{
+	pilotBranchInstruction:  {"branch-normalization", "date-normalization"},
+	pilotServiceInstruction: {"service-normalization"},
+	pilotTimingInstruction:  {"master-normalization", "date-normalization"},
+}
+
 type specBundle struct {
+	normalizationRules map[string][]string
 	uxRules                  []string
 	routerExpectedAnswerRule string
 	FormatVersion int               `json:"format_version"`
@@ -86,6 +94,25 @@ func loadSpecBundle(path string) (*specBundle, error) {
 	bundle.uxRules = append(bundle.uxRules, "Preferred response order:")
 	bundle.uxRules = append(bundle.uxRules, behavior.ResponseShape.PreferredOrder...)
 	bundle.uxRules = append(bundle.uxRules, behavior.ResponseShape.Rules...)
+	bundle.normalizationRules = make(map[string][]string, len(normalizationSpecs))
+	for stage, modules := range normalizationSpecs {
+		for _, module := range modules {
+			var spec struct {
+				PromptBehavior struct {
+					Rules []string `yaml:"rules"`
+				} `yaml:"prompt_behavior"`
+			}
+			path := "specs/modules/shared/" + module + ".yaml"
+			if err := yaml.Unmarshal([]byte(bundle.Sources[path]), &spec); err != nil || len(spec.PromptBehavior.Rules) == 0 {
+				return nil, errors.New("invalid or missing prompt_behavior.rules in " + path)
+			}
+			for _, rule := range spec.PromptBehavior.Rules {
+				if !slices.Contains(bundle.normalizationRules[stage], rule) {
+					bundle.normalizationRules[stage] = append(bundle.normalizationRules[stage], rule)
+				}
+			}
+		}
+	}
 	bundle.SHA256 = digest
 	return &bundle, nil
 }

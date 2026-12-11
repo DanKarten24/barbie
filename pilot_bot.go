@@ -302,7 +302,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if stage == "" {
 			stage = d.Intent
 		}
-		addEvent(component, "ok", stage, start)
+		event := addEvent(component, "ok", stage, start)
+		if modules := normalizationSpecs[instruction]; activeSpecBundle != nil && len(modules) > 0 {
+			event.Detail = strings.Join(modules, ", ") + " · prompt_behavior.rules"
+		}
 		if dateSource != "" {
 			value := d.Date + d.DateFrom + d.DateTo
 			dispatch("Определяю календарную дату "+value, dateSource)

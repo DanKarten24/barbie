@@ -242,7 +242,12 @@ func (m polzaModel) Route(ctx context.Context, instruction string, in pilotModel
 func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotModelInput) (pilotDecision, pilotUsage, error) {
 	payload := pilotModelPayload(ctx, in, nil)
 	call := func(dest any) (pilotUsage, error) {
-		return m.complete(ctx, "Нормализация", m.config.Extraction, instruction+pilotModelContextInstruction, payload, dest)
+		prompt := instruction + pilotModelContextInstruction
+		if bundle := activeSpecBundle; bundle != nil {
+			prompt += "\n" + strings.Join(bundle.normalizationRules[instruction], "\n") +
+				" Return only the specified structured fields. Signal ambiguity with the available missing-value or clarification fields so the orchestrator can ask."
+		}
+		return m.complete(ctx, "Нормализация", m.config.Extraction, prompt, payload, dest)
 	}
 	switch instruction {
 	case pilotBranchInstruction:
