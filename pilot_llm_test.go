@@ -12,7 +12,7 @@ import (
 
 func init() {
 	sources := make(map[string]string)
-	for _, path := range []string{routerSpecPath, uxSpecPath} {
+	for _, path := range []string{routerSpecPath, uxSpecPath, transitionSpecPath} {
 		content, err := os.ReadFile("chatbot-specs-main 12.11.2026/chatbot-specs-main/" + path)
 		if err != nil {
 			panic(err)
@@ -20,9 +20,36 @@ func init() {
 		sources[path] = string(content)
 	}
 	var err error
+	testBookingDecisions, err = loadBookingDecisions(sources[transitionSpecPath])
+	if err != nil {
+		panic(err)
+	}
 	testPilotPrompts, err = loadPilotPrompts(sources)
 	if err != nil {
 		panic(err)
+	}
+}
+
+func TestBookingDecisionUsesSpecOrder(t *testing.T) {
+	source, err := os.ReadFile("chatbot-specs-main 12.11.2026/chatbot-specs-main/" + transitionSpecPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := strings.ReplaceAll(string(source), "\r\n", "\n")
+	priority := "    - {when: price_only, action: answer_price}\n    - {when: date_missing, action: ask_date}"
+	reordered := "    - {when: date_missing, action: ask_date}\n    - {when: price_only, action: answer_price}"
+	facts := map[string]bool{"price_only": true, "date_missing": true}
+	for _, test := range []struct{ yaml, want string }{
+		{original, "answer_price"},
+		{strings.Replace(original, priority, reordered, 1), "ask_date"},
+	} {
+		decisions, err := loadBookingDecisions(test.yaml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := selectBookingDecision(decisions["before_search"], facts).Action; got != test.want {
+			t.Fatalf("got %s, want %s", got, test.want)
+		}
 	}
 }
 

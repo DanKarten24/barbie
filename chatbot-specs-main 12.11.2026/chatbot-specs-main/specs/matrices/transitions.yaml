@@ -37,6 +37,16 @@ metadata:
 spec:
   matrix_id: transition_matrix_v2
   draft_only_offer_ttl_minutes: 30
+  draft_only_booking_decisions:
+    before_search:
+    - {when: price_only, action: answer_price}
+    - {when: date_missing, action: ask_date}
+    - {action: search_slots}
+    after_search:
+    - {when: no_slots, action: no_slots}
+    - {when: unique_selected_slot, action: ask_confirmation}
+    - {when: multiple_selected_slots, action: ask_master}
+    - {action: offer_slots}
   draft_only_booking_steps:
     ask_branch: branch
     ask_service: service

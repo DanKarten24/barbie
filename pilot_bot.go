@@ -630,13 +630,24 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	addEvent("validation", "ok", "tenant_branch_service_master_and_offer_scope", time.Now())
 	draft.DiscussPrice = slices.Contains(d.Secondary, "intent_consultation")
-	if draft.DiscussPrice {
-		if previous.OfferID == state.OfferID && previous.Step == state.Step && d.Date == "" && d.Time == "" && d.After == "" && !d.Confirm {
-			draft.Action = "answer_price"
-			return turn
+	decide := func(checkpoint string, facts map[string]bool) string {
+		decisions := testBookingDecisions
+		if bundle := activeSpecBundle; bundle != nil {
+			decisions = bundle.bookingDecisions
 		}
+		rule := selectBookingDecision(decisions[checkpoint], facts)
+		event := addEvent("orchestrator-route", "ok", rule.Action, time.Now())
+		event.Detail = draftBookingDecisionsRuleID + "." + checkpoint + " · " + rule.When
+		return rule.Action
 	}
-	if state.Date == "" || state.Date < in.Now.Format(time.DateOnly) {
+	switch decide("before_search", map[string]bool{
+		"price_only": draft.DiscussPrice && previous.OfferID == state.OfferID && previous.Step == state.Step && d.Date == "" && d.Time == "" && d.After == "" && !d.Confirm,
+		"date_missing": state.Date == "" || state.Date < in.Now.Format(time.DateOnly),
+	}) {
+	case "answer_price":
+		draft.Action = "answer_price"
+		return turn
+	case "ask_date":
 		ask("date", "ask_date")
 		return turn
 	}
@@ -672,13 +683,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		handoff("slot_query_failed")
 		return turn
 	}
-	if len(slots) == 0 {
-		resetOffer()
-		ask("date", "no_slots")
-		return turn
-	}
+	var selected []BookingSlot
 	if d.Time != "" {
-		selected := []BookingSlot{}
 		candidates := slots
 		if len(state.Options) > 0 && state.OfferID == previous.OfferID {
 			candidates = slices.DeleteFunc(slices.Clone(slots), func(slot BookingSlot) bool {
@@ -690,19 +696,27 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 				selected = append(selected, slot)
 			}
 		}
-		if len(selected) == 1 {
-			state.Selected, state.OfferID, state.ConfirmedOfferID, state.OfferAt = &selected[0], trace, "", now
-			master := slices.IndexFunc(masters, func(master BookingMaster) bool { return master.ID == selected[0].MasterID })
-			draft.Master = masters[master].Name
-			draft.Times = []string{selected[0].StartAt.Format("15:04")}
-			ask("confirmation", "ask_confirmation")
-			return turn
-		}
-		if len(selected) > 1 {
-			draft.Times = []string{d.Time}
-			ask("master", "ask_master")
-			return turn
-		}
+	}
+	switch decide("after_search", map[string]bool{
+		"no_slots": len(slots) == 0,
+		"unique_selected_slot": len(selected) == 1,
+		"multiple_selected_slots": len(selected) > 1,
+	}) {
+	case "no_slots":
+		resetOffer()
+		ask("date", "no_slots")
+		return turn
+	case "ask_confirmation":
+		state.Selected, state.OfferID, state.ConfirmedOfferID, state.OfferAt = &selected[0], trace, "", now
+		master := slices.IndexFunc(masters, func(master BookingMaster) bool { return master.ID == selected[0].MasterID })
+		draft.Master = masters[master].Name
+		draft.Times = []string{selected[0].StartAt.Format("15:04")}
+		ask("confirmation", "ask_confirmation")
+		return turn
+	case "ask_master":
+		draft.Times = []string{d.Time}
+		ask("master", "ask_master")
+		return turn
 	}
 	state.Options = slices.Clone(slots[:min(pilotSlotOfferLimit(), len(slots))])
 	state.Selected, state.OfferID, state.ConfirmedOfferID, state.OfferAt = nil, trace, "", now

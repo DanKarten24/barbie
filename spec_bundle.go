@@ -47,7 +47,16 @@ const routerOutboundContextRuleID = "router.runtime_contract.validation.non_bot_
 const routerSpecPath = "specs/core/router.yaml"
 const uxSpecPath = "specs/core/conversation_ux_layer.yaml"
 
+const transitionSpecPath = "specs/matrices/transitions.yaml"
+const draftBookingDecisionsRuleID = "transitions.spec.draft_only_booking_decisions"
+
+type bookingDecisionRule struct {
+	When string `yaml:"when"`
+	Action string `yaml:"action"`
+}
+
 type specBundle struct {
+	bookingDecisions map[string][]bookingDecisionRule
 	prompts map[string]string
 	outboundContextRules []string
 	offerTTLMinutes int
@@ -243,6 +252,10 @@ func loadSpecBundle(path string) (*specBundle, error) {
 			return nil, errors.New("invalid next step for " + action)
 		}
 	}
+	bundle.bookingDecisions, err = loadBookingDecisions(bundle.Sources[transitionSpecPath])
+	if err != nil {
+		return nil, err
+	}
 	bundle.prompts, err = loadPilotPrompts(bundle.Sources)
 	if err != nil {
 		return nil, err
@@ -284,4 +297,49 @@ func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
 		}
 	}
 	return prompts, nil
+}
+
+var testBookingDecisions map[string][]bookingDecisionRule
+
+func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, error) {
+	var matrix struct {
+		Spec struct {
+			Decisions map[string][]bookingDecisionRule `yaml:"draft_only_booking_decisions"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal([]byte(source), &matrix); err != nil {
+		return nil, err
+	}
+	expected := map[string]map[string]string{
+		"before_search": {"price_only": "answer_price", "date_missing": "ask_date", "": "search_slots"},
+		"after_search": {"no_slots": "no_slots", "unique_selected_slot": "ask_confirmation", "multiple_selected_slots": "ask_master", "": "offer_slots"},
+	}
+	decisions := matrix.Spec.Decisions
+	if len(decisions) != len(expected) {
+		return nil, errors.New("invalid checkpoints in " + draftBookingDecisionsRuleID)
+	}
+	for checkpoint, available := range expected {
+		rules := decisions[checkpoint]
+		seen := make(map[string]bool)
+		for index, rule := range rules {
+			if rule.Action == "" || available[rule.When] != rule.Action || seen[rule.When] ||
+				(rule.When == "") != (index == len(rules)-1) {
+				return nil, errors.New("invalid rule in " + draftBookingDecisionsRuleID + "." + checkpoint)
+			}
+			seen[rule.When] = true
+		}
+		if len(seen) != len(available) {
+			return nil, errors.New("incomplete rules in " + draftBookingDecisionsRuleID + "." + checkpoint)
+		}
+	}
+	return decisions, nil
+}
+
+func selectBookingDecision(rules []bookingDecisionRule, facts map[string]bool) bookingDecisionRule {
+	for _, rule := range rules {
+		if rule.When == "" || facts[rule.When] {
+			return rule
+		}
+	}
+	panic("booking decisions require a default")
 }
