@@ -41,7 +41,10 @@ var pilotBookingSteps = map[string]string{
 
 const draftOfferTTLRuleID = "transitions.spec.draft_only_offer_ttl_minutes"
 
+const routerOutboundContextRuleID = "router.runtime_contract.validation.non_bot_outbound_context_check"
+
 type specBundle struct {
+	outboundContextRules []string
 	offerTTLMinutes int
 	bookingSteps map[string]string
 	intents            []string
@@ -86,7 +89,11 @@ func loadSpecBundle(path string) (*specBundle, error) {
 	var router struct {
 		RuntimeContract struct {
 			Validation struct {
-				MessageRelationCheck struct {
+				OutboundContext struct {
+				Rules []string `yaml:"rules"`
+				Precedence []string `yaml:"context_precedence"`
+			} `yaml:"non_bot_outbound_context_check"`
+			MessageRelationCheck struct {
 					ExpectedAnswerRule string `yaml:"expected_answer_rule"`
 				} `yaml:"message_relation_check"`
 			} `yaml:"validation"`
@@ -95,6 +102,12 @@ func loadSpecBundle(path string) (*specBundle, error) {
 	if err := yaml.Unmarshal([]byte(bundle.Sources["specs/core/router.yaml"]), &router); err != nil {
 		return nil, errors.New("invalid Router spec")
 	}
+	context := router.RuntimeContract.Validation.OutboundContext
+	if len(context.Rules) == 0 || len(context.Precedence) == 0 {
+		return nil, errors.New("missing " + routerOutboundContextRuleID)
+	}
+	bundle.outboundContextRules = append(slices.Clone(context.Rules), "Context precedence:")
+	bundle.outboundContextRules = append(bundle.outboundContextRules, context.Precedence...)
 	bundle.routerExpectedAnswerRule = router.RuntimeContract.Validation.MessageRelationCheck.ExpectedAnswerRule
 	if bundle.routerExpectedAnswerRule == "" {
 		return nil, errors.New("missing " + routerExpectedAnswerRuleID)

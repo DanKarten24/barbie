@@ -246,7 +246,9 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 	call := func(dest any) (pilotUsage, error) {
 		prompt := instruction + pilotModelContextInstruction
 		if bundle := activeSpecBundle; bundle != nil {
-			prompt += "\n" + strings.Join(bundle.normalizationRules[instruction], "\n") +
+			prompt += "\n" + strings.Join(bundle.outboundContextRules, "\n") +
+				"\nFor a correction to one unambiguously linked booking proposal, use its remaining unchanged parameters when they are compatible with the supplied catalog and current inbound. Treat them as candidates requiring current verification. Never derive Confirm from the proposal." +
+				"\n" + strings.Join(bundle.normalizationRules[instruction], "\n") +
 				" Return only the specified structured fields. Signal ambiguity with the available missing-value or clarification fields so the orchestrator can ask."
 		}
 		return m.complete(ctx, "Нормализация", m.config.Extraction, prompt, payload, dest)

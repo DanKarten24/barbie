@@ -121,7 +121,7 @@ Continue the active booking for corrections and answers to a pending question. T
 Do not choose tools, invent facts, or make claims about booking.`
 
 const pilotBranchInstruction = `Extract booking parameters for the already chosen scenario. Return only BranchIDs (array of integer IDs), Date, DateFrom, DateTo, Month, MonthPart, After and Time (strings), Confirm, Alternative, Nearest and DateNeedsClarification (booleans).
-Return every explicitly acceptable branch, for example both branches in “на Говорова или на Сакко”. Never guess a branch. Return an empty BranchIDs array if the latest message adds no branch preference. Return Nearest only for an explicit request for the nearest available slots without a specific date. Use Today to resolve relative dates. Confirm only explicit agreement to the active confirmation; changes are never confirmation.` + pilotDateInstruction
+Return every explicitly acceptable branch, for example both branches in “на Говорова или на Сакко”. Never guess a branch. If the latest message adds no branch preference, return an empty BranchIDs array unless an unambiguous linked outbound proposal supplies a branch under the context rules below. Return Nearest only for an explicit request for the nearest available slots without a specific date. Use Today to resolve relative dates. Confirm only explicit agreement to the active confirmation; changes are never confirmation.` + pilotDateInstruction
 const pilotServiceInstruction = `Match the requested booking service against the supplied branch catalog. Return only ServiceID (integer), or 0 if no service matches. Use the latest message first and relevant history for a follow-up.`
 const pilotTimingInstruction = `Extract the remaining booking parameters for the supplied branch and service. Return only MasterID (integer from the catalog, or 0), Date, DateFrom, DateTo, Month, MonthPart, After and Time (strings), Confirm, AnyMaster, Alternative, Nearest and DateNeedsClarification (booleans). Use Today for relative dates. Return Nearest only when the latest message requests the nearest availability without a specific date. Confirm only explicit agreement to the active confirmation; changes are never confirmation.` + pilotDateInstruction
 
@@ -335,7 +335,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		event := addEvent(component, "ok", stage, start)
 		if modules := normalizationSpecs[instruction]; activeSpecBundle != nil && len(modules) > 0 {
-			event.Detail = strings.Join(modules, ", ") + " · prompt_behavior.rules"
+			event.Detail = strings.Join(modules, ", ") + " · prompt_behavior.rules · " + routerOutboundContextRuleID
 		}
 		if dateSource != "" {
 			value := d.Date + d.DateFrom + d.DateTo
@@ -346,10 +346,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	in := pilotModelInput{Message: message, Now: now, State: previous}
 	instruction := pilotRouterInstruction
 	if bundle := activeSpecBundle; bundle != nil {
-		instruction += "\n" + bundle.routerExpectedAnswerRule +
+		instruction += "\n" + strings.Join(bundle.outboundContextRules, "\n") + "\n" + bundle.routerExpectedAnswerRule +
 			" For an ambiguous relation under this rule, return Intent=unknown and an empty Secondary array."
 		event := addEvent("orchestrator-route", "ok", "router_spec_rule", time.Now())
-		event.Detail = routerExpectedAnswerRuleID
+		event.Detail = routerExpectedAnswerRuleID + " · " + routerOutboundContextRuleID
 	}
 	d, err := route(in, instruction, "router", "")
 	if err != nil {
