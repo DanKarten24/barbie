@@ -251,17 +251,27 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		decision := addEvent("orchestrator", state.Mode, draft.Action, started)
 		decision.Why = pilotActionReasons[draft.Action]
+		if bundle := activeSpecBundle; bundle != nil {
+			if step, exists := bundle.bookingSteps[draft.Action]; exists {
+				state.Step = step
+				state.Pending = []string{step}
+				if draft.Action == "confirmed_in_test_only" {
+					state.Pending = nil
+				}
+				decision.Detail = draftBookingStepsRuleID + "." + draft.Action + " = " + step
+			}
+		}
 		state.ExpectedAnswerFor = ""
 		if bundle := activeSpecBundle; bundle != nil {
 			switch draft.Action {
 			case "ask_service", "ask_branch", "ask_date", "ask_master":
 				key := "missing_" + strings.TrimPrefix(draft.Action, "ask_")
 				state.ExpectedAnswerFor = bundle.expectedAnswerByMissing[key]
-				decision.Detail = nextQuestionRuleID + "." + key + " = " + state.ExpectedAnswerFor
+				decision.Detail += " · " + nextQuestionRuleID + "." + key + " = " + state.ExpectedAnswerFor
 			}
 		}
 		if draft.Action == "offer_slots" && activeSpecBundle != nil {
-			decision.Detail = fmt.Sprintf("%s = %d", slotOfferLimitRuleID, pilotSlotOfferLimit())
+			decision.Detail += fmt.Sprintf(" · %s = %d", slotOfferLimitRuleID, pilotSlotOfferLimit())
 		}
 		if detailed {
 			decision.Detail += fmt.Sprintf(" Шаг: %s → %s · версия %d",

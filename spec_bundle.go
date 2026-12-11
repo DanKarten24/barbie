@@ -28,7 +28,19 @@ const nextQuestionRuleID = "next-best-question-builder.runtime_contract.expected
 
 const draftIntentActionsRuleID = "transitions.spec.draft_only_intent_actions"
 
+const draftBookingStepsRuleID = "transitions.spec.draft_only_booking_steps"
+
+var pilotBookingSteps = map[string]string{
+	"ask_branch": "branch", "ask_service": "service",
+	"ask_date": "date", "ask_date_month": "date", "ask_date_days": "date",
+	"ask_master": "master", "master_unavailable": "master",
+	"no_slots": "date", "no_slots_in_range": "date", "offer_slots": "slot",
+	"ask_confirmation": "confirmation", "clarify_slot": "slot",
+	"confirmed_in_test_only": "confirmed_draft",
+}
+
 type specBundle struct {
+	bookingSteps map[string]string
 	intents            []string
 	intentActions      map[string]string
 	expectedAnswerByMissing map[string]string
@@ -161,6 +173,7 @@ func loadSpecBundle(path string) (*specBundle, error) {
 					TargetModuleID string `yaml:"target_module_id"`
 				} `yaml:"modules"`
 			} `yaml:"intent_catalog"`
+			Steps map[string]string `yaml:"draft_only_booking_steps"`
 			Actions map[string]string `yaml:"draft_only_intent_actions"`
 		} `yaml:"spec"`
 	}
@@ -191,6 +204,17 @@ func loadSpecBundle(path string) (*specBundle, error) {
 		case "clarify_intent", "handoff":
 		default:
 			return nil, errors.New("invalid transition action for intent " + intent)
+		}
+	}
+	bundle.bookingSteps = transitions.Spec.Steps
+	if len(bundle.bookingSteps) != len(pilotBookingSteps) {
+		return nil, errors.New("incomplete or unknown actions in " + draftBookingStepsRuleID)
+	}
+	for action := range pilotBookingSteps {
+		switch bundle.bookingSteps[action] {
+		case "branch", "service", "date", "master", "slot", "confirmation", "confirmed_draft":
+		default:
+			return nil, errors.New("invalid next step for " + action)
 		}
 	}
 	bundle.SHA256 = digest
