@@ -43,6 +43,7 @@ def collect_sources(package):
 def encode_bundle(sources):
     payload = {"format_version": 1, "sources": sources}
     canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    canonical = canonical.replace("\u2028", r"\u2028").replace("\u2029", r"\u2029")
     payload["sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return json.dumps(payload, sort_keys=True, ensure_ascii=False, indent=2) + "\n"
 

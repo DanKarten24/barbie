@@ -33,7 +33,10 @@ services:
       <<: *app-environment
       BASE_DOMAIN: "${BASE_DOMAIN:-localhost}"
       DETAILED_DIAGNOSTICS: "${DETAILED_DIAGNOSTICS:-0}"
+      SPEC_BUNDLE_PATH: /etc/barbie/specs/spec-bundle.json
       SYSTEM_ADMIN_LOGIN: "${SYSTEM_ADMIN_LOGIN:-}"
+    volumes:
+      - ./spec-bundle.json:/etc/barbie/specs/spec-bundle.json:ro
     secrets:
       - integration_encryption_key
     depends_on:

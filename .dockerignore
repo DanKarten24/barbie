@@ -33,3 +33,4 @@
 !web/icons/
 !web/icons/*.svg
 !alerts.go
+!spec_bundle.go

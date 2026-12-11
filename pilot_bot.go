@@ -190,6 +190,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		turn.Events = append(turn.Events, pilotEvent{Component: component, DurationMS: time.Since(started).Milliseconds(), Result: result, Reason: reason})
 		return &turn.Events[len(turn.Events)-1]
 	}
+	if bundle := activeSpecBundle; bundle != nil {
+		event := addEvent("orchestrator-start", "ok", "spec_bundle_loaded", started)
+		event.Detail = "SHA-256: " + bundle.SHA256
+	}
 	dispatch := func(action, why string) {
 		addEvent("orchestrator-dispatch", "ok", action, time.Now()).Why = why
 	}
@@ -789,6 +793,7 @@ var debugStages = map[string]string{
 }
 
 var debugReasons = map[string]string{
+	"spec_bundle_loaded":                          "Версия пакета спеков закреплена",
 	"prepare_context":                              "Контекст подготовлен",
 	"ambiguous_slot_reply":                         "Модель предложила уточнить выбранное время",
 	"advice_continue":                              "Модель предложила уточнение, сценарий продолжен по проверенным параметрам",

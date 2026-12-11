@@ -79,6 +79,13 @@ func main() {
 		return
 	}
 
+	if path := os.Getenv("SPEC_BUNDLE_PATH"); path != "" {
+		activeSpecBundle, err = loadSpecBundle(path)
+		if err != nil {
+			log.Fatalf("load spec bundle: %v", err)
+		}
+		log.Printf("spec bundle loaded: %s (%d specs)", activeSpecBundle.SHA256, len(activeSpecBundle.Sources))
+	}
 	domain := normalizeDomain(os.Getenv("BASE_DOMAIN"))
 	if !validDomain(domain) {
 		log.Fatal("BASE_DOMAIN must be a DNS name")
