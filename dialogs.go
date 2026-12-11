@@ -449,6 +449,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 
 	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
 	ctx = context.WithValue(ctx, pilotAttachmentContextKey{}, last.HasAttachments)
+	ctx = context.WithValue(ctx, pilotPhoneContextKey{}, singlePilotPhone(last.Text))
 	ctx = context.WithValue(ctx, bookingTraceKey{}, trace)
 	page.Turn = pilotRun(ctx, credentials.booking(current.ID), model, pilotState{Version: version}, modelText(last.Text), trace, time.Now(), page.Debug && user.Role == "admin")
 	if ctx.Err() != nil {

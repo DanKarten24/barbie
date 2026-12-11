@@ -454,3 +454,55 @@ func TestPilotComplaintContextAndEscalation(t *testing.T) {
 		t.Fatalf("unexpected urgent complaint handling: %+v", urgent)
 	}
 }
+
+type appointmentLookupFixture struct {
+	pilotFixture
+	Booking
+	appointment BookingAppointment
+	calls int
+}
+
+// Explicit overrides avoid promoting the fixture catalog and full adapter through the same depth.
+func (a *appointmentLookupFixture) GetBranches(ctx context.Context) ([]BookingBranch, error) {
+	return a.pilotFixture.GetBranches(ctx)
+}
+func (a *appointmentLookupFixture) GetServices(ctx context.Context, branch int64) ([]BookingService, error) {
+	return a.pilotFixture.GetServices(ctx, branch)
+}
+func (a *appointmentLookupFixture) GetMasters(ctx context.Context, branch, service int64) ([]BookingMaster, error) {
+	return a.pilotFixture.GetMasters(ctx, branch, service)
+}
+func (a *appointmentLookupFixture) SearchAvailableSlots(ctx context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
+	panic("appointment check must not look for open slots")
+}
+func (a *appointmentLookupFixture) GetAppointments(_ context.Context, q BookingClientQuery) ([]BookingAppointment, error) {
+	a.calls++
+	if q.BranchID != 2 || q.Phone != "79991234567" {
+		return nil, errors.New("unexpected lookup scope")
+	}
+	return []BookingAppointment{a.appointment}, nil
+}
+
+func TestPilotAppointmentLookupIsScoped(t *testing.T) {
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	catalog := &appointmentLookupFixture{appointment: BookingAppointment{
+		BranchID: 2, StartAt: now.Add(time.Hour), MasterName: "Анна",
+	}}
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_appointment_check", BranchIDs: []int64{2},
+		AppointmentRequest: pilotAppointmentRequest{Mode: "current", Fact: "master"}}}
+	first := pilotRun(context.Background(), catalog, model, pilotState{},
+		"К кому я записана на Арбате?", pilotID(), now, false)
+	if first.State.Step != "appointment_identity" || first.Reply == "" || catalog.calls != 0 {
+		t.Fatalf("read without phone: %+v", first)
+	}
+	ctx := context.WithValue(context.Background(), pilotPhoneContextKey{}, singlePilotPhone("+7 (999) 123-45-67"))
+	second := pilotRun(ctx, catalog, model, first.State, "[phone]", pilotID(), now, false)
+	if second.Reply != "Анна" || catalog.calls != 1 || strings.Contains(fmt.Sprint(second), "79991234567") {
+		t.Fatalf("unexpected scoped appointment: %+v", second)
+	}
+	model.decision.AppointmentRequest.Mode = "unsupported"
+	third := pilotRun(ctx, catalog, model, first.State, "Это номер подруги", pilotID(), now, false)
+	if third.State.Handoff == nil || third.Reply != "" || catalog.calls != 1 {
+		t.Fatalf("third party lookup: %+v", third)
+	}
+}

@@ -49,6 +49,14 @@ spec:
     advice_unavailable: continue
     draft_invalid_or_unavailable: restore_state
   draft_only_booking_decisions:
+    appointment_lookup_scope:
+    - {when: unsupported_or_third_party, action: handoff}
+    - {when: identity_missing, action: ask_appointment_phone}
+    - {when: branch_unresolved, action: handoff}
+    - {action: lookup_appointment}
+    appointment_lookup_result:
+    - {when: record_unresolved, action: handoff}
+    - {action: answer_appointment_information}
     complaint_triage:
     - {when: escalation_required, action: handoff}
     - {when: missing_context_safe_to_ask, action: ask_complaint_context}
@@ -137,7 +145,7 @@ spec:
   draft_only_intent_actions:
     intent_booking_create: start_booking
     intent_consultation: read_service_information
-    intent_appointment_check: handoff
+    intent_appointment_check: read_appointment_information
     intent_booking_reschedule: handoff
     intent_booking_cancel: handoff
     intent_promo_welcome: handoff

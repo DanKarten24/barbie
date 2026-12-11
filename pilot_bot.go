@@ -58,6 +58,12 @@ type pilotBranchInformation struct {
 }
 
 type pilotAttachmentContextKey struct{}
+type pilotPhoneContextKey struct{}
+
+type pilotAppointmentRequest struct {
+	Mode string
+	Fact string
+}
 
 type pilotConsultation struct {
 	PriceRequested, DurationRequested, RequiresHuman bool
@@ -69,6 +75,7 @@ type pilotComplaint struct {
 }
 
 type pilotDecision struct {
+	AppointmentRequest pilotAppointmentRequest
 	Complaint pilotComplaint
 	Consultation pilotConsultation
 	BranchInformation pilotBranchInformation
@@ -144,6 +151,7 @@ const pilotRouterInstruction = "router"
 const pilotBranchInformationInstruction = "branch_information"
 const pilotServiceInformationInstruction = "service_information"
 const pilotComplaintInstruction = "complaint_triage"
+const pilotAppointmentInstruction = "appointment_information"
 
 const pilotBranchInstruction = "branch"
 const pilotServiceInstruction = "service"
@@ -353,7 +361,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		} else {
 			d, usage, err = model.Extract(modelCtx, instruction, in)
 			d.Intent = state.Intent
-			if in.State.Intent == "intent_consultation" || instruction == pilotBranchInformationInstruction || instruction == pilotComplaintInstruction {
+			if in.State.Intent == "intent_consultation" || instruction == pilotBranchInformationInstruction || instruction == pilotComplaintInstruction || instruction == pilotAppointmentInstruction {
 				d.Intent = in.State.Intent
 			}
 		}
@@ -423,6 +431,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		switch d.Intent {
 		case "intent_booking_create":
 			action = "start_booking"
+		case "intent_appointment_check":
+			action = "read_appointment_information"
 		case "intent_complaint_postservice":
 			action = "triage_complaint"
 		case "intent_consultation":
@@ -433,7 +443,119 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			action = "clarify_intent"
 		}
 	}
+	routingNow := func(branch BookingBranch) time.Time {
+		if zone, err := time.LoadLocation(branch.TimeZone); err == nil {
+			return now.In(zone)
+		}
+		return now
+	}
 	switch action {
+	case "read_appointment_information":
+		state.Intent, in.State.Intent = d.Intent, d.Intent
+		phone, _ := ctx.Value(pilotPhoneContextKey{}).(string)
+		catalogStart := time.Now()
+		dispatch("Запрашиваю справочник филиалов", "Ограничить поиск записи филиалом текущей сети")
+		branches, err := booking.GetBranches(ctx)
+		if err != nil {
+			addEvent("branch-directory-read", "error", "branch_lookup_failed", catalogStart)
+			fail("branch_lookup_failed")
+			return turn
+		}
+		addEvent("branch-directory-read", "ok", "branch_catalog", catalogStart)
+		in.Branches = branches
+		request, err := route(in, pilotAppointmentInstruction, "booking-extraction", "appointment_scope_checked")
+		if err != nil {
+			fail("normalization_unavailable")
+			return turn
+		}
+		mode, fact := request.AppointmentRequest.Mode, request.AppointmentRequest.Fact
+		var branch BookingBranch
+		for _, candidate := range branches {
+			if (len(request.BranchIDs) == 1 && request.BranchIDs[0] == candidate.ID) ||
+				(len(request.BranchIDs) == 0 && len(branches) == 1) {
+				branch = candidate
+				break
+			}
+		}
+		records, readable := booking.(Booking)
+		switch decide("appointment_lookup_scope", map[string]bool{
+			"unsupported_or_third_party": !readable || (mode != "current" && mode != "last_visit") ||
+				!slices.Contains([]string{"time", "master", "service", "branch", "general"}, fact),
+			"identity_missing": phone == "",
+			"branch_unresolved": branch.ID == 0,
+		}) {
+		case "handoff":
+			handoff(d.Intent)
+			return turn
+		case "ask_appointment_phone":
+			state.Step, state.Pending = "appointment_identity", []string{"phone"}
+			draft.Action = "ask_appointment_phone"
+			turn.Reply = pilotPrompt("appointment_phone_question")
+			return turn
+		}
+		today := routingNow(branch)
+		from, to := today, today.AddDate(0, 0, 365)
+		if mode == "last_visit" {
+			from, to = today.AddDate(0, 0, -365), today
+		}
+		query := BookingClientQuery{BranchID: branch.ID, Phone: phone, DateFrom: from.Format(time.DateOnly), DateTo: to.Format(time.DateOnly)}
+		if request.Date != "" {
+			query.DateFrom, query.DateTo = request.Date, request.Date
+		}
+		dispatch("Проверяю запись клиента", "Получить только записи из указанного филиала")
+		readStart := time.Now()
+		var items []BookingAppointment
+		component := "appointment-lookup"
+		if mode == "last_visit" {
+			component = "visit-history-read"
+			items, err = records.GetVisitHistory(ctx, query)
+		} else {
+			items, err = records.GetAppointments(ctx, query)
+		}
+		if err != nil {
+			addEvent(component, "error", "appointment_lookup_failed", readStart)
+			handoff(d.Intent)
+			return turn
+		}
+		addEvent(component, "ok", "appointment_lookup_completed", readStart)
+		items = slices.DeleteFunc(slices.Clone(items), func(item BookingAppointment) bool {
+			return item.BranchID != branch.ID || item.StartAt.IsZero() ||
+				(mode == "current" && !item.StartAt.After(today)) ||
+				(mode == "last_visit" && (item.Attendance != 1 || !item.StartAt.Before(today)))
+		})
+		slices.SortFunc(items, func(a, b BookingAppointment) int { return b.StartAt.Compare(a.StartAt) })
+		unresolved := len(items) == 0 || (mode == "current" && len(items) != 1)
+		var value string
+		if !unresolved {
+			item := items[0]
+			if mode == "last_visit" && len(items) > 1 && item.StartAt.Equal(items[1].StartAt) {
+				unresolved = true
+			}
+			switch fact {
+			case "time", "general":
+				value = item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04")
+			case "master":
+				if len(item.Services) <= 1 { value = modelText(item.MasterName) }
+			case "branch":
+				value = modelText(branch.Name)
+			case "service":
+				var services []string
+				for _, service := range item.Services {
+					if name := modelText(service.Name); name != "" {
+						services = append(services, name)
+					}
+				}
+				value = strings.Join(services, ", ")
+			}
+		}
+		if decide("appointment_lookup_result", map[string]bool{"record_unresolved": unresolved || value == ""}) == "handoff" {
+			handoff(d.Intent)
+			return turn
+		}
+		state.Step, state.Pending = "", nil
+		draft.Action = "answer_appointment_information"
+		turn.Reply = value
+		return turn
 	case "triage_complaint":
 		state.Intent, in.State.Intent = d.Intent, d.Intent
 		dispatch("Вызываю классификацию жалобы", "Определить срочность передачи оператору")
@@ -638,12 +760,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return turn
 	}
 	addEvent("branch-directory-read", "ok", "tenant_catalog", start)
-	routingNow := func(branch BookingBranch) time.Time {
-		if zone, err := time.LoadLocation(branch.TimeZone); err == nil {
-			return now.In(zone)
-		}
-		return now
-	}
 	initialBranch := previous.Branch
 	if initialBranch.ID == 0 {
 		initialBranch = branches[0]

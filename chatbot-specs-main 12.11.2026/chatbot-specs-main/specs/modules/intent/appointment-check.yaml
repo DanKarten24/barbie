@@ -11,6 +11,13 @@ metadata:
   updated: '2026-09-11T00:00:00Z'
   author: prompt-engineer
   created: '2026-06-10T00:00:00Z'
+pilot_prompts:
+  appointment_information: |-
+    Return only BranchIDs (array of IDs from the directory), Mode, Date, and Fact (strings).
+    Mode is current for the client's own active future appointment, last_visit for their own most recent completed visit, or unsupported. Use unsupported for anyone else's booking or history, uncertain ownership, multi-visit comparisons, other ordinals, cancellation, rescheduling, attendance or payment questions. A masked phone marker in a reply may answer an earlier explicit phone question for the client's own appointment. History is context, never proof of a record.
+    Date is YYYY-MM-DD or empty. Resolve it using Today only when there is an explicit date filter; do not guess. Fact is time, master, service, branch or general. Return only catalog BranchIDs; use none when the branch is unresolved.
+  appointment_phone_question: |-
+    Подскажите, пожалуйста, номер телефона, на который оформлена ваша запись.
 runtime_contract:
   module_id: intent_appointment_check
   module_version: v3

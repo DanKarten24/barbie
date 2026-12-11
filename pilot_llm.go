@@ -183,6 +183,14 @@ type pilotOutputAdvisor interface {
 var modelEmail = regexp.MustCompile(`[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}`)
 var modelPhone = regexp.MustCompile(`[+\d][\d ()-]{8,}\d`)
 
+func singlePilotPhone(message string) string {
+	matches := modelPhone.FindAllString(message, -1)
+	if len(matches) != 1 {
+		return ""
+	}
+	return bookingPhone(matches[0])
+}
+
 func modelText(message string) string {
 	return modelPhone.ReplaceAllStringFunc(modelEmail.ReplaceAllString(message, "[email]"), func(candidate string) string {
 		if bookingPhone(candidate) != "" {
@@ -256,6 +264,14 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		return m.complete(ctx, "Нормализация", m.config.Extraction, prompt, payload, dest)
 	}
 	switch instruction {
+	case pilotAppointmentInstruction:
+		var result struct {
+			BranchIDs []int64
+			Mode, Date, Fact string
+		}
+		usage, err := call(&result)
+		return pilotDecision{BranchIDs: result.BranchIDs, Date: result.Date,
+			AppointmentRequest: pilotAppointmentRequest{Mode: result.Mode, Fact: result.Fact}}, usage, err
 	case pilotComplaintInstruction:
 		var result pilotComplaint
 		usage, err := call(&result)
