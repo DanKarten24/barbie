@@ -264,6 +264,16 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		return m.complete(ctx, "Нормализация", m.config.Extraction, prompt, payload, dest)
 	}
 	switch instruction {
+	case "prepare_cancel", "prepare_reschedule":
+		var result struct {
+			BranchIDs []int64
+			Supported bool
+			Date, TargetDate string
+		}
+		usage, err := call(&result)
+		return pilotDecision{BranchIDs: result.BranchIDs, Date: result.Date, AppointmentRequest: pilotAppointmentRequest{
+			Mode: "current", Fact: "general", MutationSupported: result.Supported, TargetDate: result.TargetDate,
+		}}, usage, err
 	case pilotAppointmentInstruction:
 		var result struct {
 			BranchIDs []int64

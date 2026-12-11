@@ -506,3 +506,36 @@ func TestPilotAppointmentLookupIsScoped(t *testing.T) {
 		t.Fatalf("third party lookup: %+v", third)
 	}
 }
+
+type mutationLookupFixture struct {
+	*appointmentLookupFixture
+	searches int
+}
+
+func (a *mutationLookupFixture) SearchAvailableSlots(ctx context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
+	a.searches++
+	if q.BranchID != 2 || q.MasterID != 1 || q.ServiceID != 1 || q.Date != "2026-12-14" {
+		return nil, errors.New("unexpected replacement search scope")
+	}
+	return a.pilotFixture.SearchAvailableSlots(ctx, q)
+}
+
+func TestPilotPreparesMutationsWithoutWrites(t *testing.T) {
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	catalog := &mutationLookupFixture{appointmentLookupFixture: &appointmentLookupFixture{appointment: BookingAppointment{
+		BranchID: 2, StartAt: now.Add(time.Hour), MasterID: 1, Services: []BookingService{{ID: 1}},
+	}}}
+	ctx := context.WithValue(context.Background(), pilotPhoneContextKey{}, "79991234567")
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_cancel", BranchIDs: []int64{2},
+		AppointmentRequest: pilotAppointmentRequest{Mode: "current", Fact: "general", MutationSupported: true}}}
+	cancel := pilotRun(ctx, catalog, model, pilotState{}, "Отмените запись", pilotID(), now, false)
+	if cancel.State.Handoff == nil || !strings.Contains(cancel.State.Handoff.Summary, "Запрос на отмену") || cancel.Reply != "" || catalog.searches != 0 {
+		t.Fatalf("unexpected cancellation preparation: %+v", cancel)
+	}
+	model.decision.Intent = "intent_booking_reschedule"
+	model.decision.AppointmentRequest.TargetDate = "2026-12-14"
+	move := pilotRun(ctx, catalog, model, pilotState{}, "Перенесите запись на 14 декабря", pilotID(), now, false)
+	if move.State.Handoff == nil || !strings.Contains(move.State.Handoff.Summary, "Найдены окна") || move.Reply != "" || catalog.searches != 1 {
+		t.Fatalf("unexpected reschedule preparation: %+v", move)
+	}
+}

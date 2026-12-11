@@ -54,6 +54,10 @@ spec:
     - {when: identity_missing, action: ask_appointment_phone}
     - {when: branch_unresolved, action: handoff}
     - {action: lookup_appointment}
+    appointment_mutation_result:
+    - {when: record_unresolved, action: handoff}
+    - {when: reschedule_supported, action: check_replacement_slots}
+    - {action: prepare_cancel_handoff}
     appointment_lookup_result:
     - {when: record_unresolved, action: handoff}
     - {action: answer_appointment_information}
@@ -146,8 +150,8 @@ spec:
     intent_booking_create: start_booking
     intent_consultation: read_service_information
     intent_appointment_check: read_appointment_information
-    intent_booking_reschedule: handoff
-    intent_booking_cancel: handoff
+    intent_booking_reschedule: prepare_reschedule
+    intent_booking_cancel: prepare_cancel
     intent_promo_welcome: handoff
     intent_loyalty_samosale: handoff
     intent_branch_hours: read_branch_information

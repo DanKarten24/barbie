@@ -61,6 +61,8 @@ type pilotAttachmentContextKey struct{}
 type pilotPhoneContextKey struct{}
 
 type pilotAppointmentRequest struct {
+	MutationSupported bool
+	TargetDate string
 	Mode string
 	Fact string
 }
@@ -431,6 +433,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		switch d.Intent {
 		case "intent_booking_create":
 			action = "start_booking"
+		case "intent_booking_cancel":
+			action = "prepare_cancel"
+		case "intent_booking_reschedule":
+			action = "prepare_reschedule"
 		case "intent_appointment_check":
 			action = "read_appointment_information"
 		case "intent_complaint_postservice":
@@ -450,8 +456,13 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return now
 	}
 	switch action {
-	case "read_appointment_information":
+	case "read_appointment_information", "prepare_cancel", "prepare_reschedule":
 		state.Intent, in.State.Intent = d.Intent, d.Intent
+		mutation := action != "read_appointment_information"
+		instruction := pilotAppointmentInstruction
+		if mutation {
+			instruction = action
+		}
 		phone, _ := ctx.Value(pilotPhoneContextKey{}).(string)
 		catalogStart := time.Now()
 		dispatch("Запрашиваю справочник филиалов", "Ограничить поиск записи филиалом текущей сети")
@@ -463,7 +474,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		addEvent("branch-directory-read", "ok", "branch_catalog", catalogStart)
 		in.Branches = branches
-		request, err := route(in, pilotAppointmentInstruction, "booking-extraction", "appointment_scope_checked")
+		request, err := route(in, instruction, "booking-extraction", "appointment_scope_checked")
 		if err != nil {
 			fail("normalization_unavailable")
 			return turn
@@ -480,7 +491,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		records, readable := booking.(Booking)
 		switch decide("appointment_lookup_scope", map[string]bool{
 			"unsupported_or_third_party": !readable || (mode != "current" && mode != "last_visit") ||
-				!slices.Contains([]string{"time", "master", "service", "branch", "general"}, fact),
+				!slices.Contains([]string{"time", "master", "service", "branch", "general"}, fact) ||
+				(mutation && !request.AppointmentRequest.MutationSupported) ||
+				(action == "prepare_reschedule" && !validBookingRange(request.AppointmentRequest.TargetDate, request.AppointmentRequest.TargetDate, 0)),
 			"identity_missing": phone == "",
 			"branch_unresolved": branch.ID == 0,
 		}) {
@@ -525,6 +538,44 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		})
 		slices.SortFunc(items, func(a, b BookingAppointment) int { return b.StartAt.Compare(a.StartAt) })
 		unresolved := len(items) == 0 || (mode == "current" && len(items) != 1)
+		if mutation {
+			switch decide("appointment_mutation_result", map[string]bool{
+				"record_unresolved": unresolved,
+				"reschedule_supported": action == "prepare_reschedule",
+			}) {
+			case "handoff":
+				handoff(d.Intent)
+			case "prepare_cancel_handoff":
+				handoff(d.Intent)
+				state.Handoff.Summary = fmt.Sprintf("Запрос на отмену записи в филиале %s на %s. Требуется проверка оператором.",
+					modelText(branch.Name), items[0].StartAt.In(today.Location()).Format("02.01.2006 в 15:04"))
+			case "check_replacement_slots":
+				item := items[0]
+				target := request.AppointmentRequest.TargetDate
+				handoff(d.Intent)
+				state.Handoff.Summary = fmt.Sprintf("Запрос на перенос записи в филиале %s с %s на %s. Требуется проверка оператором.",
+					modelText(branch.Name), item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04"), target)
+				if target < today.Format(time.DateOnly) || len(item.Services) != 1 || item.Services[0].ID == 0 || item.MasterID == 0 {
+					return turn
+				}
+				dispatch("Проверяю окна для переноса", "Сохранить филиал, мастера и услугу исходной записи")
+				start := time.Now()
+				slots, err := booking.SearchAvailableSlots(ctx, BookingSlotQuery{
+					BranchID: branch.ID, ServiceID: item.Services[0].ID, MasterID: item.MasterID, Date: target,
+				})
+				if err != nil {
+					addEvent("slot-search", "error", "slot_query_failed", start)
+					return turn
+				}
+				addEvent("slot-search", "ok", "branch_service_master_date_verified", start)
+				valid := pilotFilterSlots(slots, branch.ID, item.Services[0].ID, item.MasterID,
+					[]BookingMaster{{ID: item.MasterID}}, target, "", false, now)
+				if len(valid) != 0 {
+					state.Handoff.Summary += " Найдены окна для проверки оператором."
+				}
+			}
+			return turn
+		}
 		var value string
 		if !unresolved {
 			item := items[0]

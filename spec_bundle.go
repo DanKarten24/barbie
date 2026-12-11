@@ -45,6 +45,8 @@ const draftOfferTTLRuleID = "transitions.spec.draft_only_offer_ttl_minutes"
 const routerOutboundContextRuleID = "router.runtime_contract.validation.non_bot_outbound_context_check"
 
 const routerSpecPath = "specs/core/router.yaml"
+const cancelSpecPath = "specs/modules/intent/intent-booking-cancel.yaml"
+const rescheduleSpecPath = "specs/modules/intent/intent-booking-reschedule.yaml"
 const appointmentSpecPath = "specs/modules/intent/appointment-check.yaml"
 const complaintSpecPath = "specs/modules/intent/complaint-postservice.yaml"
 const consultationSpecPath = "specs/modules/intent/consultation.yaml"
@@ -239,6 +241,11 @@ func loadSpecBundle(path string) (*specBundle, error) {
 			if intent != "intent_booking_create" {
 				return nil, errors.New("booking transition incompatible with intent " + intent)
 			}
+		case "prepare_cancel", "prepare_reschedule":
+			if (bundle.intentActions[intent] == "prepare_cancel" && intent != "intent_booking_cancel") ||
+				(bundle.intentActions[intent] == "prepare_reschedule" && intent != "intent_booking_reschedule") {
+				return nil, errors.New("mutation preparation incompatible with intent " + intent)
+			}
 		case "read_appointment_information":
 			if intent != "intent_appointment_check" {
 				return nil, errors.New("appointment information transition incompatible with intent " + intent)
@@ -313,6 +320,8 @@ func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
 		{consultationSpecPath, []string{pilotServiceInformationInstruction}},
 		{complaintSpecPath, []string{pilotComplaintInstruction, "complaint_context_question"}},
 		{appointmentSpecPath, []string{pilotAppointmentInstruction, "appointment_phone_question"}},
+		{cancelSpecPath, []string{"prepare_cancel"}},
+		{rescheduleSpecPath, []string{"prepare_reschedule"}},
 	} {
 		var document struct {
 			Prompts map[string]string `yaml:"pilot_prompts"`
@@ -344,6 +353,7 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 	expected := map[string]map[string]string{
 		"flexible_before_search": {"master_missing": "master_unavailable", "branch_missing": "ask_branch", "service_missing": "ask_service", "date_missing": "ask_date", "": "search_slots"},
 		"appointment_lookup_scope": {"unsupported_or_third_party": "handoff", "identity_missing": "ask_appointment_phone", "branch_unresolved": "handoff", "": "lookup_appointment"},
+		"appointment_mutation_result": {"record_unresolved": "handoff", "reschedule_supported": "check_replacement_slots", "": "prepare_cancel_handoff"},
 		"appointment_lookup_result": {"record_unresolved": "handoff", "": "answer_appointment_information"},
 		"complaint_triage": {"escalation_required": "handoff", "missing_context_safe_to_ask": "ask_complaint_context", "": "handoff"},
 		"consultation_scope": {"requires_human": "handoff", "branch_unresolved": "ask_branch", "": "read_service_catalog"},
