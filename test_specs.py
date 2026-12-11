@@ -46,6 +46,14 @@ class SpecTests(unittest.TestCase):
         }
         check_index(yaml.safe_load(index.read_text("utf-8")), documents)
 
+    def test_index_accepts_draft_and_review(self):
+        documents = {
+            "specs/core/router.yaml": {"id": "router", "version": "1.7.0", "status": "review"},
+            "specs/core/ux.yaml": {"id": "ux", "version": "1.1.2", "status": "draft"},
+        }
+        rows = [{"file": path, **spec} for path, spec in documents.items()]
+        check_index({"total_specs": 2, "specs": {"core": rows}}, documents)
+
     def test_index_rejects_stale_version_and_wrong_path(self):
         spec = {"id": "router", "version": "1.0.0", "status": "review"}
         path = "specs/core/router.yaml"
