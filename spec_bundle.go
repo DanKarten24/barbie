@@ -319,6 +319,11 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 	}
 	expected := map[string]map[string]string{
 		"flexible_before_search": {"master_missing": "master_unavailable", "branch_missing": "ask_branch", "service_missing": "ask_service", "date_missing": "ask_date", "": "search_slots"},
+		"after_branch_resolution": {"branch_changed": "reset_branch_dependents", "": "keep_parameters"},
+		"branch_question": {"branch_missing": "ask_branch", "": "read_service_catalog"},
+		"after_service_resolution": {"service_changed": "reset_service_dependents", "": "keep_parameters"},
+		"service_question": {"service_missing": "ask_service", "": "read_master_directory"},
+		"after_booking_parameter_change": {"date_changed": "clear_offer", "time_constraint_changed": "clear_offer", "master_changed": "clear_offer", "alternative_requested": "clear_offer", "": "keep_offer"},
 		"before_confirmation": {"current_offer_confirmed": "recheck_slot", "": "search_slots"},
 		"after_confirmation_recheck": {"read_failed": "handoff", "selected_slot_available": "confirmed_in_test_only", "": "search_new_slots"},
 		"flexible_before_recheck": {"selection_matches_current_offer": "recheck_slot", "": "search_slots"},

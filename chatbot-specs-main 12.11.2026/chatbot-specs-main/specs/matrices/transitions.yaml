@@ -49,6 +49,24 @@ spec:
     advice_unavailable: continue
     draft_invalid_or_unavailable: restore_state
   draft_only_booking_decisions:
+    after_branch_resolution:
+    - {when: branch_changed, action: reset_branch_dependents}
+    - {action: keep_parameters}
+    branch_question:
+    - {when: branch_missing, action: ask_branch}
+    - {action: read_service_catalog}
+    after_service_resolution:
+    - {when: service_changed, action: reset_service_dependents}
+    - {action: keep_parameters}
+    service_question:
+    - {when: service_missing, action: ask_service}
+    - {action: read_master_directory}
+    after_booking_parameter_change:
+    - {when: date_changed, action: clear_offer}
+    - {when: time_constraint_changed, action: clear_offer}
+    - {when: master_changed, action: clear_offer}
+    - {when: alternative_requested, action: clear_offer}
+    - {action: keep_offer}
     before_search:
     - {when: price_only, action: answer_price}
     - {when: date_missing, action: ask_date}

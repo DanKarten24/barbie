@@ -555,11 +555,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			event.Detail = draftOfferTTLRuleID + " = " + pilotOfferTTL().String()
 		}
 	}
-	if state.Branch.ID != previous.Branch.ID {
+	if decide("after_branch_resolution", map[string]bool{"branch_changed": state.Branch.ID != previous.Branch.ID}) == "reset_branch_dependents" {
 		state.Service, state.Master = BookingService{}, BookingMaster{}
 		resetOffer()
 	}
-	if state.Branch.ID == 0 {
+	if decide("branch_question", map[string]bool{"branch_missing": state.Branch.ID == 0}) == "ask_branch" {
 		ask("branch", "ask_branch")
 		return turn
 	}
@@ -589,11 +589,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	} else {
 		state.Service = BookingService{}
 	}
-	if state.Service.ID != previous.Service.ID {
+	if decide("after_service_resolution", map[string]bool{"service_changed": state.Service.ID != previous.Service.ID}) == "reset_service_dependents" {
 		state.Master = BookingMaster{}
 		resetOffer()
 	}
-	if state.Service.ID == 0 {
+	if decide("service_question", map[string]bool{"service_missing": state.Service.ID == 0}) == "ask_service" {
 		ask("service", "ask_service")
 		return turn
 	}
@@ -658,7 +658,12 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	if d.After != "" {
 		state.After, state.AfterExclusive = d.After, d.AfterExclusive
 	}
-	if state.Date != previous.Date || state.After != previous.After || state.AfterExclusive != previous.AfterExclusive || state.Master.ID != previous.Master.ID || d.Alternative {
+	if decide("after_booking_parameter_change", map[string]bool{
+		"date_changed": state.Date != previous.Date,
+		"time_constraint_changed": state.After != previous.After || state.AfterExclusive != previous.AfterExclusive,
+		"master_changed": state.Master.ID != previous.Master.ID,
+		"alternative_requested": d.Alternative,
+	}) == "clear_offer" {
 		resetOffer()
 	}
 	addEvent("validation", "ok", "tenant_branch_service_master_and_offer_scope", time.Now())
