@@ -5,9 +5,26 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
+
+func init() {
+	sources := make(map[string]string)
+	for _, path := range []string{routerSpecPath, uxSpecPath} {
+		content, err := os.ReadFile("chatbot-specs-main 12.11.2026/chatbot-specs-main/" + path)
+		if err != nil {
+			panic(err)
+		}
+		sources[path] = string(content)
+	}
+	var err error
+	testPilotPrompts, err = loadPilotPrompts(sources)
+	if err != nil {
+		panic(err)
+	}
+}
 
 func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 	models := make(chan string, 6)
@@ -28,7 +45,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		if strings.Contains(request.Messages[1].Content, "+79991234567") || strings.Contains(request.Messages[1].Content, "person@example.test") {
 			t.Error("raw contact passed to model")
 		}
-		isRouter := strings.HasPrefix(request.Messages[0].Content, pilotRouterInstruction+pilotModelContextInstruction)
+		isRouter := strings.HasPrefix(request.Messages[0].Content, pilotPrompt(pilotRouterInstruction)+pilotModelContextInstruction)
 		if isRouter && request.MaxTokens != nil {
 			t.Error("Router request included max_tokens")
 		}
@@ -53,7 +70,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		token: "test-key", endpoint: server.URL, client: server.Client()}
 	ctx := context.Background()
 	input := pilotModelInput{Message: "номер +79991234567, person@example.test", Branches: []BookingBranch{{ID: 7}}, Services: []BookingService{{ID: 3}}}
-	d, usage, err := model.Route(ctx, pilotRouterInstruction, input)
+	d, usage, err := model.Route(ctx, pilotPrompt(pilotRouterInstruction), input)
 	if err != nil || d.Intent != "intent_booking_create" || usage.InputTokens != 15 || usage.Cost == nil || *usage.Cost != 0.2 {
 		t.Fatalf("route=%+v usage=%+v error=%v", d, usage, err)
 	}
@@ -73,7 +90,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		t.Fatal("router returned a routing response instead of a draft")
 	}
 	model.config.Router = "text/invalid"
-	if _, _, err = model.Route(ctx, pilotRouterInstruction, input); err == nil {
+	if _, _, err = model.Route(ctx, pilotPrompt(pilotRouterInstruction), input); err == nil {
 		t.Fatal("unknown structured field accepted")
 	}
 	for _, want := range []string{"text/router", "text/extraction", "text/advisor", "text/ux", "text/router", "text/invalid"} {

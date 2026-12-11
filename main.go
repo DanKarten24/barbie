@@ -79,7 +79,9 @@ func main() {
 		return
 	}
 
-	if path := os.Getenv("SPEC_BUNDLE_PATH"); path != "" {
+	if path := os.Getenv("SPEC_BUNDLE_PATH"); path == "" {
+		log.Fatal("SPEC_BUNDLE_PATH is required")
+	} else {
 		activeSpecBundle, err = loadSpecBundle(path)
 		if err != nil {
 			log.Fatalf("load spec bundle: %v", err)

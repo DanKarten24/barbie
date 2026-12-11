@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -43,7 +44,11 @@ const draftOfferTTLRuleID = "transitions.spec.draft_only_offer_ttl_minutes"
 
 const routerOutboundContextRuleID = "router.runtime_contract.validation.non_bot_outbound_context_check"
 
+const routerSpecPath = "specs/core/router.yaml"
+const uxSpecPath = "specs/core/conversation_ux_layer.yaml"
+
 type specBundle struct {
+	prompts map[string]string
 	outboundContextRules []string
 	offerTTLMinutes int
 	bookingSteps map[string]string
@@ -238,7 +243,45 @@ func loadSpecBundle(path string) (*specBundle, error) {
 			return nil, errors.New("invalid next step for " + action)
 		}
 	}
+	bundle.prompts, err = loadPilotPrompts(bundle.Sources)
+	if err != nil {
+		return nil, err
+	}
 	bundle.SHA256 = digest
 	return &bundle, nil
 }
 
+
+var testPilotPrompts map[string]string
+
+func pilotPrompt(key string) string {
+	if bundle := activeSpecBundle; bundle != nil {
+		return bundle.prompts[key]
+	}
+	return testPilotPrompts[key]
+}
+
+func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
+	prompts := make(map[string]string)
+	for _, source := range []struct {
+		path string
+		keys []string
+	}{
+		{routerSpecPath, []string{pilotRouterInstruction, pilotBranchInstruction, pilotServiceInstruction, pilotTimingInstruction}},
+		{uxSpecPath, []string{"ux"}},
+	} {
+		var document struct {
+			Prompts map[string]string `yaml:"pilot_prompts"`
+		}
+		if err := yaml.Unmarshal([]byte(sources[source.path]), &document); err != nil {
+			return nil, errors.New("invalid pilot_prompts in " + source.path)
+		}
+		for _, key := range source.keys {
+			if strings.TrimSpace(document.Prompts[key]) == "" {
+				return nil, errors.New("missing pilot_prompts." + key + " in " + source.path)
+			}
+			prompts[key] = document.Prompts[key]
+		}
+	}
+	return prompts, nil
+}
