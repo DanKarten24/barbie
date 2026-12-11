@@ -47,6 +47,7 @@ type pilotHandoff struct {
 	Reason  string
 	Summary string
 	Pending []string
+	Severity string `json:",omitempty"`
 }
 
 type pilotBranchInformation struct {
@@ -62,7 +63,13 @@ type pilotConsultation struct {
 	PriceRequested, DurationRequested, RequiresHuman bool
 }
 
+type pilotComplaint struct {
+	Severity string
+	MissingVisitContext bool
+}
+
 type pilotDecision struct {
+	Complaint pilotComplaint
 	Consultation pilotConsultation
 	BranchInformation pilotBranchInformation
 	Intent                 string
@@ -136,6 +143,7 @@ type pilotDraftInput struct {
 const pilotRouterInstruction = "router"
 const pilotBranchInformationInstruction = "branch_information"
 const pilotServiceInformationInstruction = "service_information"
+const pilotComplaintInstruction = "complaint_triage"
 
 const pilotBranchInstruction = "branch"
 const pilotServiceInstruction = "service"
@@ -263,7 +271,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}()
 	handoff := func(reason string) {
 		dispatch("Запускаю Handoff", debugReasons[reason])
-		state.Handoff = &pilotHandoff{reason, fmt.Sprintf("Сценарий %s, шаг %s, филиал %s, услуга %s, дата %s", state.Intent, state.Step, state.Branch.Name, state.Service.Name, state.Date), slices.Clone(state.Pending)}
+		state.Handoff = &pilotHandoff{reason, fmt.Sprintf("Сценарий %s, шаг %s, филиал %s, услуга %s, дата %s", state.Intent, state.Step, state.Branch.Name, state.Service.Name, state.Date), slices.Clone(state.Pending), ""}
 		state.Step, state.Mode = "handoff", "test_handoff"
 		draft.Action = "test_handoff"
 		addEvent("handoff", "requested", reason, time.Now())
@@ -345,7 +353,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		} else {
 			d, usage, err = model.Extract(modelCtx, instruction, in)
 			d.Intent = state.Intent
-			if in.State.Intent == "intent_consultation" || instruction == pilotBranchInformationInstruction {
+			if in.State.Intent == "intent_consultation" || instruction == pilotBranchInformationInstruction || instruction == pilotComplaintInstruction {
 				d.Intent = in.State.Intent
 			}
 		}
@@ -415,6 +423,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		switch d.Intent {
 		case "intent_booking_create":
 			action = "start_booking"
+		case "intent_complaint_postservice":
+			action = "triage_complaint"
 		case "intent_consultation":
 			action = "read_service_information"
 		case "intent_branch_hours":
@@ -424,6 +434,30 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 	}
 	switch action {
+	case "triage_complaint":
+		state.Intent, in.State.Intent = d.Intent, d.Intent
+		dispatch("Вызываю классификацию жалобы", "Определить срочность передачи оператору")
+		query, err := route(in, pilotComplaintInstruction, "booking-extraction", "complaint_triage_checked")
+		severity := query.Complaint.Severity
+		if err != nil || !slices.Contains([]string{"urgent_health", "legal", "payment_or_compensation", "human_requested", "standard"}, severity) {
+			severity = "unclassified"
+			if err == nil {
+				addEvent("booking-extraction", "error", "normalization_invalid_or_unavailable", time.Now())
+			}
+		}
+		switch decide("complaint_triage", map[string]bool{
+			"escalation_required": severity != "standard",
+			"missing_context_safe_to_ask": severity == "standard" && query.Complaint.MissingVisitContext && previous.Step != "complaint_context",
+		}) {
+		case "ask_complaint_context":
+			state.Step, state.Pending = "complaint_context", []string{"date"}
+			draft.Action = "ask_complaint_context"
+			turn.Reply = pilotPrompt("complaint_context_question")
+		case "handoff":
+			handoff(d.Intent)
+			state.Handoff.Severity = severity
+		}
+		return turn
 	case "read_service_information":
 		if attached, _ := ctx.Value(pilotAttachmentContextKey{}).(bool); attached {
 			handoff("consultation_media_requires_human_assessment_mvp")

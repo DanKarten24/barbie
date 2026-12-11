@@ -433,3 +433,24 @@ func TestPilotConsultationUsesCatalogAndHandsOffMedia(t *testing.T) {
 		t.Fatalf("unexpected media consultation: %+v", turn)
 	}
 }
+
+func TestPilotComplaintContextAndEscalation(t *testing.T) {
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_complaint_postservice",
+		Complaint: pilotComplaint{Severity: "standard", MissingVisitContext: true}}}
+	first := pilotRun(context.Background(), pilotFixture{}, model, pilotState{},
+		"Стрижка мне не понравилась", pilotID(), time.Now(), false)
+	if first.State.Step != "complaint_context" || first.Reply == "" || first.State.Handoff != nil {
+		t.Fatalf("unexpected complaint question: %+v", first)
+	}
+	second := pilotRun(context.Background(), pilotFixture{}, model, first.State,
+		"Вчера", pilotID(), time.Now(), false)
+	if second.State.Handoff == nil || second.State.Handoff.Severity != "standard" || second.Reply != "" {
+		t.Fatalf("unexpected repeated complaint question: %+v", second)
+	}
+	model.decision.Complaint.Severity = "urgent_health"
+	urgent := pilotRun(context.Background(), pilotFixture{}, model, pilotState{},
+		"Сильная реакция после процедуры", pilotID(), time.Now(), false)
+	if urgent.State.Handoff == nil || urgent.State.Handoff.Severity != "urgent_health" || urgent.Reply != "" {
+		t.Fatalf("unexpected urgent complaint handling: %+v", urgent)
+	}
+}

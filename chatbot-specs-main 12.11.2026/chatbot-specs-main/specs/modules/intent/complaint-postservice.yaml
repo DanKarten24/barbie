@@ -12,6 +12,13 @@ metadata:
   updated: '2026-06-10T00:00:00Z'
   author: prompt-engineer
   created: '2026-06-10T00:00:00Z'
+pilot_prompts:
+  complaint_triage: |-
+    Return only Severity (string) and MissingVisitContext (boolean).
+    Severity must be urgent_health, legal, payment_or_compensation, human_requested, or standard. Use payment_or_compensation for refund, compensation or a requested redo. Use human_requested for an explicit operator request, client irritation, or when asking a question would be unsafe. Standard is allowed only for a calm service-quality complaint with no escalation signal.
+    MissingVisitContext is true only for a standard complaint with no visit date or other reference that would help the operator locate the visit. Use the actual history only as context. If a date or other visit reference was already requested in the conversation, set MissingVisitContext to false even if the client cannot provide it. Do not provide advice, a diagnosis or a resolution.
+  complaint_context_question: |-
+    Подскажите, пожалуйста, когда вы были у нас?
 runtime_contract:
   module_id: intent_complaint_postservice
   module_version: v1
