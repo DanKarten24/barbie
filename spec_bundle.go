@@ -22,7 +22,10 @@ var normalizationSpecs = map[string][]string{
 	pilotTimingInstruction:  {"master-normalization", "date-normalization"},
 }
 
+const slotOfferLimitRuleID = "slot-offer-formatting.runtime_contract.max_offer_options"
+
 type specBundle struct {
+	maxOfferOptions int
 	normalizationRules map[string][]string
 	uxRules                  []string
 	routerExpectedAnswerRule string
@@ -112,6 +115,18 @@ func loadSpecBundle(path string) (*specBundle, error) {
 				}
 			}
 		}
+	}
+	var offer struct {
+		RuntimeContract struct {
+			MaxOfferOptions int `yaml:"max_offer_options"`
+		} `yaml:"runtime_contract"`
+	}
+	if err := yaml.Unmarshal([]byte(bundle.Sources["specs/modules/shared/slot-offer-formatting.yaml"]), &offer); err != nil {
+		return nil, errors.New("invalid slot offer spec")
+	}
+	bundle.maxOfferOptions = offer.RuntimeContract.MaxOfferOptions
+	if bundle.maxOfferOptions < 1 {
+		return nil, errors.New("missing or invalid " + slotOfferLimitRuleID)
 	}
 	bundle.SHA256 = digest
 	return &bundle, nil

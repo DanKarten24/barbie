@@ -12,6 +12,7 @@ metadata:
   created: '2026-06-10T00:00:00Z'
   author: prompt-engineer
 runtime_contract:
+  max_offer_options: 3
   module_id: shared.slot_offer_formatting
   module_version: v2
   package_name: booking
@@ -49,7 +50,7 @@ runtime_contract:
   - handoff_required
   - failed
   runtime_flow:
-  - Format 1-3 slot options.
+  - Format between one and max_offer_options slot options.
   - Include service, date, time, branch, master and price only if validated.
   - For same-day sequential packages, include the service order and validated start times for each service.
   - For waiting gaps up to 15 minutes, format as immediate sequence such as "сразу после" or "следом" without technical waiting details.

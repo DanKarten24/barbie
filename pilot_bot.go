@@ -242,8 +242,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		decision := addEvent("orchestrator", state.Mode, draft.Action, started)
 		decision.Why = pilotActionReasons[draft.Action]
+		if draft.Action == "offer_slots" && activeSpecBundle != nil {
+			decision.Detail = fmt.Sprintf("%s = %d", slotOfferLimitRuleID, pilotSlotOfferLimit())
+		}
 		if detailed {
-			decision.Detail = fmt.Sprintf("Шаг: %s → %s · версия %d",
+			decision.Detail += fmt.Sprintf(" Шаг: %s → %s · версия %d",
 				pilotStepForDebug(previous.Step), pilotStepForDebug(state.Step), state.Version)
 		}
 	}()
@@ -663,7 +666,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			return turn
 		}
 	}
-	state.Options = slices.Clone(slots[:min(3, len(slots))])
+	state.Options = slices.Clone(slots[:min(pilotSlotOfferLimit(), len(slots))])
 	state.Selected, state.OfferID, state.ConfirmedOfferID, state.OfferAt = nil, trace, "", now
 	times := []string{}
 	for _, slot := range state.Options {
@@ -1067,11 +1070,21 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	for _, slot := range slots {
 		if !slices.ContainsFunc(state.Options, func(existing BookingSlot) bool { return existing.BranchID == slot.BranchID }) {
 			state.Options = append(state.Options, slot)
+			if len(state.Options) == pilotSlotOfferLimit() {
+				break
+			}
 		}
 	}
 	state.OfferID, state.OfferAt = f.Trace, f.Now
 	ask("slot", "offer_slots")
 	turn.Reply = f.optionsText("Ближайшие доступные окна:", state.Options, candidates)
+}
+
+func pilotSlotOfferLimit() int {
+	if bundle := activeSpecBundle; bundle != nil {
+		return bundle.maxOfferOptions
+	}
+	return 3
 }
 
 func (f pilotFlexibleInput) optionsText(prefix string, slots []BookingSlot, candidates []pilotFlexibleBranch) string {
