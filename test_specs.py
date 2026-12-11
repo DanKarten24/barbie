@@ -1,25 +1,11 @@
 """Run from the application root with python -m unittest -v test_specs."""
-from pathlib import Path
 import subprocess
 import sys
 import unittest
 
-import yaml
+import json
 
-
-PACKAGE = Path(__file__).resolve().parent / "chatbot-specs-main 12.11.2026" / "chatbot-specs-main"
-
-
-def check_index(index, documents):
-    rows = [row for group in index["specs"].values() for row in group]
-    if not documents or len(rows) != index["total_specs"] or len(rows) != len(documents):
-        raise ValueError("index.yaml: incorrect number of specifications")
-    if {row["file"] for row in rows} != documents.keys():
-        raise ValueError("index.yaml: file list differs from active specifications")
-    for row in rows:
-        for field in ("id", "status", "version"):
-            if row[field] != documents[row["file"]][field]:
-                raise ValueError(f"{row['file']}: index.yaml has a stale {field}")
+from build_spec_bundle import PACKAGE, check_index, collect_sources, encode_bundle
 
 
 class SpecTests(unittest.TestCase):
@@ -36,15 +22,18 @@ class SpecTests(unittest.TestCase):
     def test_links(self):
         self.run_script("check-links.py")
 
-    def test_index(self):
-        specs = PACKAGE / "specs"
-        index = specs / "index.yaml"
-        documents = {
-            path.relative_to(PACKAGE).as_posix(): yaml.safe_load(path.read_text("utf-8"))
-            for path in specs.rglob("*.yaml")
-            if path != index and "core_archive" not in path.relative_to(specs).parts
-        }
-        check_index(yaml.safe_load(index.read_text("utf-8")), documents)
+    def test_bundle_contains_the_indexed_sources(self):
+        sources = collect_sources(PACKAGE)
+        bundle = json.loads(encode_bundle(sources))
+        self.assertEqual(bundle["sources"], sources)
+
+    def test_bundle_hash_is_reproducible_and_tracks_changes(self):
+        sources = {"specs/b.yaml": "status: draft", "specs/a.yaml": "status: review"}
+        self.assertEqual(encode_bundle(sources), encode_bundle(dict(reversed(list(sources.items())))))
+        before = json.loads(encode_bundle(sources))["sha256"]
+        sources["specs/b.yaml"] += "\nversion: 1.0.0"
+        self.assertNotEqual(before, json.loads(encode_bundle(sources))["sha256"])
+
 
     def test_index_accepts_draft_and_review(self):
         documents = {
@@ -61,3 +50,4 @@ class SpecTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 row = {**spec, "file": path, **change}
                 check_index({"total_specs": 1, "specs": {"core": [row]}}, {path: spec})
+
