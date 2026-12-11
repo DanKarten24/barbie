@@ -132,6 +132,13 @@ Use prior explicit dates with the same day of month if they resolve the client�
 
 var pilotIntents = []string{"intent_booking_create", "intent_booking_reschedule", "intent_booking_cancel", "intent_appointment_check", "intent_consultation", "intent_branch_hours", "intent_loyalty_samosale", "intent_promo_welcome", "intent_complaint_postservice", "handoff", "unknown"}
 
+func pilotAllowedIntents() []string {
+	if bundle := activeSpecBundle; bundle != nil {
+		return bundle.intents
+	}
+	return pilotIntents
+}
+
 type pilotEvent struct {
 	LogID      int64 `json:",omitempty"`
 	Exhausted  bool  `json:",omitempty"`
@@ -341,11 +348,24 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	turn.Intent = d.Intent
 	secondary := d.Secondary
-	switch d.Intent {
-	case "intent_booking_create":
+	action := "handoff"
+	if bundle := activeSpecBundle; bundle != nil {
+		action = bundle.intentActions[d.Intent]
+		event := addEvent("orchestrator-route", "ok", "draft_intent_transition", time.Now())
+		event.Detail = draftIntentActionsRuleID + "." + d.Intent + " = " + action
+	} else {
+		switch d.Intent {
+		case "intent_booking_create":
+			action = "start_booking"
+		case "unknown":
+			action = "clarify_intent"
+		}
+	}
+	switch action {
+	case "start_booking":
 		state.Intent = d.Intent
 		addEvent("orchestrator-route", "ok", "start_booking", time.Now()).Why = "Роутер определил запрос на новую запись"
-	case "unknown":
+	case "clarify_intent":
 		draft.Action = "clarify_intent"
 		return turn
 	default:
@@ -697,7 +717,7 @@ func pilotValidate(in pilotModelInput, d pilotDecision) error {
 			return fmt.Errorf("invalid branch choice")
 		}
 	}
-	valid := slices.Contains(pilotIntents, d.Intent) &&
+	valid := slices.Contains(pilotAllowedIntents(), d.Intent) &&
 		(d.BranchID == 0 || slices.ContainsFunc(in.Branches, func(b BookingBranch) bool { return b.ID == d.BranchID })) &&
 		(d.ServiceID == 0 || slices.ContainsFunc(in.Services, func(s BookingService) bool { return s.ID == d.ServiceID })) &&
 		(d.MasterID == 0 || slices.ContainsFunc(in.Masters, func(m BookingMaster) bool { return m.ID == d.MasterID })) &&
@@ -718,7 +738,7 @@ func pilotValidate(in pilotModelInput, d pilotDecision) error {
 		}
 	}
 	for _, intent := range d.Secondary {
-		if !slices.Contains(pilotIntents, intent) {
+		if !slices.Contains(pilotAllowedIntents(), intent) {
 			return fmt.Errorf("invalid secondary intent")
 		}
 	}
@@ -822,6 +842,7 @@ var debugStages = map[string]string{
 var debugReasons = map[string]string{
 	"spec_bundle_loaded":                          "Версия пакета спеков закреплена",
 	"router_spec_rule":                            "Правило Router передано модели",
+	"draft_intent_transition":                     "Применён переход из матрицы",
 	"prepare_context":                              "Контекст подготовлен",
 	"ambiguous_slot_reply":                         "Модель предложила уточнить выбранное время",
 	"advice_continue":                              "Модель предложила уточнение, сценарий продолжен по проверенным параметрам",

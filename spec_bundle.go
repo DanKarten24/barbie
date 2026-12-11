@@ -26,7 +26,11 @@ const slotOfferLimitRuleID = "slot-offer-formatting.runtime_contract.max_offer_o
 
 const nextQuestionRuleID = "next-best-question-builder.runtime_contract.expected_answer_for_contract.source_mapping"
 
+const draftIntentActionsRuleID = "transitions.spec.draft_only_intent_actions"
+
 type specBundle struct {
+	intents            []string
+	intentActions      map[string]string
 	expectedAnswerByMissing map[string]string
 	maxOfferOptions int
 	normalizationRules map[string][]string
@@ -150,6 +154,45 @@ func loadSpecBundle(path string) (*specBundle, error) {
 		}
 	}
 	bundle.expectedAnswerByMissing = answers.SourceMapping
+	var transitions struct {
+		Spec struct {
+			IntentCatalog struct {
+				Modules []struct {
+					TargetModuleID string `yaml:"target_module_id"`
+				} `yaml:"modules"`
+			} `yaml:"intent_catalog"`
+			Actions map[string]string `yaml:"draft_only_intent_actions"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal([]byte(bundle.Sources["specs/matrices/transitions.yaml"]), &transitions); err != nil {
+		return nil, errors.New("invalid transition matrix")
+	}
+	for _, module := range transitions.Spec.IntentCatalog.Modules {
+		if module.TargetModuleID == "" || slices.Contains(bundle.intents, module.TargetModuleID) ||
+			module.TargetModuleID == "handoff" || module.TargetModuleID == "unknown" {
+			return nil, errors.New("invalid or duplicate transition matrix intent")
+		}
+		bundle.intents = append(bundle.intents, module.TargetModuleID)
+	}
+	if len(bundle.intents) == 0 {
+		return nil, errors.New("empty transition matrix intent catalog")
+	}
+	bundle.intents = append(bundle.intents, "handoff", "unknown")
+	bundle.intentActions = transitions.Spec.Actions
+	if len(bundle.intentActions) != len(bundle.intents) {
+		return nil, errors.New("incomplete or unknown intents in " + draftIntentActionsRuleID)
+	}
+	for _, intent := range bundle.intents {
+		switch bundle.intentActions[intent] {
+		case "start_booking":
+			if intent != "intent_booking_create" {
+				return nil, errors.New("booking transition incompatible with intent " + intent)
+			}
+		case "clarify_intent", "handoff":
+		default:
+			return nil, errors.New("invalid transition action for intent " + intent)
+		}
+	}
 	bundle.SHA256 = digest
 	return &bundle, nil
 }

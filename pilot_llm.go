@@ -237,7 +237,7 @@ func (m polzaModel) Route(ctx context.Context, instruction string, in pilotModel
 		Intent    string
 		Secondary []string
 	}
-	usage, err := m.complete(ctx, "Router", m.config.Router, instruction+pilotModelContextInstruction, pilotModelPayload(ctx, in, pilotIntents), &result)
+	usage, err := m.complete(ctx, "Router", m.config.Router, instruction+pilotModelContextInstruction, pilotModelPayload(ctx, in, pilotAllowedIntents()), &result)
 	return pilotDecision{Intent: result.Intent, Secondary: result.Secondary}, usage, err
 }
 

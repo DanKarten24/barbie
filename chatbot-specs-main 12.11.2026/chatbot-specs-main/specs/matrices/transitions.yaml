@@ -36,6 +36,18 @@ metadata:
   - secondary-intent-lifecycle
 spec:
   matrix_id: transition_matrix_v2
+  draft_only_intent_actions:
+    intent_booking_create: start_booking
+    intent_consultation: handoff
+    intent_appointment_check: handoff
+    intent_booking_reschedule: handoff
+    intent_booking_cancel: handoff
+    intent_promo_welcome: handoff
+    intent_loyalty_samosale: handoff
+    intent_branch_hours: handoff
+    intent_complaint_postservice: handoff
+    unknown: clarify_intent
+    handoff: handoff
   purpose:
     description: Transition Matrix v2 — сводный артефакт маршрутизации, который фиксирует
       разрешенные переходы между intent-модулями, системными состояниями Router и
