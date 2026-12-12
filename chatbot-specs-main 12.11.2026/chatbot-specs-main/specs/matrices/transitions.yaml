@@ -140,6 +140,21 @@ spec:
       all: [no_branch_date, date_range_present]
       action: use_flexible_search
     - {action: merge_timing}
+    branch_scope_source:
+    - {when: explicit_branch_scope, action: use_explicit_scope}
+    - {action: retain_branch_scope}
+    single_branch_source:
+    - {when: explicit_branch, action: use_explicit_branch}
+    - {when: saved_branch, action: validate_saved_branch}
+    - {when: only_catalog_branch, action: use_catalog_branch}
+    - {action: leave_branch_unresolved}
+    service_source:
+    - {when: explicit_service, action: use_explicit_service}
+    - {action: validate_saved_service}
+    master_source:
+    - {when: explicit_master, action: use_explicit_master}
+    - {when: any_master, action: clear_master}
+    - {action: validate_saved_master}
     timing_source:
     - {when: timing_value_present, action: use_timing_value}
     - {action: use_branch_value}

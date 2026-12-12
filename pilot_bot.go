@@ -905,7 +905,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		state.DateFrom, state.DateTo = "", ""
 	}
 	choiceIDs := previous.BranchChoices
-	if len(d.BranchIDs) > 0 {
+	if decide("branch_scope_source", map[string]bool{"explicit_branch_scope": len(d.BranchIDs) > 0}) == "use_explicit_scope" {
 		choiceIDs = d.BranchIDs
 	}
 	if len(choiceIDs) == 0 && (d.Nearest || state.DateFrom != "" || state.DateTo != "") {
@@ -937,22 +937,29 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		d.BranchID = choiceIDs[0]
 	}
 	state.BranchChoices, state.FlexibleBooking, state.Nearest = nil, nil, false
-	if d.BranchID != 0 {
+	switch decide("single_branch_source", map[string]bool{
+		"explicit_branch": d.BranchID != 0,
+		"saved_branch": state.Branch.ID != 0,
+		"only_catalog_branch": len(branches) == 1,
+	}) {
+	case "use_explicit_branch":
 		for _, branch := range branches {
 			if d.BranchID == branch.ID {
 				state.Branch = branch
 				break
 			}
 		}
-	} else if state.Branch.ID != 0 {
+	case "validate_saved_branch":
 		index := slices.IndexFunc(branches, func(branch BookingBranch) bool { return branch.ID == state.Branch.ID })
 		if index < 0 {
 			state.Branch = BookingBranch{}
 		} else {
 			state.Branch = branches[index]
 		}
-	} else if len(branches) == 1 {
+	case "use_catalog_branch":
 		state.Branch = branches[0]
+	case "leave_branch_unresolved":
+		state.Branch = BookingBranch{}
 	}
 	ask := func(step, action string) {
 		state.Step, state.Pending = step, []string{step}
@@ -994,7 +1001,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		fail("normalization_unavailable")
 		return turn
 	}
-	if d.ServiceID != 0 {
+	if decide("service_source", map[string]bool{"explicit_service": d.ServiceID != 0}) == "use_explicit_service" {
 		state.Service.ID = d.ServiceID
 	}
 	index := slices.IndexFunc(services, func(service BookingService) bool { return service.ID == state.Service.ID })
@@ -1057,10 +1064,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		d.Time = branchChoice.Time
 	}
 	d.Confirm = d.Confirm || branchChoice.Confirm
-	if d.AnyMaster {
+	switch decide("master_source", map[string]bool{"explicit_master": d.MasterID != 0, "any_master": d.AnyMaster}) {
+	case "clear_master":
 		state.Master = BookingMaster{}
-	}
-	if d.MasterID != 0 {
+	case "use_explicit_master":
 		state.Master.ID = d.MasterID
 	}
 	if state.Master.ID != 0 {
@@ -1697,9 +1704,9 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 		f.Fail("normalization_unavailable")
 		return candidate, false, false
 	}
-	serviceID := service.ServiceID
-	if serviceID == 0 {
-		serviceID = in.State.Service.ID
+	serviceID := in.State.Service.ID
+	if f.Decide("service_source", map[string]bool{"explicit_service": service.ServiceID != 0}) == "use_explicit_service" {
+		serviceID = service.ServiceID
 	}
 	index := slices.IndexFunc(services, func(service BookingService) bool { return service.ID == serviceID })
 	if index < 0 {
@@ -1725,8 +1732,11 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 		f.Fail("normalization_unavailable")
 		return candidate, false, false
 	}
-	masterID := d.MasterID
-	if masterID == 0 && !d.AnyMaster {
+	var masterID int64
+	switch f.Decide("master_source", map[string]bool{"explicit_master": d.MasterID != 0, "any_master": d.AnyMaster}) {
+	case "use_explicit_master":
+		masterID = d.MasterID
+	case "validate_saved_master":
 		masterID = in.State.Master.ID
 	}
 	if masterID != 0 {
