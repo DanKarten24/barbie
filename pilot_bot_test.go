@@ -627,3 +627,20 @@ func TestPilotHistoryFiltersBeforeOrdinal(t *testing.T) {
 		t.Fatal("unbounded period accepted")
 	}
 }
+
+func TestPilotHistoryGroupUsesVerifiedCategoryAndDetectsGaps(t *testing.T) {
+	catalog := []BookingService{{ID: 1, CategoryID: 10, Category: "Ногти"}, {ID: 2, CategoryID: 20, Category: "Волосы"}}
+	items := []BookingAppointment{
+		{ID: 1, Services: []BookingService{{ID: 1}}},
+		{ID: 2, Services: []BookingService{{ID: 99, CategoryID: 10}}},
+		{ID: 3, Services: []BookingService{{ID: 2}}},
+	}
+	found, resolved, complete := pilotHistoryGroupMatches(items, catalog, "ногти", "")
+	if !resolved || !complete || len(found) != 2 || found[0].ID != 1 || found[1].ID != 2 {
+		t.Fatalf("unexpected verified group matches: %+v", found)
+	}
+	items = append(items, BookingAppointment{ID: 4, Services: []BookingService{{ID: 88}}})
+	if _, resolved, complete = pilotHistoryGroupMatches(items, catalog, "ногти", ""); !resolved || complete {
+		t.Fatal("incomplete category coverage accepted")
+	}
+}

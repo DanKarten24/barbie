@@ -62,6 +62,7 @@ type pilotPhoneContextKey struct{}
 
 type pilotAppointmentRequest struct {
 	ServiceFilter string
+	ServiceGroupFilter string
 	MasterFilter string
 	Ordinal int64
 	MutationSupported bool
@@ -539,6 +540,26 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 				(mode == "last_visit" && (item.Attendance != 1 || !item.StartAt.Before(today) ||
 					!pilotVisitMatchesFilters(item, request.AppointmentRequest)))
 		})
+		if group := request.AppointmentRequest.ServiceGroupFilter; group != "" {
+			catalogStart := time.Now()
+			dispatch("Запрашиваю каталог услуг", "Сопоставить группу услуг с категориями визитов")
+			services, err := booking.GetServices(ctx, branch.ID)
+			if err != nil {
+				addEvent("service-catalog-read", "error", "catalog_unavailable", catalogStart)
+				fail("catalog_unavailable")
+				return turn
+			}
+			addEvent("service-catalog-read", "ok", "branch_catalog", catalogStart)
+			filtered, resolved, complete := pilotHistoryGroupMatches(items, services, group, request.AppointmentRequest.ServiceFilter)
+			if decide("history_group_scope", map[string]bool{
+				"group_unresolved": !resolved,
+				"category_coverage_incomplete": !complete,
+			}) == "handoff" {
+				handoff(d.Intent)
+				return turn
+			}
+			items = filtered
+		}
 		slices.SortFunc(items, func(a, b BookingAppointment) int { return b.StartAt.Compare(a.StartAt) })
 		if mode == "last_visit" {
 			items = groupPilotVisits(items)
@@ -1246,7 +1267,8 @@ func groupPilotVisits(items []BookingAppointment) []BookingAppointment {
 
 func pilotHistoryFiltersAllowed(request pilotDecision) bool {
 	hasRange := request.DateFrom != "" || request.DateTo != ""
-	hasNamedFilter := request.AppointmentRequest.ServiceFilter != "" || request.AppointmentRequest.MasterFilter != ""
+	hasNamedFilter := request.AppointmentRequest.ServiceFilter != "" ||
+		request.AppointmentRequest.ServiceGroupFilter != "" || request.AppointmentRequest.MasterFilter != ""
 	if request.AppointmentRequest.Mode != "last_visit" {
 		return !hasRange && !hasNamedFilter
 	}
@@ -1255,6 +1277,7 @@ func pilotHistoryFiltersAllowed(request pilotDecision) bool {
 		(!hasRange || (request.Date == "" && slices.Contains(allowed, "date_range") &&
 			validBookingRange(request.DateFrom, request.DateTo, activeSpecBundle.readLimits.AppointmentHistoryDays+1))) &&
 		(request.AppointmentRequest.ServiceFilter == "" || slices.Contains(allowed, "service")) &&
+		(request.AppointmentRequest.ServiceGroupFilter == "" || slices.Contains(allowed, "service_group")) &&
 		(request.AppointmentRequest.MasterFilter == "" || slices.Contains(allowed, "master"))
 }
 
@@ -1266,6 +1289,48 @@ func pilotVisitMatchesFilters(item BookingAppointment, request pilotAppointmentR
 	return request.ServiceFilter == "" || slices.ContainsFunc(item.Services, func(service BookingService) bool {
 		return same(service.Name, request.ServiceFilter)
 	})
+}
+
+func pilotHistoryGroupMatches(items []BookingAppointment, catalog []BookingService, group, namedService string) ([]BookingAppointment, bool, bool) {
+	var categoryID int64
+	categoryByService := make(map[int64]int64, len(catalog))
+	for _, service := range catalog {
+		if service.CategoryID == 0 {
+			continue
+		}
+		categoryByService[service.ID] = service.CategoryID
+		if strings.EqualFold(strings.TrimSpace(service.Category), group) {
+			if categoryID != 0 && categoryID != service.CategoryID {
+				return nil, false, false
+			}
+			categoryID = service.CategoryID
+		}
+	}
+	if categoryID == 0 {
+		return nil, false, false
+	}
+	var filtered []BookingAppointment
+	complete := true
+	for _, item := range items {
+		matched, unknown := false, len(item.Services) == 0
+		for _, service := range item.Services {
+			if namedService != "" && !strings.EqualFold(strings.TrimSpace(service.Name), namedService) {
+				continue
+			}
+			id := service.CategoryID
+			if id == 0 {
+				id = categoryByService[service.ID]
+			}
+			matched = matched || id == categoryID
+			unknown = unknown || id == 0
+		}
+		if matched {
+			filtered = append(filtered, item)
+		} else if unknown {
+			complete = false
+		}
+	}
+	return filtered, true, complete
 }
 
 func pilotVisitOrdinal(items []BookingAppointment, ordinal int64) (int, bool) {

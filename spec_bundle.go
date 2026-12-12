@@ -405,7 +405,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 		return nil, errors.New("invalid appointment history contract")
 	}
 	bundle.historyOrdinals = appointment.Runtime.History.Fields.Ordinal.AllowedValues
-	for _, implemented := range []string{"date", "date_range", "service", "branch", "master"} {
+	for _, implemented := range []string{"date", "date_range", "service", "service_group", "branch", "master"} {
 		if slices.Contains(appointment.Runtime.History.Fields.Filters.AllowedValues, implemented) {
 			bundle.historyFilters = append(bundle.historyFilters, implemented)
 		}
@@ -482,6 +482,7 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 		"appointment_mutation_result": {"record_unresolved": "handoff", "reschedule_supported": "check_replacement_slots", "": "prepare_cancel_handoff"},
 		"replacement_search": {"target_in_past": "keep_handoff", "service_scope_missing": "keep_handoff",
 			"master_scope_missing": "keep_handoff", "": "search_slots"},
+		"history_group_scope": {"group_unresolved": "handoff", "category_coverage_incomplete": "handoff", "": "use_group_matches"},
 		"appointment_record_selection": {"records_missing": "handoff", "current_record_ambiguous": "handoff",
 			"latest_visit_ambiguous": "handoff", "": "select_record"},
 		"appointment_lookup_result": {"record_unresolved": "handoff", "": "answer_appointment_information"},

@@ -78,6 +78,10 @@ spec:
     - {when: service_scope_missing, action: keep_handoff}
     - {when: master_scope_missing, action: keep_handoff}
     - {action: search_slots}
+    history_group_scope:
+    - {when: group_unresolved, action: handoff}
+    - {when: category_coverage_incomplete, action: handoff}
+    - {action: use_group_matches}
     appointment_record_selection:
     - {when: records_missing, action: handoff}
     - {when: current_record_ambiguous, action: handoff}

@@ -525,7 +525,7 @@ func (b yclientsBooking) appointments(ctx context.Context, q BookingClientQuery,
 			item := BookingAppointment{ID: int64(row.ID), BranchID: branch.ID, MasterID: int64(row.MasterID),
 				VisitID: int64(row.VisitID), StartAt: row.DateTime, MasterName: row.Staff.Name, Attendance: row.Attendance}
 			for _, service := range row.Services {
-				item.Services = append(item.Services, BookingService{ID: int64(service.ID), Name: service.Title, PriceMin: service.Cost, PriceMax: service.Cost})
+				item.Services = append(item.Services, BookingService{ID: int64(service.ID), Name: service.Title, CategoryID: int64(service.CategoryID), PriceMin: service.Cost, PriceMax: service.Cost})
 			}
 			result = append(result, item)
 		}
