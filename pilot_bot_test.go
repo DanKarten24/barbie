@@ -683,3 +683,54 @@ func TestPilotTurnUsesPublishedRuleOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestPilotHistoryReportsSafeValidationReason(t *testing.T) {
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_appointment_check", BranchIDs: []int64{999},
+		AppointmentRequest: pilotAppointmentRequest{Mode: "last_visit", Fact: "master"}}}
+	catalog := &appointmentLookupFixture{}
+	turn := pilotRun(context.Background(), catalog, model, pilotState{},
+		"К кому я ходила?", "synthetic-validation", time.Now(), true)
+	if catalog.calls != 0 || turn.State.Handoff == nil || !slices.ContainsFunc(turn.Events, func(event pilotEvent) bool {
+		return event.Component == "booking-extraction" && event.Result == "error" &&
+			event.Detail == "appointment_scope_checked · branch_outside_catalog"
+	}) {
+		t.Fatalf("unexpected validation trace: %+v", turn)
+	}
+}
+
+func TestPilotHistoryUsesIdentityRuleOrder(t *testing.T) {
+	original := activeSpecBundle
+	t.Cleanup(func() { activeSpecBundle = original })
+	source := strings.ReplaceAll(original.Sources[transitionSpecPath], "\r\n", "\n")
+	phone := "    - {when: identity_missing, action: ask_appointment_phone}"
+	branch := "    - {when: branch_unresolved, action: handoff}"
+	if !strings.Contains(source, phone+"\n"+branch) {
+		t.Fatal("expected adjacent history rules")
+	}
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_appointment_check",
+		AppointmentRequest: pilotAppointmentRequest{Mode: "last_visit", Fact: "master"}}}
+	catalog := &appointmentLookupFixture{}
+	for _, test := range []struct{ source, action, fact string }{
+		{source, "ask_appointment_phone", "identity_missing"},
+		{strings.Replace(source, phone+"\n"+branch, branch+"\n"+phone, 1), "handoff", "branch_unresolved"},
+	} {
+		sources := make(map[string]string, len(original.Sources))
+		for path, document := range original.Sources {
+			sources[path] = document
+		}
+		sources[transitionSpecPath] = test.source
+		bundle, err := compileSpecBundle(specBundle{Sources: sources})
+		if err != nil {
+			t.Fatal(err)
+		}
+		activeSpecBundle = bundle
+		turn := pilotRun(context.Background(), catalog, model, pilotState{},
+			"К кому я ходила?", "synthetic-order", time.Now(), true)
+		if catalog.calls != 0 || (turn.Reply == "") != (test.action == "handoff") ||
+			!slices.ContainsFunc(turn.Events, func(event pilotEvent) bool {
+				return event.Reason == test.action && event.Detail == draftBookingDecisionsRuleID+".appointment_lookup_scope · "+test.fact
+			}) {
+			t.Fatalf("unexpected YAML behavior: %+v", turn)
+		}
+	}
+}

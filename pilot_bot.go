@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -363,22 +364,33 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			}
 		}
 		turn.Usage.add(usage)
+		failureCode := ""
+		if err != nil {
+			failureCode = pilotModelFailureCode(err)
+		}
 		dateSource := ""
 		if err == nil && (instruction == pilotBranchInstruction || instruction == pilotTimingInstruction) {
 			err = expandPilotMonth(&d)
+			if err != nil {
+				failureCode = "invalid_calendar_period"
+			}
 			if err == nil && d.DateNeedsClarification {
 				dateSource = resolvePilotDay(ctx, in, &d)
 			}
 		}
 		if err == nil {
 			err = pilotValidate(in, d)
+			if err != nil {
+				failureCode = err.Error()
+			}
 		}
 		if err != nil {
 			reason := "route_invalid_or_unavailable"
 			if component == "booking-extraction" {
 				reason = "normalization_invalid_or_unavailable"
 			}
-			addEvent(component, "error", reason, start)
+			event := addEvent(component, "error", reason, start)
+			event.Detail = stage + " · " + failureCode
 			return d, err
 		}
 		if stage == "" {
@@ -1343,10 +1355,25 @@ func pilotVisitOrdinal(items []BookingAppointment, ordinal int64) (int, bool) {
 	return index, tiedWithPrevious || tiedWithNext
 }
 
+func pilotModelFailureCode(err error) string {
+	switch {
+	case errors.Is(err, errStructuredModelReply):
+		return "model_output_structure_invalid"
+	case errors.Is(err, errIncompleteModelReply):
+		return "model_output_incomplete"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "model_timeout"
+	case errors.Is(err, context.Canceled):
+		return "model_cancelled"
+	default:
+		return "model_call_failed"
+	}
+}
+
 func pilotValidate(in pilotModelInput, d pilotDecision) error {
 	for _, id := range d.BranchIDs {
 		if !slices.ContainsFunc(in.Branches, func(b BookingBranch) bool { return b.ID == id }) {
-			return fmt.Errorf("invalid branch choice")
+			return errors.New("branch_outside_catalog")
 		}
 	}
 	valid := slices.Contains(pilotAllowedIntents(), d.Intent) &&
@@ -1354,24 +1381,27 @@ func pilotValidate(in pilotModelInput, d pilotDecision) error {
 		(d.ServiceID == 0 || slices.ContainsFunc(in.Services, func(s BookingService) bool { return s.ID == d.ServiceID })) &&
 		(d.MasterID == 0 || slices.ContainsFunc(in.Masters, func(m BookingMaster) bool { return m.ID == d.MasterID })) &&
 		!(d.MasterID != 0 && d.AnyMaster)
-	if !valid || (d.Date != "" && !validBookingRange(d.Date, d.Date, 0)) ||
+	if !valid {
+		return errors.New("invalid_route_or_catalog_reference")
+	}
+	if (d.Date != "" && !validBookingRange(d.Date, d.Date, 0)) ||
 		(d.DateFrom != "" && !validBookingRange(d.DateFrom, d.DateFrom, 0)) ||
 		(d.DateTo != "" && !validBookingRange(d.DateTo, d.DateTo, 0)) ||
 		(d.DateFrom != "" && d.DateTo != "" && d.DateTo < d.DateFrom) ||
 		(d.Date != "" && (d.DateFrom != "" || d.DateTo != "")) ||
 		(d.DateNeedsClarification && (d.Date != "" || d.DateFrom != "" || d.DateTo != "")) {
-		return fmt.Errorf("invalid routing fields")
+		return errors.New("invalid_or_conflicting_date_fields")
 	}
 	for _, value := range []string{d.Time, d.After} {
 		if value != "" {
 			if _, err := time.Parse("15:04", value); err != nil {
-				return fmt.Errorf("invalid time")
+				return errors.New("invalid_time_format")
 			}
 		}
 	}
 	for _, intent := range d.Secondary {
 		if !slices.Contains(pilotAllowedIntents(), intent) {
-			return fmt.Errorf("invalid secondary intent")
+			return errors.New("invalid_secondary_intent")
 		}
 	}
 	return nil

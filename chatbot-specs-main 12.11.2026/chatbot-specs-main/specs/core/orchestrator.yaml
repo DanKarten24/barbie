@@ -17,6 +17,7 @@ pilot_model_limits:
   retry_delay_cap_seconds: 60
   turn_component_timeout_seconds: 720
   non_router_output_tokens: 500
+  normalization_output_tokens: 0
   draft_max_characters: 1600
   correction_instruction: |-
     Your previous response did not match the output contract. Return every requested key with its declared type. Date, DateFrom and DateTo are YYYY-MM-DD strings; Month is YYYY-MM; After and Time are HH:MM strings, or empty strings when absent. Never use a boolean for After.

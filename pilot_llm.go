@@ -289,7 +289,7 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		prompt += "\nReturn Ordinal as an integer, 0 when not applicable. The canonical history ordinal contract supersedes the older most-recent-only wording for the client's own completed visits. " +
 			"Supported ordinals: " + ordinals + ". For a supported ordinal use Mode=last_visit and return 1 for last, 2 for penultimate, or the requested positive number. Preserve every ownership and unsupported-scope restriction."
 		prompt += "\nSupported history filters: " + strings.Join(activeSpecBundle.historyFilters, ", ") +
-			". For Mode=last_visit, also return DateFrom and DateTo (inclusive ISO dates), ServiceFilter, ServiceGroupFilter and MasterFilter (exact client-stated names), all strings. Leave absent filters empty. Do not invent, discard, or widen a requested filter. Use Mode=unsupported if any requested filter cannot be represented, including an unclear category name."
+			". For Mode=last_visit, also return DateFrom and DateTo (inclusive ISO dates), ServiceFilter, ServiceGroupFilter and MasterFilter (exact client-stated names), all strings. Use either Date or both DateFrom and DateTo, never both forms in the same response. Leave absent filters empty. Do not invent, discard, or widen a requested filter. Use Mode=unsupported if any requested filter cannot be represented, including an unclear category name."
 		var result struct {
 			BranchIDs []int64
 			Mode, Date, Fact string
@@ -385,6 +385,7 @@ func (m polzaModel) Draft(ctx context.Context, in pilotDraftInput) (string, pilo
 }
 
 var errStructuredModelReply = errors.New("LLM structured result invalid")
+var errIncompleteModelReply = errors.New("LLM response incomplete")
 
 func (m polzaModel) complete(ctx context.Context, component, model, instruction string, input, dest any) (usage pilotUsage, err error) {
 	corrected := false
@@ -455,8 +456,15 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 		"model": model, "response_format": map[string]string{"type": "json_object"},
 		"messages": []map[string]string{{"role": "system", "content": instruction}, {"role": "user", "content": string(raw)}},
 	}
-	if component != "Router" {
-		request["max_tokens"] = activeSpecBundle.modelLimits.NonRouterOutputTokens
+	limits := activeSpecBundle.modelLimits
+	switch component {
+	case "Router":
+	case "Нормализация":
+		if *limits.NormalizationOutputTokens > 0 {
+			request["max_tokens"] = *limits.NormalizationOutputTokens
+		}
+	default:
+		request["max_tokens"] = limits.NonRouterOutputTokens
 	}
 	if component == "Нормализация" && m.strictExtraction != nil && m.strictExtraction() {
 		request["response_format"] = polzaExtractionSchema(dest)
@@ -525,7 +533,7 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 		responseText = redactModelDebug(reply.Choices[0].Message.Content, m.token)
 	}
 	if len(reply.Choices) == 0 || reply.Choices[0].FinishReason == "length" {
-		return usage, errors.New("LLM response incomplete")
+		return usage, errIncompleteModelReply
 	}
 	if !decodeStructuredModelReply(reply.Choices[0].Message.Content, dest) {
 		return usage, errStructuredModelReply

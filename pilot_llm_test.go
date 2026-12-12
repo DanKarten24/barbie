@@ -112,7 +112,11 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		if isRouter && request.MaxTokens != nil {
 			t.Error("Router request included max_tokens")
 		}
-		if !isRouter && (request.MaxTokens == nil || *request.MaxTokens != 500) {
+		isExtraction := request.Model == "text/extraction"
+		if isExtraction && request.MaxTokens != nil {
+			t.Error("uncapped normalization request included max_tokens")
+		}
+		if !isRouter && !isExtraction && (request.MaxTokens == nil || *request.MaxTokens != 500) {
 			t.Error("other component did not retain max_tokens: 500")
 		}
 		models <- request.Model
