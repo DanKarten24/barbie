@@ -56,6 +56,7 @@ const draftBookingDecisionsRuleID = "transitions.spec.draft_only_booking_decisio
 
 type bookingDecisionRule struct {
 	When string `yaml:"when"`
+	All []string `yaml:"all"`
 	Action string `yaml:"action"`
 }
 
@@ -419,6 +420,12 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 		"before_search": {"price_only": "answer_price", "date_missing": "ask_date", "": "search_slots"},
 		"after_search": {"no_slots": "no_slots", "unique_selected_slot": "ask_confirmation", "multiple_selected_slots": "ask_master", "": "offer_slots"},
 	}
+	compoundFacts := map[string][]string{
+		"service_request_missing": {"date_context_resolved", "service_wording_missing", "saved_service_missing",
+			"no_branch_resolution", "no_saved_branch", "multiple_branches"},
+		"price_only": {"price_requested", "offer_unchanged", "step_unchanged", "no_new_date",
+			"no_new_time", "no_new_time_bound", "no_confirmation"},
+	}
 	decisions := matrix.Spec.Decisions
 	if len(decisions) != len(expected) {
 		return nil, errors.New("invalid checkpoints in " + draftBookingDecisionsRuleID)
@@ -431,6 +438,17 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 				(rule.When == "") != (index == len(rules)-1) {
 				return nil, errors.New("invalid rule in " + draftBookingDecisionsRuleID + "." + checkpoint)
 			}
+			allowedFacts := compoundFacts[rule.When]
+			if (len(allowedFacts) == 0) != (len(rule.All) == 0) {
+				return nil, errors.New("unexpected or missing all in " + draftBookingDecisionsRuleID + "." + rule.When)
+			}
+			seenFacts := make(map[string]bool)
+			for _, fact := range rule.All {
+				if !slices.Contains(allowedFacts, fact) || seenFacts[fact] {
+					return nil, errors.New("invalid or duplicate fact " + fact + " in " + rule.When)
+				}
+				seenFacts[fact] = true
+			}
 			seen[rule.When] = true
 		}
 		if len(seen) != len(available) {
@@ -442,7 +460,18 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 
 func selectBookingDecision(rules []bookingDecisionRule, facts map[string]bool) bookingDecisionRule {
 	for _, rule := range rules {
-		if rule.When == "" || facts[rule.When] {
+		if len(rule.All) != 0 {
+			matches := true
+			for _, fact := range rule.All {
+				if !facts[fact] {
+					matches = false
+					break
+				}
+			}
+			if matches {
+				return rule
+			}
+		} else if rule.When == "" || facts[rule.When] {
 			return rule
 		}
 	}

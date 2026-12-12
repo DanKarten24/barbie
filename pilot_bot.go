@@ -821,9 +821,12 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	in.State.RequestedService = state.RequestedService
 	if decide("after_initial_parameters", map[string]bool{
-		"service_request_missing": !d.DateNeedsClarification && state.RequestedService == "" && previous.Service.ID == 0 &&
-			len(previous.FlexibleBooking) == 0 && len(d.BranchIDs) == 0 && d.BranchID == 0 &&
-			previous.Branch.ID == 0 && len(previous.BranchChoices) == 0 && len(branches) > 1,
+		"date_context_resolved": !d.DateNeedsClarification,
+		"service_wording_missing": state.RequestedService == "",
+		"saved_service_missing": previous.Service.ID == 0 && len(previous.FlexibleBooking) == 0,
+		"no_branch_resolution": len(d.BranchIDs) == 0 && d.BranchID == 0,
+		"no_saved_branch": previous.Branch.ID == 0 && len(previous.BranchChoices) == 0,
+		"multiple_branches": len(branches) > 1,
 	}) == "ask_service" {
 		if d.Date != "" {
 			state.Date, state.DateFrom, state.DateTo = d.Date, "", ""
@@ -1051,7 +1054,13 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	addEvent("validation", "ok", "tenant_branch_service_master_and_offer_scope", time.Now())
 	draft.DiscussPrice = slices.Contains(d.Secondary, "intent_consultation")
 	switch decide("before_search", map[string]bool{
-		"price_only": draft.DiscussPrice && previous.OfferID == state.OfferID && previous.Step == state.Step && d.Date == "" && d.Time == "" && d.After == "" && !d.Confirm,
+		"price_requested": draft.DiscussPrice,
+		"offer_unchanged": previous.OfferID == state.OfferID,
+		"step_unchanged": previous.Step == state.Step,
+		"no_new_date": d.Date == "",
+		"no_new_time": d.Time == "",
+		"no_new_time_bound": d.After == "",
+		"no_confirmation": !d.Confirm,
 		"date_missing": state.Date == "" || state.Date < in.Now.Format(time.DateOnly),
 	}) {
 	case "answer_price":

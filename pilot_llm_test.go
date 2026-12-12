@@ -45,9 +45,14 @@ func TestBookingDecisionUsesSpecOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := strings.ReplaceAll(string(source), "\r\n", "\n")
-	priority := "    - {when: price_only, action: answer_price}\n    - {when: date_missing, action: ask_date}"
-	reordered := "    - {when: date_missing, action: ask_date}\n    - {when: price_only, action: answer_price}"
-	facts := map[string]bool{"price_only": true, "date_missing": true}
+	priceRule := "    - when: price_only\n      all: [price_requested, offer_unchanged, step_unchanged, no_new_date, no_new_time, no_new_time_bound, no_confirmation]\n      action: answer_price"
+	dateRule := "    - {when: date_missing, action: ask_date}"
+	priority, reordered := priceRule+"\n"+dateRule, dateRule+"\n"+priceRule
+	if !strings.Contains(original, priority) {
+		t.Fatal("expected adjacent price and date rules")
+	}
+	facts := map[string]bool{"price_requested": true, "offer_unchanged": true, "step_unchanged": true,
+		"no_new_date": true, "no_new_time": true, "no_new_time_bound": true, "no_confirmation": true, "date_missing": true}
 	for _, test := range []struct{ yaml, want string }{
 		{original, "answer_price"},
 		{strings.Replace(original, priority, reordered, 1), "ask_date"},
@@ -59,6 +64,28 @@ func TestBookingDecisionUsesSpecOrder(t *testing.T) {
 		if got := selectBookingDecision(decisions["before_search"], facts).Action; got != test.want {
 			t.Fatalf("got %s, want %s", got, test.want)
 		}
+	}
+}
+
+func TestBookingDecisionUsesYamlCondition(t *testing.T) {
+	source := activeSpecBundle.Sources[transitionSpecPath]
+	facts := map[string]bool{"price_requested": true, "offer_unchanged": true, "step_unchanged": true,
+		"no_new_date": true, "no_new_time": false, "no_new_time_bound": true, "no_confirmation": true, "date_missing": true}
+	for _, test := range []struct{ source, action string }{
+		{source, "ask_date"},
+		{strings.Replace(source, ", no_new_time,", ",", 1), "answer_price"},
+	} {
+		rules, err := loadBookingDecisions(test.source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result := selectBookingDecision(rules["before_search"], facts); result.Action != test.action {
+			t.Fatalf("got %q, want %q", result.Action, test.action)
+		}
+	}
+	invalid := strings.Replace(source, "no_new_time,", "unknown_fact,", 1)
+	if _, err := loadBookingDecisions(invalid); err == nil {
+		t.Fatal("unknown fact accepted")
 	}
 }
 
