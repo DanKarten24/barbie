@@ -447,9 +447,12 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 		"appointment_mutation_result": {"record_unresolved": "handoff", "reschedule_supported": "check_replacement_slots", "": "prepare_cancel_handoff"},
 		"appointment_lookup_result": {"record_unresolved": "handoff", "": "answer_appointment_information"},
 		"complaint_triage": {"escalation_required": "handoff", "missing_context_safe_to_ask": "ask_complaint_context", "": "handoff"},
-		"consultation_scope": {"requires_human": "handoff", "branch_unresolved": "ask_branch", "": "read_service_catalog"},
-		"consultation_facts": {"service_unresolved": "ask_service", "facts_unavailable": "handoff", "": "answer_service_information"},
-		"branch_information": {"special_schedule_or_access_issue": "handoff", "scope_unresolved": "clarify_intent", "facts_unavailable": "handoff", "": "answer_branch_information"},
+		"consultation_scope": {"requires_human": "handoff", "no_catalog_fact_requested": "handoff",
+			"branch_unresolved": "ask_branch", "": "read_service_catalog"},
+		"consultation_facts": {"service_unresolved": "ask_service", "price_unavailable": "handoff",
+			"duration_unavailable": "handoff", "": "answer_service_information"},
+		"branch_information": {"special_schedule_or_access_issue": "handoff", "no_matching_branches": "clarify_intent",
+			"no_branch_fact_requested": "clarify_intent", "facts_unavailable": "handoff", "": "answer_branch_information"},
 		"booking_path": {"several_branches": "use_flexible_search", "nearest_for_known_branch": "use_flexible_search",
 			"range_for_known_branch": "use_flexible_search", "prior_flexible_scope": "use_flexible_search", "": "use_single_branch_search"},
 		"booking_advisory": {"ambiguous_slot_reply": "clarify_slot", "": "continue_booking"},
@@ -468,6 +471,8 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 		"after_search": {"no_slots": "no_slots", "unique_selected_slot": "ask_confirmation", "multiple_selected_slots": "ask_master", "": "offer_slots"},
 	}
 	compoundFacts := map[string][]string{
+		"price_unavailable": {"price_requested", "price_missing"},
+		"duration_unavailable": {"duration_requested", "duration_missing"},
 		"nearest_for_known_branch": {"branch_available", "wants_nearest"},
 		"range_for_known_branch": {"branch_available", "has_date_range"},
 		"prior_flexible_scope": {"branch_available", "previously_flexible"},
@@ -505,9 +510,9 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 				seenFacts[fact] = true
 			}
 			switch rule.When {
-			case "current_offer_confirmed", "selection_matches_current_offer":
+			case "current_offer_confirmed", "selection_matches_current_offer", "price_unavailable", "duration_unavailable":
 				if len(seenFacts) != len(allowedFacts) {
-					return nil, errors.New("missing required offer safety fact in " + rule.When)
+					return nil, errors.New("missing required fact in " + rule.When)
 				}
 			}
 			seen[rule.When] = true

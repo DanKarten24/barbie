@@ -322,3 +322,15 @@ func TestSpecRequiresOfferRecheckSafetyFacts(t *testing.T) {
 		t.Fatalf("superseded confirmation selected %q", got)
 	}
 }
+
+func TestConsultationSpecRequiresOnlyRequestedFacts(t *testing.T) {
+	rules := activeSpecBundle.bookingDecisions["consultation_facts"]
+	facts := map[string]bool{"price_missing": true, "duration_requested": true}
+	if got := selectBookingDecision(rules, facts).Action; got != "answer_service_information" {
+		t.Fatalf("duration-only request selected %q", got)
+	}
+	facts["price_requested"] = true
+	if got := selectBookingDecision(rules, facts).Action; got != "handoff" {
+		t.Fatalf("missing requested price selected %q", got)
+	}
+}

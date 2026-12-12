@@ -654,7 +654,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			branch = branches[0]
 		}
 		switch decide("consultation_scope", map[string]bool{
-			"requires_human": info.RequiresHuman || (!info.PriceRequested && !info.DurationRequested),
+			"requires_human": info.RequiresHuman,
+			"no_catalog_fact_requested": !info.PriceRequested && !info.DurationRequested,
 			"branch_unresolved": branch.ID == 0,
 		}) {
 		case "handoff":
@@ -686,8 +687,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		switch decide("consultation_facts", map[string]bool{
 			"service_unresolved": service.ID == 0,
-			"facts_unavailable": (info.PriceRequested && (service.PriceMin == nil || service.PriceMax == nil)) ||
-				(info.DurationRequested && service.DurationSeconds <= 0),
+			"price_requested": info.PriceRequested,
+			"price_missing": service.PriceMin == nil || service.PriceMax == nil,
+			"duration_requested": info.DurationRequested,
+			"duration_missing": service.DurationSeconds <= 0,
 		}) {
 		case "handoff":
 			handoff(d.Intent)
@@ -751,7 +754,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		switch decide("branch_information", map[string]bool{
 			"special_schedule_or_access_issue": info.SpecialScheduleOrAccessIssue,
-			"scope_unresolved": len(lines) == 0 || (!info.AddressRequested && !info.HoursRequested),
+			"no_matching_branches": len(lines) == 0,
+			"no_branch_fact_requested": !info.AddressRequested && !info.HoursRequested,
 			"facts_unavailable": unavailable,
 		}) {
 		case "handoff":

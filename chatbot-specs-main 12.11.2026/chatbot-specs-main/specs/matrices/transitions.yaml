@@ -78,15 +78,22 @@ spec:
     - {action: handoff}
     consultation_scope:
     - {when: requires_human, action: handoff}
+    - {when: no_catalog_fact_requested, action: handoff}
     - {when: branch_unresolved, action: ask_branch}
     - {action: read_service_catalog}
     consultation_facts:
     - {when: service_unresolved, action: ask_service}
-    - {when: facts_unavailable, action: handoff}
+    - when: price_unavailable
+      all: [price_requested, price_missing]
+      action: handoff
+    - when: duration_unavailable
+      all: [duration_requested, duration_missing]
+      action: handoff
     - {action: answer_service_information}
     branch_information:
     - {when: special_schedule_or_access_issue, action: handoff}
-    - {when: scope_unresolved, action: clarify_intent}
+    - {when: no_matching_branches, action: clarify_intent}
+    - {when: no_branch_fact_requested, action: clarify_intent}
     - {when: facts_unavailable, action: handoff}
     - {action: answer_branch_information}
     booking_path:
