@@ -575,3 +575,16 @@ func TestFlexibleOffersFollowRankingSpec(t *testing.T) {
 		t.Fatalf("expected two earliest slots, got %+v", earliest)
 	}
 }
+
+func TestPilotVisitGroupingPreservesDistinctVisitsAndMasterAmbiguity(t *testing.T) {
+	now := time.Now()
+	result := groupPilotVisits([]BookingAppointment{
+		{VisitID: 1, StartAt: now, MasterID: 11, MasterName: "Анна", Services: []BookingService{{ID: 1}}},
+		{VisitID: 2, StartAt: now, MasterID: 11, MasterName: "Анна", Services: []BookingService{{ID: 1}}},
+		{VisitID: 1, StartAt: now, MasterID: 12, MasterName: "Ирина", Services: []BookingService{{ID: 2}}},
+		{StartAt: now}, {StartAt: now},
+	})
+	if len(result) != 4 || len(result[0].Services) != 2 || result[0].MasterName != "" || result[1].VisitID != 2 {
+		t.Fatalf("unexpected grouped history: %+v", result)
+	}
+}

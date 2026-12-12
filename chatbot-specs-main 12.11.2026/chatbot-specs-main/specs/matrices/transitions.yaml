@@ -78,6 +78,11 @@ spec:
     - {when: service_scope_missing, action: keep_handoff}
     - {when: master_scope_missing, action: keep_handoff}
     - {action: search_slots}
+    appointment_record_selection:
+    - {when: records_missing, action: handoff}
+    - {when: current_record_ambiguous, action: handoff}
+    - {when: latest_visit_ambiguous, action: handoff}
+    - {action: select_record}
     appointment_lookup_result:
     - {when: record_unresolved, action: handoff}
     - {action: answer_appointment_information}
@@ -122,6 +127,25 @@ spec:
       all: [model_suggests_clarification, date_context_resolved, no_new_date_range, no_new_branch, no_new_date, no_new_time, no_master_preference_change, no_alternative, no_secondary_intent, awaiting_slot]
       action: clarify_slot
     - {action: continue_booking}
+    date_clarification:
+    - {when: month_known, action: ask_date_days}
+    - {when: history_month_conflict, action: ask_date_month}
+    - {when: history_month_known, action: ask_date_days}
+    - {action: ask_date_month}
+    timing_resolution:
+    - when: date_ambiguous
+      all: [no_branch_date, date_needs_clarification]
+      action: clarify_date
+    - when: range_requested
+      all: [no_branch_date, date_range_present]
+      action: use_flexible_search
+    - {action: merge_timing}
+    timing_source:
+    - {when: timing_value_present, action: use_timing_value}
+    - {action: use_branch_value}
+    flexible_search_day:
+    - {when: matches_found, action: return_matches}
+    - {action: continue_search}
     after_initial_parameters:
     - when: service_request_missing
       all: [date_context_resolved, service_wording_missing, saved_service_missing, no_branch_resolution, no_saved_branch, multiple_branches]

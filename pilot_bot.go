@@ -526,7 +526,14 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 				(mode == "last_visit" && (item.Attendance != 1 || !item.StartAt.Before(today)))
 		})
 		slices.SortFunc(items, func(a, b BookingAppointment) int { return b.StartAt.Compare(a.StartAt) })
-		unresolved := len(items) == 0 || (mode == "current" && len(items) != 1)
+		if mode == "last_visit" {
+			items = groupPilotVisits(items)
+		}
+		unresolved := decide("appointment_record_selection", map[string]bool{
+			"records_missing": len(items) == 0,
+			"current_record_ambiguous": mode == "current" && len(items) > 1,
+			"latest_visit_ambiguous": mode == "last_visit" && len(items) > 1 && items[0].StartAt.Equal(items[1].StartAt),
+		}) == "handoff"
 		if mutation {
 			switch decide("appointment_mutation_result", map[string]bool{
 				"record_unresolved": unresolved,
@@ -572,9 +579,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		var value string
 		if !unresolved {
 			item := items[0]
-			if mode == "last_visit" && len(items) > 1 && item.StartAt.Equal(items[1].StartAt) {
-				unresolved = true
-			}
 			switch fact {
 			case "time", "general":
 				value = item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04")
@@ -1025,24 +1029,31 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return turn
 	}
 	d.Secondary = secondary
-	if branchChoice.Date == "" && d.DateNeedsClarification {
+	switch decide("timing_resolution", map[string]bool{
+		"no_branch_date": branchChoice.Date == "",
+		"date_needs_clarification": d.DateNeedsClarification,
+		"date_range_present": d.DateFrom != "" || d.DateTo != "",
+	}) {
+	case "clarify_date":
 		resetOffer()
 		state.Date, state.DateFrom, state.DateTo = "", "", ""
 		ask("date", pilotDateClarification(ctx, in.Message, d.Month))
 		return turn
-	}
-	if branchChoice.Date == "" && (d.DateFrom != "" || d.DateTo != "") {
+	case "use_flexible_search":
 		state.Date, state.DateFrom, state.DateTo = "", d.DateFrom, d.DateTo
 		runFlexible([]int64{state.Branch.ID}, d)
 		return turn
 	}
-	if d.Date == "" {
+	useBranch := func(hasValue bool) bool {
+		return decide("timing_source", map[string]bool{"timing_value_present": hasValue}) == "use_branch_value"
+	}
+	if useBranch(d.Date != "") {
 		d.Date = branchChoice.Date
 	}
-	if d.After == "" {
+	if useBranch(d.After != "") {
 		d.After, d.AfterExclusive = branchChoice.After, branchChoice.AfterExclusive
 	}
-	if d.Time == "" {
+	if useBranch(d.Time != "") {
 		d.Time = branchChoice.Time
 	}
 	d.Confirm = d.Confirm || branchChoice.Confirm
@@ -1187,6 +1198,28 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	draft.Times = times
 	ask("slot", "offer_slots")
 	return turn
+}
+
+// Group only rows with the same authoritative visit ID. The input is newest first.
+func groupPilotVisits(items []BookingAppointment) []BookingAppointment {
+	visits := make([]BookingAppointment, 0, len(items))
+	indices := make(map[int64]int)
+	for _, item := range items {
+		index, exists := indices[item.VisitID]
+		if item.VisitID != 0 && exists {
+			visit := &visits[index]
+			visit.Services = append(slices.Clone(visit.Services), item.Services...)
+			if visit.MasterID != item.MasterID || visit.MasterName != item.MasterName {
+				visit.MasterID, visit.MasterName = 0, ""
+			}
+			continue
+		}
+		if item.VisitID != 0 {
+			indices[item.VisitID] = len(visits)
+		}
+		visits = append(visits, item)
+	}
+	return visits
 }
 
 func pilotValidate(in pilotModelInput, d pilotDecision) error {
@@ -1740,7 +1773,7 @@ func (f pilotFlexibleInput) search(candidate pilotFlexibleBranch, state pilotSta
 		}
 		filtered := pilotFilterSlots(slots, candidate.Branch.ID, candidate.Service.ID, candidate.Master.ID, candidate.Masters, date, state.After, state.AfterExclusive, f.Now)
 		f.Event("slot-search", "ok", "branch_service_master_date_verified", started)
-		if len(filtered) > 0 {
+		if f.Decide("flexible_search_day", map[string]bool{"matches_found": len(filtered) > 0}) == "return_matches" {
 			return filtered, nil
 		}
 	}
@@ -1835,24 +1868,21 @@ func pilotMonthNumber(name string) time.Month {
 }
 
 func pilotDateClarification(ctx context.Context, message, month string) string {
-	if month != "" || pilotRussianMonths.MatchString(message) {
-		return "ask_date_days"
-	}
 	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
 	var known time.Month
+	conflict := false
 	for _, line := range history {
 		for _, match := range pilotRussianMonths.FindAllStringSubmatch(line.Text, -1) {
 			month := pilotMonthNumber(match[2])
-			if known != 0 && known != month {
-				return "ask_date_month"
-			}
+			conflict = conflict || (known != 0 && known != month)
 			known = month
 		}
 	}
-	if known != 0 {
-		return "ask_date_days"
-	}
-	return "ask_date_month"
+	return selectBookingDecision(activeSpecBundle.bookingDecisions["date_clarification"], map[string]bool{
+		"month_known": month != "" || pilotRussianMonths.MatchString(message),
+		"history_month_conflict": conflict,
+		"history_month_known": known != 0,
+	}).Action
 }
 
 func expandPilotMonth(d *pilotDecision) error {
