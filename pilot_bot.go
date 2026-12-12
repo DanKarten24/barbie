@@ -1789,17 +1789,15 @@ func resolvePilotDay(ctx context.Context, in pilotModelInput, d *pilotDecision) 
 			return ""
 		}
 	}
-	switch strings.ToLower(days[0][2]) {
-	case "после":
-		d.DateFrom = reference.AddDate(0, 0, 1).Format(time.DateOnly)
-	case "с":
-		d.DateFrom = reference.Format(time.DateOnly)
-	case "до":
-		d.DateTo = reference.AddDate(0, 0, -1).Format(time.DateOnly)
-	case "по":
-		d.DateTo = reference.Format(time.DateOnly)
+	relation := activeSpecBundle.calendar.DayRelations[strings.ToLower(days[0][2])]
+	date := reference.AddDate(0, 0, relation.OffsetDays).Format(time.DateOnly)
+	switch relation.Field {
+	case "from":
+		d.DateFrom = date
+	case "to":
+		d.DateTo = date
 	default:
-		d.Date = reference.Format(time.DateOnly)
+		d.Date = date
 	}
 	d.DateNeedsClarification = false
 	return source
@@ -1851,18 +1849,13 @@ func expandPilotMonth(d *pilotDecision) error {
 	if d.DateNeedsClarification && d.MonthPart == "" {
 		return nil
 	}
-	first, last := month, month.AddDate(0, 1, -1)
-	switch d.MonthPart {
-	case "whole":
-	case "start":
-		last = first.AddDate(0, 0, 6)
-	case "middle":
-		first, last = first.AddDate(0, 0, 9), first.AddDate(0, 0, 19)
-	case "end":
-		first = last.AddDate(0, 0, -6)
-	default:
+	part, ok := activeSpecBundle.calendar.MonthParts[d.MonthPart]
+	if !ok {
 		return fmt.Errorf("invalid booking month part")
 	}
+	days := month.AddDate(0, 1, -1).Day()
+	first := month.AddDate(0, 0, calendarDay(part.FirstDay, days)-1)
+	last := month.AddDate(0, 0, calendarDay(part.LastDay, days)-1)
 	d.DateFrom, d.DateTo = first.Format(time.DateOnly), last.Format(time.DateOnly)
 	d.DateNeedsClarification, d.Nearest = false, false
 	return nil

@@ -259,6 +259,13 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 				"\n" + strings.Join(bundle.normalizationRules[instruction], "\n") +
 				" Return only the specified structured fields. Signal ambiguity with the available missing-value or clarification fields so the orchestrator can ask."
 		}
+		if instruction == pilotBranchInstruction || instruction == pilotTimingInstruction {
+			relations, err := json.Marshal(activeSpecBundle.calendar.DayRelations)
+			if err != nil {
+				return pilotUsage{}, err
+			}
+			prompt += "\nCalendar day relations: " + string(relations)
+		}
 		return m.complete(ctx, "Нормализация", m.config.Extraction, prompt, payload, dest)
 	}
 	switch instruction {

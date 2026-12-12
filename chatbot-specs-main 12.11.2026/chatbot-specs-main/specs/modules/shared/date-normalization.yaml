@@ -12,6 +12,17 @@ metadata:
   created: '2026-06-10T00:00:00Z'
   author: prompt-engineer
 runtime_contract:
+  pilot_calendar:
+    month_parts:
+      whole: {first_day: 1, last_day: -1}
+      start: {first_day: 1, last_day: 7}
+      middle: {first_day: 10, last_day: 20}
+      end: {first_day: -7, last_day: -1}
+    day_relations:
+      "после": {field: from, offset_days: 1}
+      "с": {field: from, offset_days: 0}
+      "до": {field: to, offset_days: -1}
+      "по": {field: to, offset_days: 0}
   module_id: shared.date_normalization
   module_version: v2
   package_name: normalization

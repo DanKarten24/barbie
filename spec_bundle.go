@@ -82,7 +82,25 @@ type pilotModelLimits struct {
 
 const routerCourtesyRuleID = "router.pilot_courtesy_pattern"
 
+const pilotCalendarRuleID = "date-normalization.runtime_contract.pilot_calendar"
+
+type pilotMonthPart struct {
+	FirstDay int `yaml:"first_day"`
+	LastDay int `yaml:"last_day"`
+}
+
+type pilotDayRelation struct {
+	Field string `yaml:"field"`
+	OffsetDays int `yaml:"offset_days"`
+}
+
+type pilotCalendar struct {
+	MonthParts map[string]pilotMonthPart `yaml:"month_parts"`
+	DayRelations map[string]pilotDayRelation `yaml:"day_relations"`
+}
+
 type specBundle struct {
+	calendar pilotCalendar
 	courtesyPattern *regexp.Regexp
 	readLimits pilotReadLimits
 	modelLimits pilotModelLimits
@@ -354,6 +372,10 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if err != nil {
 		return nil, err
 	}
+	bundle.calendar, err = loadPilotCalendar(bundle.Sources["specs/modules/shared/date-normalization.yaml"])
+	if err != nil {
+		return nil, err
+	}
 	bundle.prompts, err = loadPilotPrompts(bundle.Sources)
 	if err != nil {
 		return nil, err
@@ -533,4 +555,42 @@ func loadFailureActions(source string) (map[string]string, error) {
 		return nil, errors.New("invalid advisory or draft action in " + draftFailureActionsRuleID)
 	}
 	return actions, nil
+}
+
+func loadPilotCalendar(source string) (pilotCalendar, error) {
+	var spec struct {
+		Runtime struct {
+			Calendar pilotCalendar `yaml:"pilot_calendar"`
+		} `yaml:"runtime_contract"`
+	}
+	if err := yaml.Unmarshal([]byte(source), &spec); err != nil {
+		return pilotCalendar{}, err
+	}
+	rules := spec.Runtime.Calendar
+	if len(rules.MonthParts) != 4 || len(rules.DayRelations) != 4 {
+		return pilotCalendar{}, errors.New("incomplete " + pilotCalendarRuleID)
+	}
+	for _, name := range []string{"whole", "start", "middle", "end"} {
+		part := rules.MonthParts[name]
+		for days := 28; days <= 31; days++ {
+			from, to := calendarDay(part.FirstDay, days), calendarDay(part.LastDay, days)
+			if from < 1 || to > days || from > to {
+				return pilotCalendar{}, errors.New("invalid calendar interval for " + name)
+			}
+		}
+	}
+	for _, word := range []string{"после", "с", "до", "по"} {
+		relation := rules.DayRelations[word]
+		if (relation.Field != "from" && relation.Field != "to") || relation.OffsetDays < -1 || relation.OffsetDays > 1 {
+			return pilotCalendar{}, errors.New("invalid calendar relation for " + word)
+		}
+	}
+	return rules, nil
+}
+
+func calendarDay(day, monthLength int) int {
+	if day < 0 {
+		return monthLength + day + 1
+	}
+	return day
 }
