@@ -61,7 +61,11 @@ spec:
     - {when: samosale_unavailable, action: handoff}
     - {action: handoff}
     appointment_lookup_scope:
-    - {when: unsupported_or_third_party, action: handoff}
+    - {when: records_adapter_missing, action: handoff}
+    - {when: lookup_mode_unsupported, action: handoff}
+    - {when: requested_fact_unsupported, action: handoff}
+    - {when: mutation_scope_unsupported, action: handoff}
+    - {when: target_date_invalid, action: handoff}
     - {when: identity_missing, action: ask_appointment_phone}
     - {when: branch_unresolved, action: handoff}
     - {action: lookup_appointment}
@@ -69,6 +73,11 @@ spec:
     - {when: record_unresolved, action: handoff}
     - {when: reschedule_supported, action: check_replacement_slots}
     - {action: prepare_cancel_handoff}
+    replacement_search:
+    - {when: target_in_past, action: keep_handoff}
+    - {when: service_scope_missing, action: keep_handoff}
+    - {when: master_scope_missing, action: keep_handoff}
+    - {action: search_slots}
     appointment_lookup_result:
     - {when: record_unresolved, action: handoff}
     - {action: answer_appointment_information}

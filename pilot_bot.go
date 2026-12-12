@@ -477,10 +477,12 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		records, readable := booking.(Booking)
 		switch decide("appointment_lookup_scope", map[string]bool{
-			"unsupported_or_third_party": !readable || (mode != "current" && mode != "last_visit") ||
-				!slices.Contains([]string{"time", "master", "service", "branch", "general"}, fact) ||
-				(mutation && !request.AppointmentRequest.MutationSupported) ||
-				(action == "prepare_reschedule" && !validBookingRange(request.AppointmentRequest.TargetDate, request.AppointmentRequest.TargetDate, 0)),
+			"records_adapter_missing": !readable,
+			"lookup_mode_unsupported": mode != "current" && mode != "last_visit",
+			"requested_fact_unsupported": !slices.Contains([]string{"time", "master", "service", "branch", "general"}, fact),
+			"mutation_scope_unsupported": mutation && !request.AppointmentRequest.MutationSupported,
+			"target_date_invalid": action == "prepare_reschedule" &&
+				!validBookingRange(request.AppointmentRequest.TargetDate, request.AppointmentRequest.TargetDate, 0),
 			"identity_missing": phone == "",
 			"branch_unresolved": branch.ID == 0,
 		}) {
@@ -542,7 +544,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 				handoff(d.Intent)
 				state.Handoff.Summary = fmt.Sprintf("Запрос на перенос записи в филиале %s с %s на %s. Требуется проверка оператором.",
 					modelText(branch.Name), item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04"), target)
-				if target < today.Format(time.DateOnly) || len(item.Services) != 1 || item.Services[0].ID == 0 || item.MasterID == 0 {
+				if decide("replacement_search", map[string]bool{
+					"target_in_past": target < today.Format(time.DateOnly),
+					"service_scope_missing": len(item.Services) != 1 || item.Services[0].ID == 0,
+					"master_scope_missing": item.MasterID == 0,
+				}) != "search_slots" {
 					return turn
 				}
 				dispatch("Проверяю окна для переноса", "Сохранить филиал, мастера и услугу исходной записи")

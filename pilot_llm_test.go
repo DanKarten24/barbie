@@ -334,3 +334,19 @@ func TestConsultationSpecRequiresOnlyRequestedFacts(t *testing.T) {
 		t.Fatalf("missing requested price selected %q", got)
 	}
 }
+
+func TestAppointmentPolicyChecksScopeBeforeLookup(t *testing.T) {
+	rules := activeSpecBundle.bookingDecisions["appointment_lookup_scope"]
+	facts := map[string]bool{"lookup_mode_unsupported": true, "identity_missing": true}
+	if got := selectBookingDecision(rules, facts).Action; got != "handoff" {
+		t.Fatalf("unsupported request selected %q", got)
+	}
+	facts["lookup_mode_unsupported"] = false
+	if got := selectBookingDecision(rules, facts).Action; got != "ask_appointment_phone" {
+		t.Fatalf("missing identity selected %q", got)
+	}
+	rules = activeSpecBundle.bookingDecisions["replacement_search"]
+	if got := selectBookingDecision(rules, map[string]bool{"service_scope_missing": true}).Action; got != "keep_handoff" {
+		t.Fatalf("missing service selected %q", got)
+	}
+}
