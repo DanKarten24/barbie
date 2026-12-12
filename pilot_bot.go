@@ -1532,7 +1532,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		case "clarify_slot":
 			state.Options = choices
 			ask("slot", "clarify_slot")
-			turn.Reply = f.optionsText("Уточните, пожалуйста, какой вариант вам подходит:", choices, candidates)
+			turn.Reply = f.optionsText(pilotPrompt("flexible_clarify_heading"), choices, candidates)
 			return
 		}
 	}
@@ -1564,25 +1564,36 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		clearOffer()
 		ask(activeSpecBundle.bookingSteps[action], action)
 		if action == "no_slots_in_range" {
-			turn.Reply = "В проверенном диапазоне подходящих окон нет. Посмотреть другие даты?"
+			turn.Reply = pilotPrompt("flexible_empty_range")
 		}
 		return
 	}
 
 	clearOffer()
-	// Keep the earliest option from each requested branch so that other branches
-	// are still represented when one has several earlier openings.
-	for _, slot := range slots {
-		if !slices.ContainsFunc(state.Options, func(existing BookingSlot) bool { return existing.BranchID == slot.BranchID }) {
-			state.Options = append(state.Options, slot)
-			if len(state.Options) == pilotSlotOfferLimit() {
-				break
-			}
-		}
-	}
+	ranking := activeSpecBundle.flexibleRanking
+	state.Options = selectFlexibleOfferSlots(slots, pilotSlotOfferLimit(), ranking)
+	event := f.Event("orchestrator-route", "ok", "offer_slots", time.Now())
+	event.Detail = flexibleRankingRuleID + " = " + ranking
 	state.OfferID, state.OfferAt = f.Trace, f.Now
 	ask("slot", "offer_slots")
-	turn.Reply = f.optionsText("Ближайшие доступные окна:", state.Options, candidates)
+	turn.Reply = f.optionsText(pilotPrompt("flexible_offer_heading"), state.Options, candidates)
+}
+
+func selectFlexibleOfferSlots(slots []BookingSlot, limit int, ranking string) []BookingSlot {
+	if ranking == "earliest" {
+		return slices.Clone(slots[:min(limit, len(slots))])
+	}
+	var selected []BookingSlot
+	for _, slot := range slots {
+		if slices.ContainsFunc(selected, func(existing BookingSlot) bool { return existing.BranchID == slot.BranchID }) {
+			continue
+		}
+		selected = append(selected, slot)
+		if len(selected) == limit {
+			break
+		}
+	}
+	return selected
 }
 
 func pilotOfferTTL() time.Duration {
@@ -1607,7 +1618,7 @@ func (f pilotFlexibleInput) optionsText(prefix string, slots []BookingSlot, cand
 			}
 		}
 	}
-	return strings.Join(append(lines, "Какой вариант вам подходит?"), "\n")
+	return strings.Join(append(lines, pilotPrompt("flexible_offer_question")), "\n")
 }
 
 func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBranch, bool, bool) {

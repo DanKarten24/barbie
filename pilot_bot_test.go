@@ -563,3 +563,15 @@ func TestPilotPromoAndLoyaltyRequireAuthoritativeFacts(t *testing.T) {
 		}
 	}
 }
+
+func TestFlexibleOffersFollowRankingSpec(t *testing.T) {
+	slots := []BookingSlot{{BranchID: 1}, {BranchID: 1}, {BranchID: 2}}
+	configured := selectFlexibleOfferSlots(slots, 2, activeSpecBundle.flexibleRanking)
+	if len(configured) != 2 || configured[1].BranchID != 2 {
+		t.Fatalf("expected one slot per branch, got %+v", configured)
+	}
+	earliest := selectFlexibleOfferSlots(slots, 2, "earliest")
+	if len(earliest) != 2 || earliest[1].BranchID != 1 {
+		t.Fatalf("expected two earliest slots, got %+v", earliest)
+	}
+}

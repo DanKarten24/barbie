@@ -24,6 +24,9 @@ var normalizationSpecs = map[string][]string{
 	pilotTimingInstruction:  {"master-normalization", "date-normalization"},
 }
 
+const slotOfferSpecPath = "specs/modules/shared/slot-offer-formatting.yaml"
+const flexibleRankingRuleID = "slot-offer-formatting.runtime_contract.pilot_flexible_ranking"
+
 const slotOfferLimitRuleID = "slot-offer-formatting.runtime_contract.max_offer_options"
 
 const nextQuestionRuleID = "next-best-question-builder.runtime_contract.expected_answer_for_contract.source_mapping"
@@ -100,6 +103,7 @@ type pilotCalendar struct {
 }
 
 type specBundle struct {
+	flexibleRanking string
 	calendar pilotCalendar
 	courtesyPattern *regexp.Regexp
 	readLimits pilotReadLimits
@@ -231,10 +235,15 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	var offer struct {
 		RuntimeContract struct {
 			MaxOfferOptions int `yaml:"max_offer_options"`
+			FlexibleRanking string `yaml:"pilot_flexible_ranking"`
 		} `yaml:"runtime_contract"`
 	}
-	if err := yaml.Unmarshal([]byte(bundle.Sources["specs/modules/shared/slot-offer-formatting.yaml"]), &offer); err != nil {
+	if err := yaml.Unmarshal([]byte(bundle.Sources[slotOfferSpecPath]), &offer); err != nil {
 		return nil, errors.New("invalid slot offer spec")
+	}
+	bundle.flexibleRanking = offer.RuntimeContract.FlexibleRanking
+	if bundle.flexibleRanking != "earliest_per_branch" && bundle.flexibleRanking != "earliest" {
+		return nil, errors.New("invalid " + flexibleRankingRuleID)
 	}
 	bundle.maxOfferOptions = offer.RuntimeContract.MaxOfferOptions
 	if bundle.maxOfferOptions < 1 {
@@ -396,6 +405,7 @@ func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
 	}{
 		{routerSpecPath, []string{pilotRouterInstruction, pilotBranchInstruction, pilotServiceInstruction, pilotTimingInstruction}},
 		{uxSpecPath, []string{"ux"}},
+		{slotOfferSpecPath, []string{"flexible_offer_heading", "flexible_clarify_heading", "flexible_offer_question", "flexible_empty_range"}},
 		{branchInformationSpecPath, []string{pilotBranchInformationInstruction}},
 		{consultationSpecPath, []string{pilotServiceInformationInstruction}},
 		{complaintSpecPath, []string{pilotComplaintInstruction, "complaint_context_question"}},

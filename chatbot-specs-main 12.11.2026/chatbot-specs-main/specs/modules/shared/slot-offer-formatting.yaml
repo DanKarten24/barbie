@@ -11,8 +11,18 @@ metadata:
   notes: Prevents exhaustive/best-slot claims when a bounded multi-request search has only partial coverage.
   created: '2026-06-10T00:00:00Z'
   author: prompt-engineer
+pilot_prompts:
+  flexible_offer_heading: |-
+    Ближайшие доступные окна:
+  flexible_clarify_heading: |-
+    Уточните, пожалуйста, какой вариант вам подходит:
+  flexible_offer_question: |-
+    Какой вариант вам подходит?
+  flexible_empty_range: |-
+    В проверенном диапазоне подходящих окон нет. Посмотреть другие даты?
 runtime_contract:
   max_offer_options: 3
+  pilot_flexible_ranking: earliest_per_branch
   module_id: shared.slot_offer_formatting
   module_version: v2
   package_name: booking
