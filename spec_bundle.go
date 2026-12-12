@@ -103,6 +103,7 @@ type pilotCalendar struct {
 }
 
 type specBundle struct {
+	historyOrdinals []string
 	flexibleRanking string
 	calendar pilotCalendar
 	courtesyPattern *regexp.Regexp
@@ -384,6 +385,24 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	bundle.calendar, err = loadPilotCalendar(bundle.Sources["specs/modules/shared/date-normalization.yaml"])
 	if err != nil {
 		return nil, err
+	}
+	var appointment struct {
+		Runtime struct {
+			History struct {
+				Fields struct {
+					Ordinal struct {
+						AllowedValues []string `yaml:"allowed_values"`
+					} `yaml:"ordinal"`
+				} `yaml:"fields"`
+			} `yaml:"history_query_contract"`
+		} `yaml:"runtime_contract"`
+	}
+	if err := yaml.Unmarshal([]byte(bundle.Sources[appointmentSpecPath]), &appointment); err != nil {
+		return nil, errors.New("invalid appointment history contract")
+	}
+	bundle.historyOrdinals = appointment.Runtime.History.Fields.Ordinal.AllowedValues
+	if !slices.Contains(bundle.historyOrdinals, "last") {
+		return nil, errors.New("missing last in appointment history ordinal contract")
 	}
 	bundle.prompts, err = loadPilotPrompts(bundle.Sources)
 	if err != nil {

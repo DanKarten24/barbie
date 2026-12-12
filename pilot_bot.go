@@ -61,6 +61,7 @@ type pilotAttachmentContextKey struct{}
 type pilotPhoneContextKey struct{}
 
 type pilotAppointmentRequest struct {
+	Ordinal int64
 	MutationSupported bool
 	TargetDate string
 	Mode string
@@ -467,6 +468,13 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			return turn
 		}
 		mode, fact := request.AppointmentRequest.Mode, request.AppointmentRequest.Fact
+		ordinal := request.AppointmentRequest.Ordinal
+		if ordinal == 0 {
+			ordinal = 1
+		}
+		allowedOrdinal := ordinal == 1 ||
+			(mode == "last_visit" && ((ordinal == 2 && slices.Contains(activeSpecBundle.historyOrdinals, "penultimate")) ||
+				(ordinal > 0 && slices.Contains(activeSpecBundle.historyOrdinals, "positive_integer"))))
 		var branch BookingBranch
 		for _, candidate := range branches {
 			if (len(request.BranchIDs) == 1 && request.BranchIDs[0] == candidate.ID) ||
@@ -478,7 +486,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		records, readable := booking.(Booking)
 		switch decide("appointment_lookup_scope", map[string]bool{
 			"records_adapter_missing": !readable,
-			"lookup_mode_unsupported": mode != "current" && mode != "last_visit",
+			"lookup_mode_unsupported": (mode != "current" && mode != "last_visit") || !allowedOrdinal,
 			"requested_fact_unsupported": !slices.Contains([]string{"time", "master", "service", "branch", "general"}, fact),
 			"mutation_scope_unsupported": mutation && !request.AppointmentRequest.MutationSupported,
 			"target_date_invalid": action == "prepare_reschedule" &&
@@ -529,10 +537,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if mode == "last_visit" {
 			items = groupPilotVisits(items)
 		}
+		recordIndex, ambiguous := pilotVisitOrdinal(items, ordinal)
 		unresolved := decide("appointment_record_selection", map[string]bool{
-			"records_missing": len(items) == 0,
+			"records_missing": recordIndex < 0,
 			"current_record_ambiguous": mode == "current" && len(items) > 1,
-			"latest_visit_ambiguous": mode == "last_visit" && len(items) > 1 && items[0].StartAt.Equal(items[1].StartAt),
+			"latest_visit_ambiguous": mode == "last_visit" && ambiguous,
 		}) == "handoff"
 		if mutation {
 			switch decide("appointment_mutation_result", map[string]bool{
@@ -578,7 +587,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		var value string
 		if !unresolved {
-			item := items[0]
+			item := items[recordIndex]
 			switch fact {
 			case "time", "general":
 				value = item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04")
@@ -1227,6 +1236,16 @@ func groupPilotVisits(items []BookingAppointment) []BookingAppointment {
 		visits = append(visits, item)
 	}
 	return visits
+}
+
+func pilotVisitOrdinal(items []BookingAppointment, ordinal int64) (int, bool) {
+	if ordinal < 1 || ordinal > int64(len(items)) {
+		return -1, false
+	}
+	index := int(ordinal - 1)
+	tiedWithPrevious := index > 0 && items[index].StartAt.Equal(items[index-1].StartAt)
+	tiedWithNext := index+1 < len(items) && items[index].StartAt.Equal(items[index+1].StartAt)
+	return index, tiedWithPrevious || tiedWithNext
 }
 
 func pilotValidate(in pilotModelInput, d pilotDecision) error {

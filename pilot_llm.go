@@ -284,13 +284,18 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 			Mode: "current", Fact: "general", MutationSupported: result.Supported, TargetDate: result.TargetDate,
 		}}, usage, err
 	case pilotAppointmentInstruction:
+		prompt := pilotPrompt(instruction)
+		ordinals := strings.Join(activeSpecBundle.historyOrdinals, ", ")
+		prompt += "\nReturn Ordinal as an integer, 0 when not applicable. The canonical history ordinal contract supersedes the older most-recent-only wording for the client's own completed visits. " +
+			"Supported ordinals: " + ordinals + ". For a supported ordinal use Mode=last_visit and return 1 for last, 2 for penultimate, or the requested positive number. Preserve every ownership and unsupported-scope restriction."
 		var result struct {
 			BranchIDs []int64
 			Mode, Date, Fact string
+			Ordinal int64
 		}
-		usage, err := call(&result)
+		usage, err := m.complete(ctx, "Нормализация", m.config.Extraction, prompt+pilotModelContextInstruction, payload, &result)
 		return pilotDecision{BranchIDs: result.BranchIDs, Date: result.Date,
-			AppointmentRequest: pilotAppointmentRequest{Mode: result.Mode, Fact: result.Fact}}, usage, err
+			AppointmentRequest: pilotAppointmentRequest{Mode: result.Mode, Fact: result.Fact, Ordinal: result.Ordinal}}, usage, err
 	case pilotComplaintInstruction:
 		var result pilotComplaint
 		usage, err := call(&result)

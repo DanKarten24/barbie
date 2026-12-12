@@ -588,3 +588,18 @@ func TestPilotVisitGroupingPreservesDistinctVisitsAndMasterAmbiguity(t *testing.
 		t.Fatalf("unexpected grouped history: %+v", result)
 	}
 }
+
+func TestPilotVisitOrdinalRejectsTiesAndIncompleteHistory(t *testing.T) {
+	now := time.Now()
+	items := []BookingAppointment{{StartAt: now}, {StartAt: now.Add(-time.Hour)}, {StartAt: now.Add(-2*time.Hour)}}
+	if index, tie := pilotVisitOrdinal(items, 2); index != 1 || tie {
+		t.Fatalf("unexpected second visit: index=%d tie=%v", index, tie)
+	}
+	items[2].StartAt = items[1].StartAt
+	if index, tie := pilotVisitOrdinal(items, 2); index != 1 || !tie {
+		t.Fatalf("expected ambiguity: index=%d tie=%v", index, tie)
+	}
+	if index, _ := pilotVisitOrdinal(items, 4); index != -1 {
+		t.Fatalf("accepted out-of-range ordinal: %d", index)
+	}
+}
