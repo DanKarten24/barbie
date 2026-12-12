@@ -300,3 +300,25 @@ func TestNormalizationCorrectsAnInvalidFormatOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestSpecRequiresOfferRecheckSafetyFacts(t *testing.T) {
+	source := activeSpecBundle.Sources[transitionSpecPath]
+	for _, required := range []string{"explicit_confirmation, ", "offer_fresh, "} {
+		if !strings.Contains(source, required) {
+			t.Fatalf("expected fact %q in source", required)
+		}
+		if _, err := loadBookingDecisions(strings.Replace(source, required, "", 1)); err == nil {
+			t.Fatalf("accepted removal of required fact %q", required)
+		}
+	}
+	facts := map[string]bool{"explicit_confirmation": true, "no_new_time": true,
+		"selected_slot_present": true, "offer_present": true, "awaiting_confirmation": true, "same_offer": true}
+	rules := activeSpecBundle.bookingDecisions["before_confirmation"]
+	if got := selectBookingDecision(rules, facts).Action; got != "recheck_slot" {
+		t.Fatalf("valid confirmation selected %q", got)
+	}
+	facts["same_offer"] = false
+	if got := selectBookingDecision(rules, facts).Action; got != "search_slots" {
+		t.Fatalf("superseded confirmation selected %q", got)
+	}
+}

@@ -130,14 +130,18 @@ spec:
     - {when: date_missing, action: ask_date}
     - {action: search_slots}
     before_confirmation:
-    - {when: current_offer_confirmed, action: recheck_slot}
+    - when: current_offer_confirmed
+      all: [explicit_confirmation, no_new_time, selected_slot_present, offer_present, awaiting_confirmation, same_offer]
+      action: recheck_slot
     - {action: search_slots}
     after_confirmation_recheck:
     - {when: read_failed, action: handoff}
     - {when: selected_slot_available, action: confirmed_in_test_only}
     - {action: search_new_slots}
     flexible_before_recheck:
-    - {when: selection_matches_current_offer, action: recheck_slot}
+    - when: selection_matches_current_offer
+      all: [time_requested, awaiting_selection, offer_present, offer_fresh, same_date_constraints, same_time_constraint, no_alternative, no_nearest_request]
+      action: recheck_slot
     - {action: search_slots}
     flexible_after_recheck:
     - {when: unique_selected_slot, action: ask_confirmation}

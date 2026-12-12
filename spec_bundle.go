@@ -423,6 +423,9 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 	compoundFacts := map[string][]string{
 		"service_request_missing": {"date_context_resolved", "service_wording_missing", "saved_service_missing",
 			"no_branch_resolution", "no_saved_branch", "multiple_branches"},
+		"current_offer_confirmed": {"explicit_confirmation", "no_new_time", "selected_slot_present", "offer_present", "awaiting_confirmation", "same_offer"},
+		"selection_matches_current_offer": {"time_requested", "awaiting_selection", "offer_present", "offer_fresh",
+			"same_date_constraints", "same_time_constraint", "no_alternative", "no_nearest_request"},
 		"price_only": {"price_requested", "offer_unchanged", "step_unchanged", "no_new_date",
 			"no_new_time", "no_new_time_bound", "no_confirmation"},
 	}
@@ -448,6 +451,12 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 					return nil, errors.New("invalid or duplicate fact " + fact + " in " + rule.When)
 				}
 				seenFacts[fact] = true
+			}
+			switch rule.When {
+			case "current_offer_confirmed", "selection_matches_current_offer":
+				if len(seenFacts) != len(allowedFacts) {
+					return nil, errors.New("missing required offer safety fact in " + rule.When)
+				}
 			}
 			seen[rule.When] = true
 		}
