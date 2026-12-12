@@ -69,6 +69,11 @@ spec:
     - {when: identity_missing, action: ask_appointment_phone}
     - {when: branch_unresolved, action: handoff}
     - {action: lookup_appointment}
+    cancellation_disambiguation:
+    - when: first_ambiguous_cancel
+      all: [cancel_requested, several_current_records, no_previous_cancel_question]
+      action: ask_cancel_choice
+    - {action: continue_mutation_result}
     appointment_mutation_result:
     - {when: record_unresolved, action: handoff}
     - {when: reschedule_supported, action: check_replacement_slots}

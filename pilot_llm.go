@@ -273,7 +273,18 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		var result struct{ GeneralWelcomeQuestion bool }
 		usage, err := call(&result)
 		return pilotDecision{GeneralWelcomeQuestion: result.GeneralWelcomeQuestion}, usage, err
-	case "prepare_cancel", "prepare_reschedule":
+	case "prepare_cancel":
+		var result struct {
+			BranchIDs []int64
+			Supported bool
+			Date, TargetDate, Time string
+		}
+		prompt := pilotPrompt(instruction) + "\nAlso return Time as HH:MM or empty, only for an explicitly specified existing appointment time. A reply with a date or time to an actual cancellation clarification continues the same cancellation request. Preserve ownership and scope restrictions."
+		usage, err := m.complete(ctx, "Нормализация", m.config.Extraction, prompt+pilotModelContextInstruction, payload, &result)
+		return pilotDecision{BranchIDs: result.BranchIDs, Date: result.Date, Time: result.Time, AppointmentRequest: pilotAppointmentRequest{
+			Mode: "current", Fact: "general", MutationSupported: result.Supported,
+		}}, usage, err
+	case "prepare_reschedule":
 		var result struct {
 			BranchIDs []int64
 			Supported bool
@@ -377,6 +388,9 @@ func (m polzaModel) Draft(ctx context.Context, in pilotDraftInput) (string, pilo
 	}
 	var result struct{ Text string }
 	instruction := pilotPrompt("ux")
+	if in.Action == "ask_cancel_choice" {
+		instruction += "\nFor ask_cancel_choice ask for the date and time of the existing appointment the client wants to cancel. Ask one question and do not list appointments, echo the phone, or claim that anything was cancelled."
+	}
 	if bundle := activeSpecBundle; bundle != nil {
 		instruction += "\n" + strings.Join(bundle.uxRules, "\n")
 	}

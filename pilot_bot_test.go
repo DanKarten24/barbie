@@ -23,6 +23,8 @@ func (m scriptedPilotModel) Draft(_ context.Context, in pilotDraftInput) (string
 		return "", pilotUsage{}, errors.New("provider unavailable")
 	}
 	switch in.Action {
+	case "ask_cancel_choice":
+		return "Подскажите дату и время записи, которую хотите отменить.", pilotUsage{}, nil
 	case "ask_date":
 		return "На какую дату хотите записаться?", pilotUsage{}, nil
 	case "ask_date_days":
@@ -731,6 +733,128 @@ func TestPilotHistoryUsesIdentityRuleOrder(t *testing.T) {
 				return event.Reason == test.action && event.Detail == draftBookingDecisionsRuleID+".appointment_lookup_scope · "+test.fact
 			}) {
 			t.Fatalf("unexpected YAML behavior: %+v", turn)
+		}
+	}
+}
+
+type cancellationLookupFixture struct {
+	*appointmentLookupFixture
+	items []BookingAppointment
+}
+
+func (c *cancellationLookupFixture) GetAppointments(_ context.Context, q BookingClientQuery) ([]BookingAppointment, error) {
+	c.calls++
+	if q.Phone != "79991234567" || q.BranchID != 2 {
+		return nil, errors.New("unexpected cancellation scope")
+	}
+	return slices.Clone(c.items), nil
+}
+
+func TestPilotCancellationClarifiesThenRechecks(t *testing.T) {
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	catalog := &cancellationLookupFixture{appointmentLookupFixture: &appointmentLookupFixture{}, items: []BookingAppointment{
+		{BranchID: 2, StartAt: now.Add(time.Hour)}, {BranchID: 2, StartAt: now.Add(2*time.Hour)},
+	}}
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_cancel", BranchIDs: []int64{2},
+		AppointmentRequest: pilotAppointmentRequest{Mode: "current", Fact: "general", MutationSupported: true}}}
+	ctx := context.WithValue(context.Background(), pilotPhoneContextKey{}, "79991234567")
+	first := pilotRun(ctx, catalog, model, pilotState{}, "Отмените запись", "synthetic-cancel", now, true)
+	if first.State.Step != "cancel_choice" || first.Reply == "" || catalog.calls != 1 {
+		t.Fatalf("unexpected first turn: %+v", first)
+	}
+	first.State.CancelQuestionSource = "test-inbound"
+	first.State.CancelQuestionHash = previewReplyHash(first.Reply)
+	encoded, err := json.Marshal(first.State)
+	if err != nil { t.Fatal(err) }
+	messages := []dialogMessage{{Local: "test-inbound", Text: "+79991234567"}, {Outgoing: true, Text: first.Reply}, {Text: "На 14:00"}}
+	previous, phone := previewCancellationContinuation(encoded, messages)
+	if phone != "79991234567" || previous.Step != "cancel_choice" {
+		t.Fatal("could not restore the linked cancellation clarification")
+	}
+	messages[1].Text = "Несвязанный вопрос"
+	if _, phone := previewCancellationContinuation(encoded, messages); phone != "" {
+		t.Fatal("used a phone from an unrelated reply")
+	}
+	model.decision.BranchIDs = nil
+	model.decision.Time = "14:00"
+	ctx = context.WithValue(context.Background(), pilotCancelPhoneContextKey{}, phone)
+	second := pilotRun(ctx, catalog, model, previous, "На 14:00", "synthetic-cancel-recheck", now, true)
+	if catalog.calls != 2 || second.State.Handoff == nil || !strings.Contains(second.State.Handoff.Summary, "14:00") || second.Reply != "" {
+		t.Fatalf("unexpected cancellation recheck: %+v", second)
+	}
+}
+
+func TestPilotScenariosFollowYamlEntryActions(t *testing.T) {
+	original := activeSpecBundle
+	t.Cleanup(func() { activeSpecBundle = original })
+	source := original.Sources[transitionSpecPath]
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	for _, test := range []struct {
+		intent, action string
+		decision pilotDecision
+		catalog BookingCatalog
+		wantReply string
+	}{
+		{"intent_branch_hours", "read_branch_information", pilotDecision{BranchIDs: []int64{2},
+			BranchInformation: pilotBranchInformation{AddressRequested: true}}, branchInformationFixture{}, "Арбат, 1"},
+		{"intent_consultation", "read_service_information", pilotDecision{BranchIDs: []int64{2}, ServiceID: 1,
+			Consultation: pilotConsultation{PriceRequested: true}}, branchInformationFixture{}, "2500 ₽"},
+		{"intent_complaint_postservice", "triage_complaint", pilotDecision{
+			Complaint: pilotComplaint{Severity: "standard", MissingVisitContext: true}}, pilotFixture{}, pilotPrompt("complaint_context_question")},
+		{"intent_booking_cancel", "prepare_cancel", pilotDecision{BranchIDs: []int64{2},
+			AppointmentRequest: pilotAppointmentRequest{Mode: "current", Fact: "general", MutationSupported: true}},
+			&appointmentLookupFixture{appointment: BookingAppointment{BranchID: 2, StartAt: now.Add(time.Hour)}}, "Запрос на отмену записи в филиале"},
+	} {
+		t.Run(test.intent, func(t *testing.T) {
+			ctx := context.WithValue(context.Background(), pilotPhoneContextKey{}, "79991234567")
+			test.decision.Intent = test.intent
+			model := scriptedPilotModel{decision: test.decision}
+			for _, action := range []string{test.action, "handoff"} {
+				sources := make(map[string]string, len(original.Sources))
+				for path, document := range original.Sources {
+					sources[path] = document
+				}
+				line := "    "+test.intent+": "
+				sources[transitionSpecPath] = strings.Replace(source, line+test.action, line+action, 1)
+				bundle, err := compileSpecBundle(specBundle{Sources: sources})
+				if err != nil { t.Fatal(err) }
+				activeSpecBundle = bundle
+				turn := pilotRun(ctx, test.catalog, model, pilotState{}, "Синтетический запрос", "same-trace", now, true)
+				result := turn.Reply
+				if turn.State.Handoff != nil {
+					result += turn.State.Handoff.Summary
+				}
+				if strings.Contains(result, test.wantReply) != (action == test.action) ||
+					!slices.ContainsFunc(turn.Events, func(event pilotEvent) bool {
+						return event.Reason == "draft_intent_transition" && event.Detail == draftIntentActionsRuleID+"."+test.intent+" = "+action
+					}) {
+					t.Fatalf("unexpected action %s: %+v", action, turn)
+				}
+			}
+		})
+	}
+}
+
+func TestPilotSlotOfferUsesYamlRankingOnSameInput(t *testing.T) {
+	original := activeSpecBundle
+	t.Cleanup(func() { activeSpecBundle = original })
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", BranchIDs: []int64{1, 2},
+		ServiceID: 1, Date: "2026-12-13"}}
+	for _, test := range []struct{ ranking string; count int }{{"earliest_per_branch", 2}, {"earliest", 3}} {
+		sources := make(map[string]string, len(original.Sources))
+		for path, document := range original.Sources {
+			sources[path] = document
+		}
+		sources[slotOfferSpecPath] = strings.Replace(sources[slotOfferSpecPath], "pilot_flexible_ranking: earliest_per_branch", "pilot_flexible_ranking: "+test.ranking, 1)
+		bundle, err := compileSpecBundle(specBundle{Sources: sources})
+		if err != nil { t.Fatal(err) }
+		activeSpecBundle = bundle
+		turn := pilotRun(context.Background(), pilotFixture{}, model, pilotState{}, "Есть завтра?", "same-trace", now, true)
+		if len(turn.State.Options) != test.count || !slices.ContainsFunc(turn.Events, func(event pilotEvent) bool {
+			return event.Detail == flexibleRankingRuleID+" = "+test.ranking
+		}) {
+			t.Fatalf("unexpected ranking %s: %+v", test.ranking, turn)
 		}
 	}
 }

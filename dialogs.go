@@ -439,9 +439,10 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	digest := sha256.Sum256(append([]byte("dialog-preview:"), encodedKey...))
 	id := fmt.Sprintf("%x", digest[:16])
 	var version int64
+	var stored []byte
 	err = db.QueryRowContext(ctx, `
-		SELECT version FROM pilot_conversations WHERE tenant_id=$1 AND login=$2 AND id=$3
-	`, current.ID, user.Login, id).Scan(&version)
+		SELECT version, state FROM pilot_conversations WHERE tenant_id=$1 AND login=$2 AND id=$3
+	`, current.ID, user.Login, id).Scan(&version, &stored)
 	if err != nil && err != sql.ErrNoRows {
 		page.Error = "История примеров недоступна."
 		return
@@ -451,7 +452,16 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	ctx = context.WithValue(ctx, pilotAttachmentContextKey{}, last.HasAttachments)
 	ctx = context.WithValue(ctx, pilotPhoneContextKey{}, singlePilotPhone(last.Text))
 	ctx = context.WithValue(ctx, bookingTraceKey{}, trace)
-	page.Turn = pilotRun(ctx, credentials.booking(current.ID), model, pilotState{Version: version}, modelText(last.Text), trace, time.Now(), page.Debug && user.Role == "admin")
+	state := pilotState{Version: version}
+	if previous, phone := previewCancellationContinuation(stored, messages); phone != "" {
+		state = previous
+		ctx = context.WithValue(ctx, pilotCancelPhoneContextKey{}, phone)
+	}
+	page.Turn = pilotRun(ctx, credentials.booking(current.ID), model, state, modelText(last.Text), trace, time.Now(), page.Debug && user.Role == "admin")
+	if page.Turn.State.Step == "cancel_choice" && page.Turn.Reply != "" && singlePilotPhone(last.Text) != "" {
+		page.Turn.State.CancelQuestionSource = last.Local
+		page.Turn.State.CancelQuestionHash = previewReplyHash(page.Turn.Reply)
+	}
 	if ctx.Err() != nil {
 		reported = true
 		logInterruptedTurn(db, current.ID, page.Turn, ctx.Err())
@@ -472,6 +482,24 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	if page.Turn.DraftFailed {
 		page.Error = "Модель не сформировала подходящий черновик."
 	}
+}
+
+func previewReplyHash(reply string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimSpace(reply))))
+}
+
+func previewCancellationContinuation(stored []byte, messages []dialogMessage) (pilotState, string) {
+	var state pilotState
+	if len(messages) < 3 || json.Unmarshal(stored, &state) != nil || state.Intent != "intent_booking_cancel" ||
+		state.Step != "cancel_choice" || state.CancelQuestionSource == "" || state.CancelQuestionHash == "" {
+		return pilotState{}, ""
+	}
+	source, question, answer := messages[len(messages)-3], messages[len(messages)-2], messages[len(messages)-1]
+	if source.Outgoing || !question.Outgoing || answer.Outgoing ||
+		source.Local != state.CancelQuestionSource || previewReplyHash(question.Text) != state.CancelQuestionHash {
+		return pilotState{}, ""
+	}
+	return state, singlePilotPhone(source.Text)
 }
 
 // An interrupted preview has no saved turn. Preserve diagnostics in one row,

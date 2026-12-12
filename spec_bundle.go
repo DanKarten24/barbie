@@ -481,6 +481,7 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 		"loyalty_information": {"samosale_unavailable": "handoff", "": "handoff"},
 		"appointment_lookup_scope": {"records_adapter_missing": "handoff", "lookup_mode_unsupported": "handoff",
 			"requested_fact_unsupported": "handoff", "mutation_scope_unsupported": "handoff", "target_date_invalid": "handoff", "identity_missing": "ask_appointment_phone", "branch_unresolved": "handoff", "": "lookup_appointment"},
+		"cancellation_disambiguation": {"first_ambiguous_cancel": "ask_cancel_choice", "": "continue_mutation_result"},
 		"appointment_mutation_result": {"record_unresolved": "handoff", "reschedule_supported": "check_replacement_slots", "": "prepare_cancel_handoff"},
 		"replacement_search": {"target_in_past": "keep_handoff", "service_scope_missing": "keep_handoff",
 			"master_scope_missing": "keep_handoff", "": "search_slots"},
@@ -526,6 +527,7 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 		"after_search": {"no_slots": "no_slots", "unique_selected_slot": "ask_confirmation", "multiple_selected_slots": "ask_master", "": "offer_slots"},
 	}
 	compoundFacts := map[string][]string{
+		"first_ambiguous_cancel": {"cancel_requested", "several_current_records", "no_previous_cancel_question"},
 		"price_unavailable": {"price_requested", "price_missing"},
 		"duration_unavailable": {"duration_requested", "duration_missing"},
 		"date_ambiguous": {"no_branch_date", "date_needs_clarification"},

@@ -24,6 +24,8 @@ type pilotState struct {
 	FlexibleBooking  []pilotBranchBooking `json:",omitempty"`
 	Nearest          bool                 `json:",omitempty"`
 	Branch           BookingBranch
+	CancelQuestionSource string `json:",omitempty"`
+	CancelQuestionHash string `json:",omitempty"`
 	RequestedService string `json:",omitempty"`
 	Service          BookingService
 	Master           BookingMaster
@@ -60,6 +62,7 @@ type pilotBranchInformation struct {
 
 type pilotAttachmentContextKey struct{}
 type pilotPhoneContextKey struct{}
+type pilotCancelPhoneContextKey struct{}
 
 type pilotAppointmentRequest struct {
 	ServiceFilter string
@@ -408,6 +411,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	in := pilotModelInput{Message: message, Now: now, State: previous}
 	instruction := pilotPrompt(pilotRouterInstruction)
+	if previous.Step == "cancel_choice" && previous.Intent == "intent_booking_cancel" {
+		instruction += "\nIf the latest message answers the pending cancellation question with the existing appointment date or time, preserve intent_booking_cancel. Never interpret that answer as a new booking or as authorization to write."
+	}
 	if bundle := activeSpecBundle; bundle != nil {
 		instruction += "\n" + strings.Join(bundle.outboundContextRules, "\n") + "\n" + bundle.routerExpectedAnswerRule +
 			" For an ambiguous relation under this rule, return Intent=unknown and an empty Secondary array."
@@ -498,6 +504,20 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 				break
 			}
 		}
+		if action == "prepare_cancel" && previous.Step == "cancel_choice" && request.AppointmentRequest.MutationSupported &&
+			(request.Date != "" || request.Time != "") {
+			if phone == "" {
+				phone, _ = ctx.Value(pilotCancelPhoneContextKey{}).(string)
+			}
+			if len(request.BranchIDs) == 0 {
+				for _, candidate := range branches {
+					if candidate.ID == previous.Branch.ID {
+						branch = candidate
+						break
+					}
+				}
+			}
+		}
 		records, readable := booking.(Booking)
 		switch decide("appointment_lookup_scope", map[string]bool{
 			"records_adapter_missing": !readable,
@@ -549,6 +569,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		items = slices.DeleteFunc(slices.Clone(items), func(item BookingAppointment) bool {
 			return item.BranchID != branch.ID || item.StartAt.IsZero() ||
 				(mode == "current" && !item.StartAt.After(today)) ||
+				(action == "prepare_cancel" &&
+					((request.Date != "" && item.StartAt.In(today.Location()).Format(time.DateOnly) != request.Date) ||
+						(request.Time != "" && item.StartAt.In(today.Location()).Format("15:04") != request.Time))) ||
 				(mode == "last_visit" && (item.Attendance != 1 || !item.StartAt.Before(today) ||
 					!pilotVisitMatchesFilters(item, request.AppointmentRequest)))
 		})
@@ -583,6 +606,17 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			"latest_visit_ambiguous": mode == "last_visit" && ambiguous,
 		}) == "handoff"
 		if mutation {
+			if decide("cancellation_disambiguation", map[string]bool{
+				"cancel_requested": action == "prepare_cancel",
+				"several_current_records": len(items) > 1,
+				"no_previous_cancel_question": previous.Step != "cancel_choice",
+			}) == "ask_cancel_choice" {
+				state.Branch = branch
+				state.Step, state.Pending = "cancel_choice", []string{"date", "time"}
+				draft.Action = "ask_cancel_choice"
+				return turn
+			}
+			state.CancelQuestionSource, state.CancelQuestionHash = "", ""
 			switch decide("appointment_mutation_result", map[string]bool{
 				"record_unresolved": unresolved,
 				"reschedule_supported": action == "prepare_reschedule",
