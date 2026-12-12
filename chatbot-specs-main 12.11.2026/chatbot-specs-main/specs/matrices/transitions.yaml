@@ -127,6 +127,13 @@ spec:
       all: [model_suggests_clarification, date_context_resolved, no_new_date_range, no_new_branch, no_new_date, no_new_time, no_master_preference_change, no_alternative, no_secondary_intent, awaiting_slot]
       action: clarify_slot
     - {action: continue_booking}
+    day_reference:
+    - {when: explicit_month_present, action: leave_date_unresolved}
+    - {when: ordinal_day_unresolved, action: leave_date_unresolved}
+    - {when: conflicting_history, action: leave_date_unresolved}
+    - {when: valid_history_date, action: use_history_date}
+    - {when: valid_current_month_date, action: use_current_month_date}
+    - {action: leave_date_unresolved}
     date_clarification:
     - {when: month_known, action: ask_date_days}
     - {when: history_month_conflict, action: ask_date_month}

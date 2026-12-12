@@ -1815,43 +1815,33 @@ var pilotNamedDay = regexp.MustCompile(`(?i)(^|[^\p{L}\d])([0-9]{1,2})(?:-?(?:о
 var pilotOrdinalDay = regexp.MustCompile(`(?i)(^|[^\p{L}\d])(?:(после|до|по|с)\s+)?([0-9]{1,2})(?:-?(?:ое|е|го|й)(?:\s+числ[оае])?|\s+числ[оае])([^\p{L}\d]|$)`)
 
 func resolvePilotDay(ctx context.Context, in pilotModelInput, d *pilotDecision) string {
-	if d.Month != "" || pilotRussianMonths.MatchString(in.Message) {
-		return ""
-	}
 	days := pilotOrdinalDay.FindAllStringSubmatch(in.Message, -1)
-	if len(days) != 1 {
-		return ""
+	day := 0
+	if len(days) == 1 {
+		day, _ = strconv.Atoi(days[0][3])
 	}
-	day, _ := strconv.Atoi(days[0][3])
-	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
 	var reference time.Time
-	for _, line := range history {
-		for _, match := range pilotNamedDay.FindAllStringSubmatch(line.Text, -1) {
-			namedDay, _ := strconv.Atoi(match[2])
-			if namedDay != day {
-				continue
-			}
-			month := pilotMonthNumber(match[3])
-			year := in.Now.Year()
-			if match[4] != "" {
-				year, _ = strconv.Atoi(match[4])
-			} else if month < in.Now.Month() {
-				year++
-			}
-			candidate := time.Date(year, month, day, 0, 0, 0, 0, in.Now.Location())
-			if candidate.Day() != day || (!reference.IsZero() && !reference.Equal(candidate)) {
-				return ""
-			}
-			reference = candidate
-		}
+	var conflict bool
+	if day != 0 {
+		reference, conflict = pilotHistoricalDay(ctx, in.Now, day)
 	}
-	source := "В истории указан тот же день и один месяц"
-	if reference.IsZero() {
+	current := time.Date(in.Now.Year(), in.Now.Month(), day, 0, 0, 0, 0, in.Now.Location())
+	rule := selectBookingDecision(activeSpecBundle.bookingDecisions["day_reference"], map[string]bool{
+		"explicit_month_present": d.Month != "" || pilotRussianMonths.MatchString(in.Message),
+		"ordinal_day_unresolved": day == 0,
+		"conflicting_history": conflict,
+		"valid_history_date": !reference.IsZero(),
+		"valid_current_month_date": current.Day() == day && day >= in.Now.Day(),
+	})
+	var source string
+	switch rule.Action {
+	case "use_history_date":
+		source = "В истории указан тот же день и один месяц"
+	case "use_current_month_date":
+		reference = current
 		source = "Число ещё не прошло в текущем месяце"
-		reference = time.Date(in.Now.Year(), in.Now.Month(), day, 0, 0, 0, 0, in.Now.Location())
-		if reference.Day() != day || day < in.Now.Day() {
-			return ""
-		}
+	default:
+		return ""
 	}
 	relation := activeSpecBundle.calendar.DayRelations[strings.ToLower(days[0][2])]
 	date := reference.AddDate(0, 0, relation.OffsetDays).Format(time.DateOnly)
@@ -1865,6 +1855,32 @@ func resolvePilotDay(ctx context.Context, in pilotModelInput, d *pilotDecision) 
 	}
 	d.DateNeedsClarification = false
 	return source
+}
+
+func pilotHistoricalDay(ctx context.Context, now time.Time, day int) (time.Time, bool) {
+	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
+	var reference time.Time
+	for _, line := range history {
+		for _, match := range pilotNamedDay.FindAllStringSubmatch(line.Text, -1) {
+			namedDay, _ := strconv.Atoi(match[2])
+			if namedDay != day {
+				continue
+			}
+			month := pilotMonthNumber(match[3])
+			year := now.Year()
+			if match[4] != "" {
+				year, _ = strconv.Atoi(match[4])
+			} else if month < now.Month() {
+				year++
+			}
+			candidate := time.Date(year, month, day, 0, 0, 0, 0, now.Location())
+			if candidate.Day() != day || (!reference.IsZero() && !reference.Equal(candidate)) {
+				return time.Time{}, true
+			}
+			reference = candidate
+		}
+	}
+	return reference, false
 }
 
 func pilotMonthNumber(name string) time.Month {
