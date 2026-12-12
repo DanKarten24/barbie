@@ -202,6 +202,22 @@ spec:
     - {when: unique_selected_slot, action: ask_confirmation}
     - {when: multiple_selected_slots, action: ask_master}
     - {action: offer_slots}
+    flexible_date_source:
+    - {when: exact_date_present, action: replace_with_exact_date}
+    - {when: date_range_present, action: replace_with_date_range}
+    - {when: nearest_requested, action: clear_dates}
+    - {action: retain_dates}
+    flexible_nearest_mode:
+    - {when: exact_date_present, action: disable_nearest}
+    - {when: nearest_requested, action: enable_nearest}
+    - {action: retain_nearest}
+    flexible_time_source:
+    - {when: time_constraint_present, action: replace_time_constraint}
+    - {action: retain_time_constraint}
+    flexible_saved_parameters:
+    - {when: same_saved_branch, action: use_main_state}
+    - {when: branch_snapshot_available, action: use_branch_snapshot}
+    - {action: start_without_saved_parameters}
     flexible_before_search:
     - {when: master_missing, action: master_unavailable}
     - {when: branch_missing, action: ask_branch}

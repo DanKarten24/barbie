@@ -1478,15 +1478,28 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	state := &turn.State
 	state.Branch, state.Service, state.Master = BookingBranch{}, BookingService{}, BookingMaster{}
 	state.BranchChoices, state.FlexibleBooking = nil, nil
-	state.Nearest = f.Decision.Date == "" && (f.Decision.Nearest || f.Previous.Nearest)
-	if f.Decision.Date != "" {
+	dateFacts := map[string]bool{
+		"exact_date_present": f.Decision.Date != "",
+		"date_range_present": f.Decision.DateFrom != "" || f.Decision.DateTo != "",
+		"nearest_requested": f.Decision.Nearest,
+	}
+	switch f.Decide("flexible_nearest_mode", dateFacts) {
+	case "disable_nearest":
+		state.Nearest = false
+	case "enable_nearest":
+		state.Nearest = true
+	case "retain_nearest":
+		state.Nearest = f.Previous.Nearest
+	}
+	switch f.Decide("flexible_date_source", dateFacts) {
+	case "replace_with_exact_date":
 		state.Date, state.DateFrom, state.DateTo = f.Decision.Date, "", ""
-	} else if f.Decision.DateFrom != "" || f.Decision.DateTo != "" {
+	case "replace_with_date_range":
 		state.Date, state.DateFrom, state.DateTo = "", f.Decision.DateFrom, f.Decision.DateTo
-	} else if f.Decision.Nearest {
+	case "clear_dates":
 		state.Date, state.DateFrom, state.DateTo = "", "", ""
 	}
-	if f.Decision.After != "" {
+	if f.Decide("flexible_time_source", map[string]bool{"time_constraint_present": f.Decision.After != ""}) == "replace_time_constraint" {
 		state.After, state.AfterExclusive = f.Decision.After, f.Decision.AfterExclusive
 	}
 	var candidates []pilotFlexibleBranch
@@ -1679,14 +1692,18 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 	in := f.Input
 	in.Services, in.Masters = nil, nil
 	in.Now, in.State.Branch, in.State.Service, in.State.Master = candidate.Today, branch, BookingService{}, BookingMaster{}
-	for _, previous := range f.Previous.FlexibleBooking {
-		if previous.BranchID == branch.ID {
-			in.State.Service.ID, in.State.Master.ID = previous.ServiceID, previous.MasterID
-			break
-		}
-	}
-	if f.Previous.Branch.ID == branch.ID {
+	index := slices.IndexFunc(f.Previous.FlexibleBooking, func(previous pilotBranchBooking) bool {
+		return previous.BranchID == branch.ID
+	})
+	switch f.Decide("flexible_saved_parameters", map[string]bool{
+		"same_saved_branch": f.Previous.Branch.ID == branch.ID,
+		"branch_snapshot_available": index >= 0,
+	}) {
+	case "use_main_state":
 		in.State.Service, in.State.Master = f.Previous.Service, f.Previous.Master
+	case "use_branch_snapshot":
+		previous := f.Previous.FlexibleBooking[index]
+		in.State.Service.ID, in.State.Master.ID = previous.ServiceID, previous.MasterID
 	}
 	started := time.Now()
 	f.Dispatch("Запрашиваю услуги "+f.CatalogSource, "Получить каталог филиала "+branch.Name)
@@ -1708,7 +1725,7 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 	if f.Decide("service_source", map[string]bool{"explicit_service": service.ServiceID != 0}) == "use_explicit_service" {
 		serviceID = service.ServiceID
 	}
-	index := slices.IndexFunc(services, func(service BookingService) bool { return service.ID == serviceID })
+	index = slices.IndexFunc(services, func(service BookingService) bool { return service.ID == serviceID })
 	if index < 0 {
 		return candidate, false, true
 	}

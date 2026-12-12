@@ -440,6 +440,12 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 		return nil, err
 	}
 	expected := map[string]map[string]string{
+		"flexible_date_source": {"exact_date_present": "replace_with_exact_date", "date_range_present": "replace_with_date_range",
+			"nearest_requested": "clear_dates", "": "retain_dates"},
+		"flexible_nearest_mode": {"exact_date_present": "disable_nearest", "nearest_requested": "enable_nearest", "": "retain_nearest"},
+		"flexible_time_source": {"time_constraint_present": "replace_time_constraint", "": "retain_time_constraint"},
+		"flexible_saved_parameters": {"same_saved_branch": "use_main_state", "branch_snapshot_available": "use_branch_snapshot",
+			"": "start_without_saved_parameters"},
 		"flexible_before_search": {"master_missing": "master_unavailable", "branch_missing": "ask_branch", "service_missing": "ask_service", "date_missing": "ask_date", "": "search_slots"},
 		"promo_information": {"general_welcome_question": "explain_general_welcome", "": "handoff"},
 		"loyalty_information": {"samosale_unavailable": "handoff", "": "handoff"},
