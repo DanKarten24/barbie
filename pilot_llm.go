@@ -288,14 +288,18 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		ordinals := strings.Join(activeSpecBundle.historyOrdinals, ", ")
 		prompt += "\nReturn Ordinal as an integer, 0 when not applicable. The canonical history ordinal contract supersedes the older most-recent-only wording for the client's own completed visits. " +
 			"Supported ordinals: " + ordinals + ". For a supported ordinal use Mode=last_visit and return 1 for last, 2 for penultimate, or the requested positive number. Preserve every ownership and unsupported-scope restriction."
+		prompt += "\nSupported history filters: " + strings.Join(activeSpecBundle.historyFilters, ", ") +
+			". For Mode=last_visit, also return DateFrom and DateTo (inclusive ISO dates), ServiceFilter and MasterFilter (exact client-stated names), all strings. Leave absent filters empty. Do not invent, discard, or widen a requested filter. Use Mode=unsupported if any requested filter cannot be represented, including an unresolved service group."
 		var result struct {
 			BranchIDs []int64
 			Mode, Date, Fact string
+			DateFrom, DateTo, ServiceFilter, MasterFilter string
 			Ordinal int64
 		}
 		usage, err := m.complete(ctx, "Нормализация", m.config.Extraction, prompt+pilotModelContextInstruction, payload, &result)
-		return pilotDecision{BranchIDs: result.BranchIDs, Date: result.Date,
-			AppointmentRequest: pilotAppointmentRequest{Mode: result.Mode, Fact: result.Fact, Ordinal: result.Ordinal}}, usage, err
+		return pilotDecision{BranchIDs: result.BranchIDs, Date: result.Date, DateFrom: result.DateFrom, DateTo: result.DateTo,
+			AppointmentRequest: pilotAppointmentRequest{Mode: result.Mode, Fact: result.Fact, Ordinal: result.Ordinal,
+				ServiceFilter: strings.TrimSpace(result.ServiceFilter), MasterFilter: strings.TrimSpace(result.MasterFilter)}}, usage, err
 	case pilotComplaintInstruction:
 		var result pilotComplaint
 		usage, err := call(&result)

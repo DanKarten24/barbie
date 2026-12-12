@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -601,5 +602,28 @@ func TestPilotVisitOrdinalRejectsTiesAndIncompleteHistory(t *testing.T) {
 	}
 	if index, _ := pilotVisitOrdinal(items, 4); index != -1 {
 		t.Fatalf("accepted out-of-range ordinal: %d", index)
+	}
+}
+
+func TestPilotHistoryFiltersBeforeOrdinal(t *testing.T) {
+	now := time.Now()
+	items := []BookingAppointment{
+		{StartAt: now, MasterName: "Анна", Services: []BookingService{{Name: "Стрижка"}}},
+		{StartAt: now.Add(-time.Hour), MasterName: "Анна", Services: []BookingService{{Name: "Маникюр"}}},
+		{StartAt: now.Add(-2*time.Hour), MasterName: "Ирина", Services: []BookingService{{Name: "Маникюр"}}},
+		{StartAt: now.Add(-3*time.Hour), MasterName: "Анна", Services: []BookingService{{Name: "Маникюр"}}},
+	}
+	request := pilotAppointmentRequest{Mode: "last_visit", ServiceFilter: "маникюр", MasterFilter: "Анна"}
+	items = slices.DeleteFunc(items, func(item BookingAppointment) bool { return !pilotVisitMatchesFilters(item, request) })
+	if index, tie := pilotVisitOrdinal(items, 2); index != 1 || tie || !items[index].StartAt.Equal(now.Add(-3*time.Hour)) {
+		t.Fatalf("unexpected second visit after filtering: %+v", items)
+	}
+	ranged := pilotDecision{AppointmentRequest: request, DateFrom: "2026-12-01", DateTo: "2026-12-12"}
+	if !pilotHistoryFiltersAllowed(ranged) {
+		t.Fatal("configured history filters rejected")
+	}
+	ranged.DateTo = ""
+	if pilotHistoryFiltersAllowed(ranged) {
+		t.Fatal("unbounded period accepted")
 	}
 }

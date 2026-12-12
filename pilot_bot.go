@@ -61,6 +61,8 @@ type pilotAttachmentContextKey struct{}
 type pilotPhoneContextKey struct{}
 
 type pilotAppointmentRequest struct {
+	ServiceFilter string
+	MasterFilter string
 	Ordinal int64
 	MutationSupported bool
 	TargetDate string
@@ -486,7 +488,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		records, readable := booking.(Booking)
 		switch decide("appointment_lookup_scope", map[string]bool{
 			"records_adapter_missing": !readable,
-			"lookup_mode_unsupported": (mode != "current" && mode != "last_visit") || !allowedOrdinal,
+			"lookup_mode_unsupported": (mode != "current" && mode != "last_visit") || !allowedOrdinal ||
+				!pilotHistoryFiltersAllowed(request),
 			"requested_fact_unsupported": !slices.Contains([]string{"time", "master", "service", "branch", "general"}, fact),
 			"mutation_scope_unsupported": mutation && !request.AppointmentRequest.MutationSupported,
 			"target_date_invalid": action == "prepare_reschedule" &&
@@ -511,6 +514,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		query := BookingClientQuery{BranchID: branch.ID, Phone: phone, DateFrom: from.Format(time.DateOnly), DateTo: to.Format(time.DateOnly)}
 		if request.Date != "" {
 			query.DateFrom, query.DateTo = request.Date, request.Date
+		} else if request.DateFrom != "" {
+			query.DateFrom, query.DateTo = request.DateFrom, request.DateTo
 		}
 		dispatch("Проверяю запись клиента", "Получить только записи из указанного филиала")
 		readStart := time.Now()
@@ -531,7 +536,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		items = slices.DeleteFunc(slices.Clone(items), func(item BookingAppointment) bool {
 			return item.BranchID != branch.ID || item.StartAt.IsZero() ||
 				(mode == "current" && !item.StartAt.After(today)) ||
-				(mode == "last_visit" && (item.Attendance != 1 || !item.StartAt.Before(today)))
+				(mode == "last_visit" && (item.Attendance != 1 || !item.StartAt.Before(today) ||
+					!pilotVisitMatchesFilters(item, request.AppointmentRequest)))
 		})
 		slices.SortFunc(items, func(a, b BookingAppointment) int { return b.StartAt.Compare(a.StartAt) })
 		if mode == "last_visit" {
@@ -1236,6 +1242,30 @@ func groupPilotVisits(items []BookingAppointment) []BookingAppointment {
 		visits = append(visits, item)
 	}
 	return visits
+}
+
+func pilotHistoryFiltersAllowed(request pilotDecision) bool {
+	hasRange := request.DateFrom != "" || request.DateTo != ""
+	hasNamedFilter := request.AppointmentRequest.ServiceFilter != "" || request.AppointmentRequest.MasterFilter != ""
+	if request.AppointmentRequest.Mode != "last_visit" {
+		return !hasRange && !hasNamedFilter
+	}
+	allowed := activeSpecBundle.historyFilters
+	return (request.Date == "" || slices.Contains(allowed, "date")) &&
+		(!hasRange || (request.Date == "" && slices.Contains(allowed, "date_range") &&
+			validBookingRange(request.DateFrom, request.DateTo, activeSpecBundle.readLimits.AppointmentHistoryDays+1))) &&
+		(request.AppointmentRequest.ServiceFilter == "" || slices.Contains(allowed, "service")) &&
+		(request.AppointmentRequest.MasterFilter == "" || slices.Contains(allowed, "master"))
+}
+
+func pilotVisitMatchesFilters(item BookingAppointment, request pilotAppointmentRequest) bool {
+	same := func(a, b string) bool { return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b)) }
+	if request.MasterFilter != "" && !same(item.MasterName, request.MasterFilter) {
+		return false
+	}
+	return request.ServiceFilter == "" || slices.ContainsFunc(item.Services, func(service BookingService) bool {
+		return same(service.Name, request.ServiceFilter)
+	})
 }
 
 func pilotVisitOrdinal(items []BookingAppointment, ordinal int64) (int, bool) {
