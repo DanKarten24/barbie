@@ -167,7 +167,7 @@ func TestPilotTraceStartsInOrchestratorAndClosesCourtesy(t *testing.T) {
 		t.Fatalf("unexpected courtesy trace: %+v", rows)
 	}
 	for _, message := range []string{"Спасибо, а сколько стоит?", "Спасибо, давайте в 10:00"} {
-		if pilotCourtesy.MatchString(message) {
+		if activeSpecBundle.courtesyPattern.MatchString(message) {
 			t.Fatalf("actionable message matched courtesy: %q", message)
 		}
 	}

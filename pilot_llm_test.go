@@ -73,7 +73,7 @@ func TestBookingDecisionUsesYamlCondition(t *testing.T) {
 		"no_new_date": true, "no_new_time": false, "no_new_time_bound": true, "no_confirmation": true, "date_missing": true}
 	for _, test := range []struct{ source, action string }{
 		{source, "ask_date"},
-		{strings.Replace(source, ", no_new_time,", ",", 1), "answer_price"},
+		{strings.Replace(source, ", no_new_time, no_new_time_bound", ", no_new_time_bound", 1), "answer_price"},
 	} {
 		rules, err := loadBookingDecisions(test.source)
 		if err != nil {
@@ -83,7 +83,7 @@ func TestBookingDecisionUsesYamlCondition(t *testing.T) {
 			t.Fatalf("got %q, want %q", result.Action, test.action)
 		}
 	}
-	invalid := strings.Replace(source, "no_new_time,", "unknown_fact,", 1)
+	invalid := strings.Replace(source, "no_new_time, no_new_time_bound", "unknown_fact, no_new_time_bound", 1)
 	if _, err := loadBookingDecisions(invalid); err == nil {
 		t.Fatal("unknown fact accepted")
 	}

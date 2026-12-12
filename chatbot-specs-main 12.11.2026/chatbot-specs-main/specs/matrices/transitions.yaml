@@ -89,6 +89,23 @@ spec:
     - {when: scope_unresolved, action: clarify_intent}
     - {when: facts_unavailable, action: handoff}
     - {action: answer_branch_information}
+    booking_path:
+    - {when: several_branches, action: use_flexible_search}
+    - when: nearest_for_known_branch
+      all: [branch_available, wants_nearest]
+      action: use_flexible_search
+    - when: range_for_known_branch
+      all: [branch_available, has_date_range]
+      action: use_flexible_search
+    - when: prior_flexible_scope
+      all: [branch_available, previously_flexible]
+      action: use_flexible_search
+    - {action: use_single_branch_search}
+    booking_advisory:
+    - when: ambiguous_slot_reply
+      all: [model_suggests_clarification, date_context_resolved, no_new_date_range, no_new_branch, no_new_date, no_new_time, no_master_preference_change, no_alternative, no_secondary_intent, awaiting_slot]
+      action: clarify_slot
+    - {action: continue_booking}
     after_initial_parameters:
     - when: service_request_missing
       all: [date_context_resolved, service_wording_missing, saved_service_missing, no_branch_resolution, no_saved_branch, multiple_branches]

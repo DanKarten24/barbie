@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -79,7 +80,10 @@ type pilotModelLimits struct {
 	CorrectionInstruction string `yaml:"correction_instruction"`
 }
 
+const routerCourtesyRuleID = "router.pilot_courtesy_pattern"
+
 type specBundle struct {
+	courtesyPattern *regexp.Regexp
 	readLimits pilotReadLimits
 	modelLimits pilotModelLimits
 	failureActions map[string]string
@@ -134,6 +138,7 @@ func loadSpecBundle(path string) (*specBundle, error) {
 func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	var err error
 	var router struct {
+		CourtesyPattern string `yaml:"pilot_courtesy_pattern"`
 		RuntimeContract struct {
 			Validation struct {
 				OutboundContext struct {
@@ -148,6 +153,13 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	}
 	if err := yaml.Unmarshal([]byte(bundle.Sources["specs/core/router.yaml"]), &router); err != nil {
 		return nil, errors.New("invalid Router spec")
+	}
+	if router.CourtesyPattern == "" {
+		return nil, errors.New("missing " + routerCourtesyRuleID)
+	}
+	bundle.courtesyPattern, err = regexp.Compile(router.CourtesyPattern)
+	if err != nil || bundle.courtesyPattern.MatchString("") {
+		return nil, errors.New("invalid " + routerCourtesyRuleID)
 	}
 	context := router.RuntimeContract.Validation.OutboundContext
 	if len(context.Rules) == 0 || len(context.Precedence) == 0 {
@@ -406,6 +418,9 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 		"consultation_scope": {"requires_human": "handoff", "branch_unresolved": "ask_branch", "": "read_service_catalog"},
 		"consultation_facts": {"service_unresolved": "ask_service", "facts_unavailable": "handoff", "": "answer_service_information"},
 		"branch_information": {"special_schedule_or_access_issue": "handoff", "scope_unresolved": "clarify_intent", "facts_unavailable": "handoff", "": "answer_branch_information"},
+		"booking_path": {"several_branches": "use_flexible_search", "nearest_for_known_branch": "use_flexible_search",
+			"range_for_known_branch": "use_flexible_search", "prior_flexible_scope": "use_flexible_search", "": "use_single_branch_search"},
+		"booking_advisory": {"ambiguous_slot_reply": "clarify_slot", "": "continue_booking"},
 		"after_initial_parameters": {"service_request_missing": "ask_service", "": "continue_booking"},
 		"after_branch_resolution": {"branch_changed": "reset_branch_dependents", "": "keep_parameters"},
 		"branch_question": {"branch_missing": "ask_branch", "": "read_service_catalog"},
@@ -421,6 +436,11 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 		"after_search": {"no_slots": "no_slots", "unique_selected_slot": "ask_confirmation", "multiple_selected_slots": "ask_master", "": "offer_slots"},
 	}
 	compoundFacts := map[string][]string{
+		"nearest_for_known_branch": {"branch_available", "wants_nearest"},
+		"range_for_known_branch": {"branch_available", "has_date_range"},
+		"prior_flexible_scope": {"branch_available", "previously_flexible"},
+		"ambiguous_slot_reply": {"model_suggests_clarification", "date_context_resolved", "no_new_date_range",
+			"no_new_branch", "no_new_date", "no_new_time", "no_master_preference_change", "no_alternative", "no_secondary_intent", "awaiting_slot"},
 		"service_request_missing": {"date_context_resolved", "service_wording_missing", "saved_service_missing",
 			"no_branch_resolution", "no_saved_branch", "multiple_branches"},
 		"current_offer_confirmed": {"explicit_confirmation", "no_new_time", "selected_slot_present", "offer_present", "awaiting_confirmation", "same_offer"},

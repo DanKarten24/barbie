@@ -196,8 +196,6 @@ type pilotTurn struct {
 	Payloads    []pilotPayload `json:"-"`
 }
 
-var pilotCourtesy = regexp.MustCompile(`(?i)^\s*(большое спасибо|спасибо(?: большое)?|благодарю)[\s\p{P}\p{S}\x{FE0E}\x{FE0F}\x{200D}]*$`)
-
 var pilotDraftClock = regexp.MustCompile(`\b(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\b`)
 
 func draftTimesMatch(reply string, times []string) bool {
@@ -338,9 +336,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			pilotStepForDebug(previous.Step), len(history))
 	}
 	dispatch("Вызываю Router", "Определить цель последнего сообщения")
-	if pilotCourtesy.MatchString(strings.TrimSpace(message)) {
+	if activeSpecBundle.courtesyPattern.MatchString(strings.TrimSpace(message)) {
 		turn.Intent = "no_reply"
-		addEvent("router", "ok", "courtesy_only", time.Now())
+		addEvent("router", "ok", "courtesy_only", time.Now()).Detail = routerCourtesyRuleID
 		draft.Action = "no_reply"
 		return turn
 	}
@@ -854,7 +852,18 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			}
 			addEvent("orchestrator-model", "error", "advice_unavailable", start)
 			failureAction("advice_unavailable")
-		} else if clarify && !d.DateNeedsClarification && d.DateFrom == "" && d.DateTo == "" && len(d.BranchIDs) == 0 && d.BranchID == 0 && d.Date == "" && d.Time == "" && !d.AnyMaster && !d.Alternative && len(d.Secondary) == 0 && previous.Step == "slot" {
+		} else if decide("booking_advisory", map[string]bool{
+			"model_suggests_clarification": clarify,
+			"date_context_resolved": !d.DateNeedsClarification,
+			"no_new_date_range": d.DateFrom == "" && d.DateTo == "",
+			"no_new_branch": len(d.BranchIDs) == 0 && d.BranchID == 0,
+			"no_new_date": d.Date == "",
+			"no_new_time": d.Time == "",
+			"no_master_preference_change": !d.AnyMaster,
+			"no_alternative": !d.Alternative,
+			"no_secondary_intent": len(d.Secondary) == 0,
+			"awaiting_slot": previous.Step == "slot",
+		}) == "clarify_slot" {
 			addEvent("orchestrator-model", "ok", "ambiguous_slot_reply", start)
 			draft.Action = "clarify_slot"
 			return turn
@@ -900,7 +909,13 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			addEvent("conversation-ux", "ok", draft.Action, time.Now())
 		}
 	}
-	if len(choiceIDs) > 1 || (len(choiceIDs) > 0 && (d.Nearest || state.DateFrom != "" || state.DateTo != "" || previous.DateFrom != "" || previous.DateTo != "" || previous.Nearest || len(previous.BranchChoices) > 1)) {
+	if decide("booking_path", map[string]bool{
+		"several_branches": len(choiceIDs) > 1,
+		"branch_available": len(choiceIDs) > 0,
+		"wants_nearest": d.Nearest,
+		"has_date_range": state.DateFrom != "" || state.DateTo != "" || previous.DateFrom != "" || previous.DateTo != "",
+		"previously_flexible": previous.Nearest || len(previous.BranchChoices) > 1,
+	}) == "use_flexible_search" {
 		runFlexible(choiceIDs, branchChoice)
 		return turn
 	}
