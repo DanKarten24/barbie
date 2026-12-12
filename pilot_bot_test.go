@@ -23,6 +23,8 @@ func (m scriptedPilotModel) Draft(_ context.Context, in pilotDraftInput) (string
 		return "", pilotUsage{}, errors.New("provider unavailable")
 	}
 	switch in.Action {
+	case "ask_date":
+		return "На какую дату хотите записаться?", pilotUsage{}, nil
 	case "ask_date_days":
 		return "Какие числа вам подходят?", pilotUsage{}, nil
 	case "ask_date_month":
@@ -642,5 +644,42 @@ func TestPilotHistoryGroupUsesVerifiedCategoryAndDetectsGaps(t *testing.T) {
 	items = append(items, BookingAppointment{ID: 4, Services: []BookingService{{ID: 88}}})
 	if _, resolved, complete = pilotHistoryGroupMatches(items, catalog, "ногти", ""); !resolved || complete {
 		t.Fatal("incomplete category coverage accepted")
+	}
+}
+
+func TestPilotTurnUsesPublishedRuleOrder(t *testing.T) {
+	original := activeSpecBundle
+	t.Cleanup(func() { activeSpecBundle = original })
+	source := strings.ReplaceAll(original.Sources[transitionSpecPath], "\r\n", "\n")
+	price := "    - when: price_only\n      all: [price_requested, offer_unchanged, step_unchanged, no_new_date, no_new_time, no_new_time_bound, no_confirmation]\n      action: answer_price"
+	date := "    - {when: date_missing, action: ask_date}"
+	if !strings.Contains(source, price+"\n"+date) {
+		t.Fatal("expected adjacent price and date rules")
+	}
+	state := pilotState{Intent: "intent_booking_create", Branch: BookingBranch{ID: 1}, Service: BookingService{ID: 1}, Step: "date"}
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", Secondary: []string{"intent_consultation"}}}
+	for _, test := range []struct{ source, version, action, fact string }{
+		{source, "original", "answer_price", "price_only"},
+		{strings.Replace(source, price+"\n"+date, date+"\n"+price, 1), "modified", "ask_date", "date_missing"},
+	} {
+		sources := make(map[string]string, len(original.Sources))
+		for path, document := range original.Sources {
+			sources[path] = document
+		}
+		sources[transitionSpecPath] = test.source
+		bundle, err := compileSpecBundle(specBundle{Sources: sources, SHA256: test.version})
+		if err != nil {
+			t.Fatal(err)
+		}
+		activeSpecBundle = bundle
+		turn := pilotRun(context.Background(), pilotFixture{}, model, state, "А сколько стоит?", "fixed-trace", time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC), true)
+		if turn.Reply == "" || !slices.ContainsFunc(turn.Events, func(event pilotEvent) bool {
+			return event.Component == "orchestrator-route" && event.Reason == test.action &&
+				event.Detail == draftBookingDecisionsRuleID+".before_search · "+test.fact
+		}) || !slices.ContainsFunc(turn.Events, func(event pilotEvent) bool {
+			return event.Reason == "spec_bundle_loaded" && strings.Contains(event.Detail, test.version)
+		}) {
+			t.Fatalf("missing response or selected rule %s: %+v", test.action, turn)
+		}
 	}
 }
