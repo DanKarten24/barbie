@@ -48,7 +48,6 @@ const draftBookingDecisionsRuleID = "transitions.spec.draft_only_booking_decisio
 
 type bookingDecisionRule struct {
 	ID string `yaml:"id"`
-	When string `yaml:"when"`
 	All []string `yaml:"all"`
 	Action string `yaml:"action"`
 }
@@ -437,131 +436,14 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 	if err := yaml.Unmarshal([]byte(source), &matrix); err != nil {
 		return nil, err
 	}
-	expected := map[string]map[string]string{
-		"flexible_date_source": {"exact_date_present": "replace_with_exact_date", "date_range_present": "replace_with_date_range",
-			"nearest_requested": "clear_dates", "": "retain_dates"},
-		"flexible_nearest_mode": {"exact_date_present": "disable_nearest", "nearest_requested": "enable_nearest", "": "retain_nearest"},
-		"flexible_time_source": {"time_constraint_present": "replace_time_constraint", "": "retain_time_constraint"},
-		"flexible_saved_parameters": {"same_saved_branch": "use_main_state", "branch_snapshot_available": "use_branch_snapshot",
-			"": "start_without_saved_parameters"},
-		"flexible_before_search": {"master_missing": "master_unavailable", "branch_missing": "ask_branch", "service_missing": "ask_service", "date_missing": "ask_date", "": "search_slots"},
-		"promo_information": {"general_welcome_question": "explain_general_welcome", "": "handoff"},
-		"loyalty_information": {"samosale_unavailable": "handoff", "": "handoff"},
-		"appointment_lookup_scope": {"records_adapter_missing": "handoff", "lookup_mode_unsupported": "handoff",
-			"requested_fact_unsupported": "handoff", "mutation_scope_unsupported": "handoff", "target_date_invalid": "handoff", "identity_missing": "ask_appointment_phone", "branch_unresolved": "handoff", "": "lookup_appointment"},
-		"cancellation_disambiguation": {"first_ambiguous_cancel": "ask_cancel_choice", "": "continue_mutation_result"},
-		"appointment_mutation_result": {"record_unresolved": "handoff", "reschedule_supported": "check_replacement_slots", "": "prepare_cancel_handoff"},
-		"replacement_search": {"target_in_past": "keep_handoff", "service_scope_missing": "keep_handoff",
-			"master_scope_missing": "keep_handoff", "": "search_slots"},
-		"history_group_scope": {"group_unresolved": "handoff", "category_coverage_incomplete": "handoff", "": "use_group_matches"},
-		"appointment_record_selection": {"records_missing": "handoff", "current_record_ambiguous": "handoff",
-			"latest_visit_ambiguous": "handoff", "": "select_record"},
-		"appointment_lookup_result": {"record_unresolved": "handoff", "": "answer_appointment_information"},
-		"complaint_triage": {"escalation_required": "handoff", "missing_context_safe_to_ask": "ask_complaint_context", "": "handoff"},
-		"consultation_scope": {"requires_human": "handoff", "no_catalog_fact_requested": "handoff",
-			"branch_unresolved": "ask_branch", "": "read_service_catalog"},
-		"consultation_facts": {"service_unresolved": "ask_service", "price_unavailable": "handoff",
-			"duration_unavailable": "handoff", "": "answer_service_information"},
-		"branch_information": {"special_schedule_or_access_issue": "handoff", "no_matching_branches": "clarify_intent",
-			"no_branch_fact_requested": "clarify_intent", "facts_unavailable": "handoff", "": "answer_branch_information"},
-		"booking_path": {"several_branches": "use_flexible_search", "nearest_for_known_branch": "use_flexible_search",
-			"range_for_known_branch": "use_flexible_search", "prior_flexible_scope": "use_flexible_search", "": "use_single_branch_search"},
-		"booking_advisory": {"ambiguous_slot_reply": "clarify_slot", "": "continue_booking"},
-		"day_reference": {"explicit_month_present": "leave_date_unresolved", "ordinal_day_unresolved": "leave_date_unresolved",
-			"conflicting_history": "leave_date_unresolved", "valid_history_date": "use_history_date",
-			"valid_current_month_date": "use_current_month_date", "": "leave_date_unresolved"},
-		"date_clarification": {"month_known": "ask_date_days", "history_month_conflict": "ask_date_month",
-			"history_month_known": "ask_date_days", "": "ask_date_month"},
-		"timing_resolution": {"date_ambiguous": "clarify_date", "range_requested": "use_flexible_search", "": "merge_timing"},
-		"branch_scope_source": {"explicit_branch_scope": "use_explicit_scope", "": "retain_branch_scope"},
-		"single_branch_source": {"explicit_branch": "use_explicit_branch", "saved_branch": "validate_saved_branch",
-			"only_catalog_branch": "use_catalog_branch", "": "leave_branch_unresolved"},
-		"service_source": {"explicit_service": "use_explicit_service", "": "validate_saved_service"},
-		"master_source": {"explicit_master": "use_explicit_master", "any_master": "clear_master", "": "validate_saved_master"},
-		"timing_source": {"timing_value_present": "use_timing_value", "": "use_branch_value"},
-		"flexible_search_day": {"matches_found": "return_matches", "": "continue_search"},
-		"after_branch_resolution": {"branch_changed": "reset_branch_dependents", "": "keep_parameters"},
-		"branch_question": {"branch_missing": "ask_branch", "": "read_service_catalog"},
-		"after_service_resolution": {"service_changed": "reset_service_dependents", "": "keep_parameters"},
-		"service_question": {"service_missing": "ask_service", "": "read_master_directory"},
-		"after_booking_parameter_change": {"date_changed": "clear_offer", "time_constraint_changed": "clear_offer", "master_changed": "clear_offer", "alternative_requested": "clear_offer", "": "keep_offer"},
-		"before_confirmation": {"current_offer_confirmed": "recheck_slot", "": "search_slots"},
-		"after_confirmation_recheck": {"read_failed": "handoff", "selected_slot_available": "confirmed_in_test_only", "": "search_new_slots"},
-		"flexible_before_recheck": {"selection_matches_current_offer": "recheck_slot", "": "search_slots"},
-		"flexible_after_recheck": {"unique_selected_slot": "ask_confirmation", "multiple_selected_slots": "clarify_slot", "": "search_slots"},
-		"flexible_after_search": {"no_slots_in_range": "no_slots_in_range", "no_slots": "no_slots", "": "offer_slots"},
-		"after_search": {"no_slots": "no_slots", "unique_selected_slot": "ask_confirmation", "multiple_selected_slots": "ask_master", "": "offer_slots"},
-	}
-	compoundFacts := map[string][]string{
-		"first_ambiguous_cancel": {"cancel_requested", "several_current_records", "no_previous_cancel_question"},
-		"price_unavailable": {"price_requested", "price_missing"},
-		"duration_unavailable": {"duration_requested", "duration_missing"},
-		"date_ambiguous": {"no_branch_date", "date_needs_clarification"},
-		"range_requested": {"no_branch_date", "date_range_present"},
-		"nearest_for_known_branch": {"branch_available", "wants_nearest"},
-		"range_for_known_branch": {"branch_available", "has_date_range"},
-		"prior_flexible_scope": {"branch_available", "previously_flexible"},
-		"ambiguous_slot_reply": {"model_suggests_clarification", "date_context_resolved", "no_new_date_range",
-			"no_new_branch", "no_new_date", "no_new_time", "no_master_preference_change", "no_alternative", "no_secondary_intent", "awaiting_slot"},
-		"current_offer_confirmed": {"explicit_confirmation", "no_new_time", "selected_slot_present", "offer_present", "awaiting_confirmation", "same_offer"},
-		"selection_matches_current_offer": {"time_requested", "awaiting_selection", "offer_present", "offer_fresh",
-			"same_date_constraints", "same_time_constraint", "no_alternative", "no_nearest_request"},
-	}
-	decisions, err := decodeDecisionRules(matrix.Spec.Decisions)
-	if err != nil {
-		return nil, err
-	}
-	if len(decisions) != len(expected)+len(questionCapabilities) {
-		return nil, errors.New("invalid checkpoints in " + draftBookingDecisionsRuleID)
-	}
-	for checkpoint, available := range expected {
-		rules := decisions[checkpoint]
-		seen := make(map[string]bool)
-		for index, rule := range rules {
-			if rule.ID != "" || rule.Action == "" || available[rule.When] != rule.Action || seen[rule.When] ||
-				(rule.When == "") != (index == len(rules)-1) {
-				return nil, errors.New("invalid rule in " + draftBookingDecisionsRuleID + "." + checkpoint)
-			}
-			allowedFacts := compoundFacts[rule.When]
-			if (len(allowedFacts) == 0) != (len(rule.All) == 0) {
-				return nil, errors.New("unexpected or missing all in " + draftBookingDecisionsRuleID + "." + rule.When)
-			}
-			seenFacts := make(map[string]bool)
-			for _, fact := range rule.All {
-				if !slices.Contains(allowedFacts, fact) || seenFacts[fact] {
-					return nil, errors.New("invalid or duplicate fact " + fact + " in " + rule.When)
-				}
-				seenFacts[fact] = true
-			}
-			switch rule.When {
-			case "current_offer_confirmed", "selection_matches_current_offer", "price_unavailable", "duration_unavailable":
-				if len(seenFacts) != len(allowedFacts) {
-					return nil, errors.New("missing required fact in " + rule.When)
-				}
-			}
-			seen[rule.When] = true
-		}
-		if len(seen) != len(available) {
-			return nil, errors.New("incomplete rules in " + draftBookingDecisionsRuleID + "." + checkpoint)
-		}
-	}
-	return decisions, nil
+	return decodeDecisionRules(matrix.Spec.Decisions)
 }
+
+type bookingDecider func(string, map[string]bool) string
 
 func selectBookingDecision(rules []bookingDecisionRule, facts map[string]bool) bookingDecisionRule {
 	for _, rule := range rules {
-		if len(rule.All) != 0 {
-			matches := true
-			for _, fact := range rule.All {
-				if !facts[fact] {
-					matches = false
-					break
-				}
-			}
-			if matches {
-				return rule
-			}
-		} else if rule.When == "" || facts[rule.When] {
+		if !slices.ContainsFunc(rule.All, func(fact string) bool { return !facts[fact] }) {
 			return rule
 		}
 	}

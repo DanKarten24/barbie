@@ -55,151 +55,151 @@ spec:
     draft_invalid_or_unavailable: restore_state
   draft_only_booking_decisions:
     promo_information:
-    - {when: general_welcome_question, action: explain_general_welcome}
-    - {action: handoff}
+    - {id: general_welcome_question, all: [general_welcome_question], action: explain_general_welcome}
+    - {id: fallback, action: handoff}
     loyalty_information:
-    - {when: samosale_unavailable, action: handoff}
-    - {action: handoff}
+    - {id: samosale_unavailable, all: [samosale_unavailable], action: handoff}
+    - {id: fallback, action: handoff}
     appointment_lookup_scope:
-    - {when: records_adapter_missing, action: handoff}
-    - {when: lookup_mode_unsupported, action: handoff}
-    - {when: requested_fact_unsupported, action: handoff}
-    - {when: mutation_scope_unsupported, action: handoff}
-    - {when: target_date_invalid, action: handoff}
-    - {when: identity_missing, action: ask_appointment_phone}
-    - {when: branch_unresolved, action: handoff}
-    - {action: lookup_appointment}
+    - {id: records_adapter_missing, all: [records_adapter_missing], action: handoff}
+    - {id: lookup_mode_unsupported, all: [lookup_mode_unsupported], action: handoff}
+    - {id: requested_fact_unsupported, all: [requested_fact_unsupported], action: handoff}
+    - {id: mutation_scope_unsupported, all: [mutation_scope_unsupported], action: handoff}
+    - {id: target_date_invalid, all: [target_date_invalid], action: handoff}
+    - {id: identity_missing, all: [identity_missing], action: ask_appointment_phone}
+    - {id: branch_unresolved, all: [branch_unresolved], action: handoff}
+    - {id: fallback, action: lookup_appointment}
     cancellation_disambiguation:
-    - when: first_ambiguous_cancel
+    - id: first_ambiguous_cancel
       all: [cancel_requested, several_current_records, no_previous_cancel_question]
       action: ask_cancel_choice
-    - {action: continue_mutation_result}
+    - {id: fallback, action: continue_mutation_result}
     appointment_mutation_result:
-    - {when: record_unresolved, action: handoff}
-    - {when: reschedule_supported, action: check_replacement_slots}
-    - {action: prepare_cancel_handoff}
+    - {id: record_unresolved, all: [record_unresolved], action: handoff}
+    - {id: reschedule_supported, all: [reschedule_supported], action: check_replacement_slots}
+    - {id: fallback, action: prepare_cancel_handoff}
     replacement_search:
-    - {when: target_in_past, action: keep_handoff}
-    - {when: service_scope_missing, action: keep_handoff}
-    - {when: master_scope_missing, action: keep_handoff}
-    - {action: search_slots}
+    - {id: target_in_past, all: [target_in_past], action: keep_handoff}
+    - {id: service_scope_missing, all: [service_scope_missing], action: keep_handoff}
+    - {id: master_scope_missing, all: [master_scope_missing], action: keep_handoff}
+    - {id: fallback, action: search_slots}
     history_group_scope:
-    - {when: group_unresolved, action: handoff}
-    - {when: category_coverage_incomplete, action: handoff}
-    - {action: use_group_matches}
+    - {id: group_unresolved, all: [group_unresolved], action: handoff}
+    - {id: category_coverage_incomplete, all: [category_coverage_incomplete], action: handoff}
+    - {id: fallback, action: use_group_matches}
     appointment_record_selection:
-    - {when: records_missing, action: handoff}
-    - {when: current_record_ambiguous, action: handoff}
-    - {when: latest_visit_ambiguous, action: handoff}
-    - {action: select_record}
+    - {id: records_missing, all: [records_missing], action: handoff}
+    - {id: current_record_ambiguous, all: [current_record_ambiguous], action: handoff}
+    - {id: latest_visit_ambiguous, all: [latest_visit_ambiguous], action: handoff}
+    - {id: fallback, action: select_record}
     appointment_lookup_result:
-    - {when: record_unresolved, action: handoff}
-    - {action: answer_appointment_information}
+    - {id: record_unresolved, all: [record_unresolved], action: handoff}
+    - {id: fallback, action: answer_appointment_information}
     complaint_triage:
-    - {when: escalation_required, action: handoff}
-    - {when: missing_context_safe_to_ask, action: ask_complaint_context}
-    - {action: handoff}
+    - {id: escalation_required, all: [escalation_required], action: handoff}
+    - {id: missing_context_safe_to_ask, all: [missing_context_safe_to_ask], action: ask_complaint_context}
+    - {id: fallback, action: handoff}
     consultation_scope:
-    - {when: requires_human, action: handoff}
-    - {when: no_catalog_fact_requested, action: handoff}
-    - {when: branch_unresolved, action: ask_branch}
-    - {action: read_service_catalog}
+    - {id: requires_human, all: [requires_human], action: handoff}
+    - {id: no_catalog_fact_requested, all: [no_catalog_fact_requested], action: handoff}
+    - {id: branch_unresolved, all: [branch_unresolved], action: ask_branch}
+    - {id: fallback, action: read_service_catalog}
     consultation_facts:
-    - {when: service_unresolved, action: ask_service}
-    - when: price_unavailable
+    - {id: service_unresolved, all: [service_unresolved], action: ask_service}
+    - id: price_unavailable
       all: [price_requested, price_missing]
       action: handoff
-    - when: duration_unavailable
+    - id: duration_unavailable
       all: [duration_requested, duration_missing]
       action: handoff
-    - {action: answer_service_information}
+    - {id: fallback, action: answer_service_information}
     branch_information:
-    - {when: special_schedule_or_access_issue, action: handoff}
-    - {when: no_matching_branches, action: clarify_intent}
-    - {when: no_branch_fact_requested, action: clarify_intent}
-    - {when: facts_unavailable, action: handoff}
-    - {action: answer_branch_information}
+    - {id: special_schedule_or_access_issue, all: [special_schedule_or_access_issue], action: handoff}
+    - {id: no_matching_branches, all: [no_matching_branches], action: clarify_intent}
+    - {id: no_branch_fact_requested, all: [no_branch_fact_requested], action: clarify_intent}
+    - {id: facts_unavailable, all: [facts_unavailable], action: handoff}
+    - {id: fallback, action: answer_branch_information}
     booking_path:
-    - {when: several_branches, action: use_flexible_search}
-    - when: nearest_for_known_branch
+    - {id: several_branches, all: [several_branches], action: use_flexible_search}
+    - id: nearest_for_known_branch
       all: [branch_available, wants_nearest]
       action: use_flexible_search
-    - when: range_for_known_branch
+    - id: range_for_known_branch
       all: [branch_available, has_date_range]
       action: use_flexible_search
-    - when: prior_flexible_scope
+    - id: prior_flexible_scope
       all: [branch_available, previously_flexible]
       action: use_flexible_search
-    - {action: use_single_branch_search}
+    - {id: fallback, action: use_single_branch_search}
     booking_advisory:
-    - when: ambiguous_slot_reply
+    - id: ambiguous_slot_reply
       all: [model_suggests_clarification, date_context_resolved, no_new_date_range, no_new_branch, no_new_date, no_new_time, no_master_preference_change, no_alternative, no_secondary_intent, awaiting_slot]
       action: clarify_slot
-    - {action: continue_booking}
+    - {id: fallback, action: continue_booking}
     day_reference:
-    - {when: explicit_month_present, action: leave_date_unresolved}
-    - {when: ordinal_day_unresolved, action: leave_date_unresolved}
-    - {when: conflicting_history, action: leave_date_unresolved}
-    - {when: valid_history_date, action: use_history_date}
-    - {when: valid_current_month_date, action: use_current_month_date}
-    - {action: leave_date_unresolved}
+    - {id: explicit_month_present, all: [explicit_month_present], action: leave_date_unresolved}
+    - {id: ordinal_day_unresolved, all: [ordinal_day_unresolved], action: leave_date_unresolved}
+    - {id: conflicting_history, all: [conflicting_history], action: leave_date_unresolved}
+    - {id: valid_history_date, all: [valid_history_date], action: use_history_date}
+    - {id: valid_current_month_date, all: [valid_current_month_date], action: use_current_month_date}
+    - {id: fallback, action: leave_date_unresolved}
     date_clarification:
-    - {when: month_known, action: ask_date_days}
-    - {when: history_month_conflict, action: ask_date_month}
-    - {when: history_month_known, action: ask_date_days}
-    - {action: ask_date_month}
+    - {id: month_known, all: [month_known], action: ask_date_days}
+    - {id: history_month_conflict, all: [history_month_conflict], action: ask_date_month}
+    - {id: history_month_known, all: [history_month_known], action: ask_date_days}
+    - {id: fallback, action: ask_date_month}
     timing_resolution:
-    - when: date_ambiguous
+    - id: date_ambiguous
       all: [no_branch_date, date_needs_clarification]
       action: clarify_date
-    - when: range_requested
+    - id: range_requested
       all: [no_branch_date, date_range_present]
       action: use_flexible_search
-    - {action: merge_timing}
+    - {id: fallback, action: merge_timing}
     branch_scope_source:
-    - {when: explicit_branch_scope, action: use_explicit_scope}
-    - {action: retain_branch_scope}
+    - {id: explicit_branch_scope, all: [explicit_branch_scope], action: use_explicit_scope}
+    - {id: fallback, action: retain_branch_scope}
     single_branch_source:
-    - {when: explicit_branch, action: use_explicit_branch}
-    - {when: saved_branch, action: validate_saved_branch}
-    - {when: only_catalog_branch, action: use_catalog_branch}
-    - {action: leave_branch_unresolved}
+    - {id: explicit_branch, all: [explicit_branch], action: use_explicit_branch}
+    - {id: saved_branch, all: [saved_branch], action: validate_saved_branch}
+    - {id: only_catalog_branch, all: [only_catalog_branch], action: use_catalog_branch}
+    - {id: fallback, action: leave_branch_unresolved}
     service_source:
-    - {when: explicit_service, action: use_explicit_service}
-    - {action: validate_saved_service}
+    - {id: explicit_service, all: [explicit_service], action: use_explicit_service}
+    - {id: fallback, action: validate_saved_service}
     master_source:
-    - {when: explicit_master, action: use_explicit_master}
-    - {when: any_master, action: clear_master}
-    - {action: validate_saved_master}
+    - {id: explicit_master, all: [explicit_master], action: use_explicit_master}
+    - {id: any_master, all: [any_master], action: clear_master}
+    - {id: fallback, action: validate_saved_master}
     timing_source:
-    - {when: timing_value_present, action: use_timing_value}
-    - {action: use_branch_value}
+    - {id: timing_value_present, all: [timing_value_present], action: use_timing_value}
+    - {id: fallback, action: use_branch_value}
     flexible_search_day:
-    - {when: matches_found, action: return_matches}
-    - {action: continue_search}
+    - {id: matches_found, all: [matches_found], action: return_matches}
+    - {id: fallback, action: continue_search}
     after_initial_parameters:
     - id: service_request_missing
       all: [date_context_resolved, service_wording_missing, saved_service_missing, no_branch_resolution, no_saved_branch, multiple_branches]
       action: ask_service
     - {id: continue_initial, action: continue_booking}
     after_branch_resolution:
-    - {when: branch_changed, action: reset_branch_dependents}
-    - {action: keep_parameters}
+    - {id: branch_changed, all: [branch_changed], action: reset_branch_dependents}
+    - {id: fallback, action: keep_parameters}
     branch_question:
-    - {when: branch_missing, action: ask_branch}
-    - {action: read_service_catalog}
+    - {id: branch_missing, all: [branch_missing], action: ask_branch}
+    - {id: fallback, action: read_service_catalog}
     after_service_resolution:
-    - {when: service_changed, action: reset_service_dependents}
-    - {action: keep_parameters}
+    - {id: service_changed, all: [service_changed], action: reset_service_dependents}
+    - {id: fallback, action: keep_parameters}
     service_question:
-    - {when: service_missing, action: ask_service}
-    - {action: read_master_directory}
+    - {id: service_missing, all: [service_missing], action: ask_service}
+    - {id: fallback, action: read_master_directory}
     after_booking_parameter_change:
-    - {when: date_changed, action: clear_offer}
-    - {when: time_constraint_changed, action: clear_offer}
-    - {when: master_changed, action: clear_offer}
-    - {when: alternative_requested, action: clear_offer}
-    - {action: keep_offer}
+    - {id: date_changed, all: [date_changed], action: clear_offer}
+    - {id: time_constraint_changed, all: [time_constraint_changed], action: clear_offer}
+    - {id: master_changed, all: [master_changed], action: clear_offer}
+    - {id: alternative_requested, all: [alternative_requested], action: clear_offer}
+    - {id: fallback, action: keep_offer}
     before_search:
     - id: price_only
       all: [price_requested, offer_unchanged, step_unchanged, no_new_date, no_new_time, no_new_time_bound, no_confirmation]
@@ -207,54 +207,54 @@ spec:
     - {id: date_missing, all: [date_missing], action: ask_date}
     - {id: search, action: search_slots}
     after_search:
-    - {when: no_slots, action: no_slots}
-    - {when: unique_selected_slot, action: ask_confirmation}
-    - {when: multiple_selected_slots, action: ask_master}
-    - {action: offer_slots}
+    - {id: no_slots, all: [no_slots], action: no_slots}
+    - {id: unique_selected_slot, all: [unique_selected_slot], action: ask_confirmation}
+    - {id: multiple_selected_slots, all: [multiple_selected_slots], action: ask_master}
+    - {id: fallback, action: offer_slots}
     flexible_date_source:
-    - {when: exact_date_present, action: replace_with_exact_date}
-    - {when: date_range_present, action: replace_with_date_range}
-    - {when: nearest_requested, action: clear_dates}
-    - {action: retain_dates}
+    - {id: exact_date_present, all: [exact_date_present], action: replace_with_exact_date}
+    - {id: date_range_present, all: [date_range_present], action: replace_with_date_range}
+    - {id: nearest_requested, all: [nearest_requested], action: clear_dates}
+    - {id: fallback, action: retain_dates}
     flexible_nearest_mode:
-    - {when: exact_date_present, action: disable_nearest}
-    - {when: nearest_requested, action: enable_nearest}
-    - {action: retain_nearest}
+    - {id: exact_date_present, all: [exact_date_present], action: disable_nearest}
+    - {id: nearest_requested, all: [nearest_requested], action: enable_nearest}
+    - {id: fallback, action: retain_nearest}
     flexible_time_source:
-    - {when: time_constraint_present, action: replace_time_constraint}
-    - {action: retain_time_constraint}
+    - {id: time_constraint_present, all: [time_constraint_present], action: replace_time_constraint}
+    - {id: fallback, action: retain_time_constraint}
     flexible_saved_parameters:
-    - {when: same_saved_branch, action: use_main_state}
-    - {when: branch_snapshot_available, action: use_branch_snapshot}
-    - {action: start_without_saved_parameters}
+    - {id: same_saved_branch, all: [same_saved_branch], action: use_main_state}
+    - {id: branch_snapshot_available, all: [branch_snapshot_available], action: use_branch_snapshot}
+    - {id: fallback, action: start_without_saved_parameters}
     flexible_before_search:
-    - {when: master_missing, action: master_unavailable}
-    - {when: branch_missing, action: ask_branch}
-    - {when: service_missing, action: ask_service}
-    - {when: date_missing, action: ask_date}
-    - {action: search_slots}
+    - {id: master_missing, all: [master_missing], action: master_unavailable}
+    - {id: branch_missing, all: [branch_missing], action: ask_branch}
+    - {id: service_missing, all: [service_missing], action: ask_service}
+    - {id: date_missing, all: [date_missing], action: ask_date}
+    - {id: fallback, action: search_slots}
     before_confirmation:
-    - when: current_offer_confirmed
+    - id: current_offer_confirmed
       all: [explicit_confirmation, no_new_time, selected_slot_present, offer_present, awaiting_confirmation, same_offer]
       action: recheck_slot
-    - {action: search_slots}
+    - {id: fallback, action: search_slots}
     after_confirmation_recheck:
-    - {when: read_failed, action: handoff}
-    - {when: selected_slot_available, action: confirmed_in_test_only}
-    - {action: search_new_slots}
+    - {id: read_failed, all: [read_failed], action: handoff}
+    - {id: selected_slot_available, all: [selected_slot_available], action: confirmed_in_test_only}
+    - {id: fallback, action: search_new_slots}
     flexible_before_recheck:
-    - when: selection_matches_current_offer
+    - id: selection_matches_current_offer
       all: [time_requested, awaiting_selection, offer_present, offer_fresh, same_date_constraints, same_time_constraint, no_alternative, no_nearest_request]
       action: recheck_slot
-    - {action: search_slots}
+    - {id: fallback, action: search_slots}
     flexible_after_recheck:
-    - {when: unique_selected_slot, action: ask_confirmation}
-    - {when: multiple_selected_slots, action: clarify_slot}
-    - {action: search_slots}
+    - {id: unique_selected_slot, all: [unique_selected_slot], action: ask_confirmation}
+    - {id: multiple_selected_slots, all: [multiple_selected_slots], action: clarify_slot}
+    - {id: fallback, action: search_slots}
     flexible_after_search:
-    - {when: no_slots_in_range, action: no_slots_in_range}
-    - {when: no_slots, action: no_slots}
-    - {action: offer_slots}
+    - {id: no_slots_in_range, all: [no_slots_in_range], action: no_slots_in_range}
+    - {id: no_slots, all: [no_slots], action: no_slots}
+    - {id: fallback, action: offer_slots}
   draft_only_booking_steps:
     ask_branch: branch
     ask_service: service

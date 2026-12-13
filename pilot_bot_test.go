@@ -311,7 +311,9 @@ func TestPilotResolvesOrdinalFromContextOrCurrentMonth(t *testing.T) {
 		t.Run(tc.message, func(t *testing.T) {
 			ctx := context.WithValue(context.Background(), dialogPreviewContextKey{}, tc.history)
 			result := pilotDecision{DateNeedsClarification: true}
-			resolvePilotDay(ctx, pilotModelInput{Now: now, Message: tc.message}, &result)
+			resolvePilotDay(ctx, pilotModelInput{Now: now, Message: tc.message}, &result, func(point string, facts map[string]bool) string {
+				return selectBookingDecision(activeSpecBundle.bookingDecisions[point], facts).Action
+			})
 			if result.DateNeedsClarification != tc.unresolved || result.Date != tc.date ||
 				result.DateFrom != tc.from || result.DateTo != tc.to {
 				t.Fatalf("unexpected normalization: %+v", result)
@@ -706,8 +708,8 @@ func TestPilotHistoryUsesIdentityRuleOrder(t *testing.T) {
 	original := activeSpecBundle
 	t.Cleanup(func() { activeSpecBundle = original })
 	source := strings.ReplaceAll(original.Sources[transitionSpecPath], "\r\n", "\n")
-	phone := "    - {when: identity_missing, action: ask_appointment_phone}"
-	branch := "    - {when: branch_unresolved, action: handoff}"
+	phone := "    - {id: identity_missing, all: [identity_missing], action: ask_appointment_phone}"
+	branch := "    - {id: branch_unresolved, all: [branch_unresolved], action: handoff}"
 	if !strings.Contains(source, phone+"\n"+branch) {
 		t.Fatal("expected adjacent history rules")
 	}

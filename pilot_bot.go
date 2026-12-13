@@ -350,6 +350,12 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		draft.Action = "no_reply"
 		return turn
 	}
+	decide := func(checkpoint string, facts map[string]bool) string {
+		rule := selectBookingDecision(activeSpecBundle.bookingDecisions[checkpoint], facts)
+		event := addEvent("orchestrator-route", "ok", rule.Action, time.Now())
+		event.Detail = draftBookingDecisionsRuleID + "." + checkpoint + " · " + rule.ID
+		return rule.Action
+	}
 	route := func(in pilotModelInput, instruction, component, stage string) (pilotDecision, error) {
 		modelCtx, cancel := context.WithTimeout(ctx, time.Duration(activeSpecBundle.modelLimits.TurnComponentTimeoutSeconds)*time.Second)
 		defer cancel()
@@ -378,7 +384,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 				failureCode = "invalid_calendar_period"
 			}
 			if err == nil && d.DateNeedsClarification {
-				dateSource = resolvePilotDay(ctx, in, &d)
+				dateSource = resolvePilotDay(ctx, in, &d, decide)
 			}
 		}
 		if err == nil {
@@ -424,16 +430,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	if err != nil {
 		fail("routing_unavailable")
 		return turn
-	}
-	decide := func(checkpoint string, facts map[string]bool) string {
-		rule := selectBookingDecision(activeSpecBundle.bookingDecisions[checkpoint], facts)
-		event := addEvent("orchestrator-route", "ok", rule.Action, time.Now())
-		id := rule.ID
-		if id == "" {
-			id = rule.When
-		}
-		event.Detail = draftBookingDecisionsRuleID + "." + checkpoint + " · " + id
-		return rule.Action
 	}
 	turn.Intent = d.Intent
 	secondary := d.Secondary
@@ -952,7 +948,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			}
 			addEvent("orchestrator-model", "error", "advice_unavailable", start)
 			failureAction("advice_unavailable")
-		} else if decide("booking_advisory", map[string]bool{
+		} else if advice := decide("booking_advisory", map[string]bool{
 			"model_suggests_clarification": clarify,
 			"date_context_resolved": !d.DateNeedsClarification,
 			"no_new_date_range": d.DateFrom == "" && d.DateTo == "",
@@ -963,7 +959,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			"no_alternative": !d.Alternative,
 			"no_secondary_intent": len(d.Secondary) == 0,
 			"awaiting_slot": previous.Step == "slot",
-		}) == "clarify_slot" {
+		}); advice == "handoff" {
+			handoff(state.Intent)
+			return turn
+		} else if advice == "clarify_slot" {
 			addEvent("orchestrator-model", "ok", "ambiguous_slot_reply", start)
 			draft.Action = "clarify_slot"
 			return turn
@@ -981,7 +980,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		state.Date, state.DateFrom, state.DateTo, state.Nearest = "", "", "", false
 		state.Options, state.Selected, state.OfferID, state.ConfirmedOfferID, state.OfferAt = nil, nil, "", "", time.Time{}
 		state.Step, state.Pending = "date", []string{"date"}
-		draft.Action = pilotDateClarification(ctx, in.Message, d.Month)
+		draft.Action = pilotDateClarification(ctx, in.Message, d.Month, decide)
 		return turn
 	}
 	if d.DateFrom != "" || d.DateTo != "" {
@@ -1003,7 +1002,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	runFlexible := func(choiceIDs []int64, choice pilotDecision) {
 		flex := pilotFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: choice,
-			Previous: previous, Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: route, Fail: fail, Decide: decide, CatalogSource: catalogSource}
+			Previous: previous, Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: route, Fail: fail, Handoff: handoff, Decide: decide, CatalogSource: catalogSource}
 		flex.run(&turn, &draft)
 		if turn.Reply != "" {
 			addEvent("conversation-ux", "ok", draft.Action, time.Now())
@@ -1066,7 +1065,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		state.Service, state.Master = BookingService{}, BookingMaster{}
 		resetOffer()
 	}
-	if decide("branch_question", map[string]bool{"branch_missing": state.Branch.ID == 0}) == "ask_branch" {
+	switch decide("branch_question", map[string]bool{"branch_missing": state.Branch.ID == 0}) {
+	case "handoff":
+		handoff(state.Intent)
+		return turn
+	case "ask_branch":
 		ask("branch", "ask_branch")
 		return turn
 	}
@@ -1100,7 +1103,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		state.Master = BookingMaster{}
 		resetOffer()
 	}
-	if decide("service_question", map[string]bool{"service_missing": state.Service.ID == 0}) == "ask_service" {
+	switch decide("service_question", map[string]bool{"service_missing": state.Service.ID == 0}) {
+	case "handoff":
+		handoff(state.Intent)
+		return turn
+	case "ask_service":
 		ask("service", "ask_service")
 		return turn
 	}
@@ -1130,7 +1137,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	case "clarify_date":
 		resetOffer()
 		state.Date, state.DateFrom, state.DateTo = "", "", ""
-		ask("date", pilotDateClarification(ctx, in.Message, d.Month))
+		ask("date", pilotDateClarification(ctx, in.Message, d.Month, decide))
 		return turn
 	case "use_flexible_search":
 		state.Date, state.DateFrom, state.DateTo = "", d.DateFrom, d.DateTo
@@ -1263,6 +1270,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		"unique_selected_slot": len(selected) == 1,
 		"multiple_selected_slots": len(selected) > 1,
 	}) {
+	case "handoff":
+		resetOffer()
+		handoff(state.Intent)
+		return turn
 	case "no_slots":
 		resetOffer()
 		ask("date", "no_slots")
@@ -1644,8 +1655,9 @@ type pilotFlexibleInput struct {
 	Event         func(string, string, string, time.Time) *pilotEvent
 	Normalize     func(pilotModelInput, string, string, string) (pilotDecision, error)
 	Fail func(string)
+	Handoff func(string)
 	CatalogSource string
-	Decide func(string, map[string]bool) string
+	Decide bookingDecider
 }
 
 type pilotFlexibleBranch struct {
@@ -1716,6 +1728,10 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		"date_missing": state.Date == "" && state.DateFrom == "" && state.DateTo == "" && !state.Nearest,
 	}); action != "search_slots" {
 		clearOffer()
+		if action == "handoff" {
+			f.Handoff(state.Intent)
+			return
+		}
 		ask(activeSpecBundle.bookingSteps[action], action)
 		return
 	}
@@ -1756,6 +1772,10 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 			"unique_selected_slot": len(choices) == 1,
 			"multiple_selected_slots": len(choices) > 1,
 		}) {
+		case "handoff":
+			clearOffer()
+			f.Handoff(state.Intent)
+			return
 		case "ask_confirmation":
 			selected := choices[0]
 			for _, candidate := range candidates {
@@ -1807,6 +1827,10 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		"no_slots": len(slots) == 0,
 	}); action != "offer_slots" {
 		clearOffer()
+		if action == "handoff" {
+			f.Handoff(state.Intent)
+			return
+		}
 		ask(activeSpecBundle.bookingSteps[action], action)
 		if action == "no_slots_in_range" {
 			turn.Reply = pilotPrompt("flexible_empty_range")
@@ -2013,7 +2037,7 @@ var pilotRussianMonths = regexp.MustCompile(`(?i)(^|[^\p{L}])(` + pilotRussianMo
 var pilotNamedDay = regexp.MustCompile(`(?i)(^|[^\p{L}\d])([0-9]{1,2})(?:-?(?:ое|е|го|й))?\s+(` + pilotRussianMonthNames + `)(?:\s+([0-9]{4})(?:\s+года)?)?([^\p{L}]|$)`)
 var pilotOrdinalDay = regexp.MustCompile(`(?i)(^|[^\p{L}\d])(?:(после|до|по|с)\s+)?([0-9]{1,2})(?:-?(?:ое|е|го|й)(?:\s+числ[оае])?|\s+числ[оае])([^\p{L}\d]|$)`)
 
-func resolvePilotDay(ctx context.Context, in pilotModelInput, d *pilotDecision) string {
+func resolvePilotDay(ctx context.Context, in pilotModelInput, d *pilotDecision, decide bookingDecider) string {
 	days := pilotOrdinalDay.FindAllStringSubmatch(in.Message, -1)
 	day := 0
 	if len(days) == 1 {
@@ -2025,7 +2049,7 @@ func resolvePilotDay(ctx context.Context, in pilotModelInput, d *pilotDecision) 
 		reference, conflict = pilotHistoricalDay(ctx, in.Now, day)
 	}
 	current := time.Date(in.Now.Year(), in.Now.Month(), day, 0, 0, 0, 0, in.Now.Location())
-	rule := selectBookingDecision(activeSpecBundle.bookingDecisions["day_reference"], map[string]bool{
+	action := decide("day_reference", map[string]bool{
 		"explicit_month_present": d.Month != "" || pilotRussianMonths.MatchString(in.Message),
 		"ordinal_day_unresolved": day == 0,
 		"conflicting_history": conflict,
@@ -2033,7 +2057,7 @@ func resolvePilotDay(ctx context.Context, in pilotModelInput, d *pilotDecision) 
 		"valid_current_month_date": current.Day() == day && day >= in.Now.Day(),
 	})
 	var source string
-	switch rule.Action {
+	switch action {
 	case "use_history_date":
 		source = "В истории указан тот же день и один месяц"
 	case "use_current_month_date":
@@ -2092,7 +2116,7 @@ func pilotMonthNumber(name string) time.Month {
 	return 0
 }
 
-func pilotDateClarification(ctx context.Context, message, month string) string {
+func pilotDateClarification(ctx context.Context, message, month string, decide bookingDecider) string {
 	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
 	var known time.Month
 	conflict := false
@@ -2103,11 +2127,11 @@ func pilotDateClarification(ctx context.Context, message, month string) string {
 			known = month
 		}
 	}
-	return selectBookingDecision(activeSpecBundle.bookingDecisions["date_clarification"], map[string]bool{
+	return decide("date_clarification", map[string]bool{
 		"month_known": month != "" || pilotRussianMonths.MatchString(message),
 		"history_month_conflict": conflict,
 		"history_month_known": known != 0,
-	}).Action
+	})
 }
 
 func expandPilotMonth(d *pilotDecision) error {
