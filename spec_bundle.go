@@ -18,12 +18,6 @@ const routerExpectedAnswerRuleID = "router.runtime_contract.validation.message_r
 
 const uxSpecRuleID = "conversation-ux-layer-spec.prompt_behavior"
 
-var normalizationSpecs = map[string][]string{
-	pilotBranchInstruction:  {"branch-normalization", "date-normalization"},
-	pilotServiceInstruction: {"service-normalization"},
-	pilotTimingInstruction:  {"master-normalization", "date-normalization"},
-}
-
 const slotOfferSpecPath = "specs/modules/shared/slot-offer-formatting.yaml"
 const flexibleRankingRuleID = "slot-offer-formatting.runtime_contract.pilot_flexible_ranking"
 
@@ -34,12 +28,6 @@ const nextQuestionRuleID = "next-best-question-builder.runtime_contract.expected
 const draftIntentActionsRuleID = "transitions.spec.draft_only_intent_actions"
 
 const draftBookingStepsRuleID = "transitions.spec.draft_only_booking_steps"
-
-var pilotBookingActions = []string{
-	"ask_branch", "ask_service", "ask_date", "ask_date_month", "ask_date_days",
-	"ask_master", "master_unavailable", "no_slots", "no_slots_in_range",
-	"offer_slots", "ask_confirmation", "clarify_slot", "confirmed_in_test_only",
-}
 
 const draftOfferTTLRuleID = "transitions.spec.draft_only_offer_ttl_minutes"
 
@@ -59,6 +47,7 @@ const transitionSpecPath = "specs/matrices/transitions.yaml"
 const draftBookingDecisionsRuleID = "transitions.spec.draft_only_booking_decisions"
 
 type bookingDecisionRule struct {
+	ID string `yaml:"id"`
 	When string `yaml:"when"`
 	All []string `yaml:"all"`
 	Action string `yaml:"action"`
@@ -121,6 +110,7 @@ type specBundle struct {
 	intentActions      map[string]string
 	expectedAnswerByMissing map[string]string
 	maxOfferOptions int
+	normalizationSpecs map[string][]string
 	normalizationRules map[string][]string
 	uxRules                  []string
 	routerExpectedAnswerRule string
@@ -161,6 +151,9 @@ func loadSpecBundle(path string) (*specBundle, error) {
 }
 
 func compileSpecBundle(bundle specBundle) (*specBundle, error) {
+	if err := validateRuntimeSources(bundle.Sources); err != nil {
+		return nil, err
+	}
 	var err error
 	var router struct {
 		CourtesyPattern string `yaml:"pilot_courtesy_pattern"`
@@ -216,25 +209,6 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	bundle.uxRules = append(bundle.uxRules, "Preferred response order:")
 	bundle.uxRules = append(bundle.uxRules, behavior.ResponseShape.PreferredOrder...)
 	bundle.uxRules = append(bundle.uxRules, behavior.ResponseShape.Rules...)
-	bundle.normalizationRules = make(map[string][]string, len(normalizationSpecs))
-	for stage, modules := range normalizationSpecs {
-		for _, module := range modules {
-			var spec struct {
-				PromptBehavior struct {
-					Rules []string `yaml:"rules"`
-				} `yaml:"prompt_behavior"`
-			}
-			path := "specs/modules/shared/" + module + ".yaml"
-			if err := yaml.Unmarshal([]byte(bundle.Sources[path]), &spec); err != nil || len(spec.PromptBehavior.Rules) == 0 {
-				return nil, errors.New("invalid or missing prompt_behavior.rules in " + path)
-			}
-			for _, rule := range spec.PromptBehavior.Rules {
-				if !slices.Contains(bundle.normalizationRules[stage], rule) {
-					bundle.normalizationRules[stage] = append(bundle.normalizationRules[stage], rule)
-				}
-			}
-		}
-	}
 	var offer struct {
 		RuntimeContract struct {
 			MaxOfferOptions int `yaml:"max_offer_options"`
@@ -367,16 +341,6 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 		return nil, errors.New("invalid " + draftOfferTTLRuleID + ": expected 1 to 30 minutes")
 	}
 	bundle.bookingSteps = transitions.Spec.Steps
-	if len(bundle.bookingSteps) != len(pilotBookingActions) {
-		return nil, errors.New("incomplete or unknown actions in " + draftBookingStepsRuleID)
-	}
-	for _, action := range pilotBookingActions {
-		switch bundle.bookingSteps[action] {
-		case "branch", "service", "date", "master", "slot", "confirmation", "confirmed_draft":
-		default:
-			return nil, errors.New("invalid next step for " + action)
-		}
-	}
 	bundle.failureActions, err = loadFailureActions(bundle.Sources[transitionSpecPath])
 	if err != nil {
 		return nil, err
@@ -419,6 +383,9 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := compilePromptBindings(&bundle); err != nil {
+		return nil, err
+	}
 	return &bundle, nil
 }
 
@@ -433,14 +400,15 @@ func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
 		path string
 		keys []string
 	}{
-		{routerSpecPath, []string{pilotRouterInstruction, pilotBranchInstruction, pilotServiceInstruction, pilotTimingInstruction}},
+		{routerSpecPath, []string{pilotRouterInstruction, pilotBranchInstruction, pilotServiceInstruction, pilotTimingInstruction, "correction", "ambiguous_relation"}},
+		{"specs/core/orchestrator.yaml", []string{"clarify"}},
 		{uxSpecPath, []string{"ux"}},
 		{slotOfferSpecPath, []string{"flexible_offer_heading", "flexible_clarify_heading", "flexible_offer_question", "flexible_empty_range"}},
 		{branchInformationSpecPath, []string{pilotBranchInformationInstruction}},
 		{consultationSpecPath, []string{pilotServiceInformationInstruction}},
 		{complaintSpecPath, []string{pilotComplaintInstruction, "complaint_context_question"}},
 		{appointmentSpecPath, []string{pilotAppointmentInstruction, "appointment_phone_question"}},
-		{cancelSpecPath, []string{"prepare_cancel"}},
+		{cancelSpecPath, []string{"prepare_cancel", "ask_cancel_choice", "cancel_reply"}},
 		{promoSpecPath, []string{pilotPromoInstruction, "welcome_explanation"}},
 		{rescheduleSpecPath, []string{"prepare_reschedule"}},
 	} {
@@ -463,7 +431,7 @@ func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
 func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, error) {
 	var matrix struct {
 		Spec struct {
-			Decisions map[string][]bookingDecisionRule `yaml:"draft_only_booking_decisions"`
+			Decisions map[string]yaml.Node `yaml:"draft_only_booking_decisions"`
 		} `yaml:"spec"`
 	}
 	if err := yaml.Unmarshal([]byte(source), &matrix); err != nil {
@@ -512,7 +480,6 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 		"master_source": {"explicit_master": "use_explicit_master", "any_master": "clear_master", "": "validate_saved_master"},
 		"timing_source": {"timing_value_present": "use_timing_value", "": "use_branch_value"},
 		"flexible_search_day": {"matches_found": "return_matches", "": "continue_search"},
-		"after_initial_parameters": {"service_request_missing": "ask_service", "": "continue_booking"},
 		"after_branch_resolution": {"branch_changed": "reset_branch_dependents", "": "keep_parameters"},
 		"branch_question": {"branch_missing": "ask_branch", "": "read_service_catalog"},
 		"after_service_resolution": {"service_changed": "reset_service_dependents", "": "keep_parameters"},
@@ -523,7 +490,6 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 		"flexible_before_recheck": {"selection_matches_current_offer": "recheck_slot", "": "search_slots"},
 		"flexible_after_recheck": {"unique_selected_slot": "ask_confirmation", "multiple_selected_slots": "clarify_slot", "": "search_slots"},
 		"flexible_after_search": {"no_slots_in_range": "no_slots_in_range", "no_slots": "no_slots", "": "offer_slots"},
-		"before_search": {"price_only": "answer_price", "date_missing": "ask_date", "": "search_slots"},
 		"after_search": {"no_slots": "no_slots", "unique_selected_slot": "ask_confirmation", "multiple_selected_slots": "ask_master", "": "offer_slots"},
 	}
 	compoundFacts := map[string][]string{
@@ -537,23 +503,22 @@ func loadBookingDecisions(source string) (map[string][]bookingDecisionRule, erro
 		"prior_flexible_scope": {"branch_available", "previously_flexible"},
 		"ambiguous_slot_reply": {"model_suggests_clarification", "date_context_resolved", "no_new_date_range",
 			"no_new_branch", "no_new_date", "no_new_time", "no_master_preference_change", "no_alternative", "no_secondary_intent", "awaiting_slot"},
-		"service_request_missing": {"date_context_resolved", "service_wording_missing", "saved_service_missing",
-			"no_branch_resolution", "no_saved_branch", "multiple_branches"},
 		"current_offer_confirmed": {"explicit_confirmation", "no_new_time", "selected_slot_present", "offer_present", "awaiting_confirmation", "same_offer"},
 		"selection_matches_current_offer": {"time_requested", "awaiting_selection", "offer_present", "offer_fresh",
 			"same_date_constraints", "same_time_constraint", "no_alternative", "no_nearest_request"},
-		"price_only": {"price_requested", "offer_unchanged", "step_unchanged", "no_new_date",
-			"no_new_time", "no_new_time_bound", "no_confirmation"},
 	}
-	decisions := matrix.Spec.Decisions
-	if len(decisions) != len(expected) {
+	decisions, err := decodeDecisionRules(matrix.Spec.Decisions)
+	if err != nil {
+		return nil, err
+	}
+	if len(decisions) != len(expected)+len(questionCapabilities) {
 		return nil, errors.New("invalid checkpoints in " + draftBookingDecisionsRuleID)
 	}
 	for checkpoint, available := range expected {
 		rules := decisions[checkpoint]
 		seen := make(map[string]bool)
 		for index, rule := range rules {
-			if rule.Action == "" || available[rule.When] != rule.Action || seen[rule.When] ||
+			if rule.ID != "" || rule.Action == "" || available[rule.When] != rule.Action || seen[rule.When] ||
 				(rule.When == "") != (index == len(rules)-1) {
 				return nil, errors.New("invalid rule in " + draftBookingDecisionsRuleID + "." + checkpoint)
 			}

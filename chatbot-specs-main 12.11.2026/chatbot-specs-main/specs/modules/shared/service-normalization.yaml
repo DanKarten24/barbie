@@ -134,10 +134,14 @@ runtime_contract:
   - CATALOG_UNAVAILABLE
   - SERVICE_LEVEL_CONFLICT
 prompt_behavior:
-  rules:
+  rules: &stage_rules
   - Do not expose internal module, package, tool, state or policy names to client.
   - Return client-facing material only as validated payload, not as final message.
   - Ask short clarification when normalized result is ambiguous.
+pilot_prompt_bindings:
+  stages: [service]
+  order: 10
+  rules: *stage_rules
 test_cases:
 - id: service_exact
   input: маникюр с покрытием

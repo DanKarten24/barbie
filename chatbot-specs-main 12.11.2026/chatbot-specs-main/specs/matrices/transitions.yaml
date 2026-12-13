@@ -178,10 +178,10 @@ spec:
     - {when: matches_found, action: return_matches}
     - {action: continue_search}
     after_initial_parameters:
-    - when: service_request_missing
+    - id: service_request_missing
       all: [date_context_resolved, service_wording_missing, saved_service_missing, no_branch_resolution, no_saved_branch, multiple_branches]
       action: ask_service
-    - {action: continue_booking}
+    - {id: continue_initial, action: continue_booking}
     after_branch_resolution:
     - {when: branch_changed, action: reset_branch_dependents}
     - {action: keep_parameters}
@@ -201,11 +201,11 @@ spec:
     - {when: alternative_requested, action: clear_offer}
     - {action: keep_offer}
     before_search:
-    - when: price_only
+    - id: price_only
       all: [price_requested, offer_unchanged, step_unchanged, no_new_date, no_new_time, no_new_time_bound, no_confirmation]
       action: answer_price
-    - {when: date_missing, action: ask_date}
-    - {action: search_slots}
+    - {id: date_missing, all: [date_missing], action: ask_date}
+    - {id: search, action: search_slots}
     after_search:
     - {when: no_slots, action: no_slots}
     - {when: unique_selected_slot, action: ask_confirmation}

@@ -91,7 +91,7 @@ func (m interruptAdvisor) Clarify(ctx context.Context, _ pilotDecision, _ string
 func TestInterruptedAdvisorStopsTurn(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	model := interruptAdvisor{scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create"}}, cancel}
+	model := interruptAdvisor{scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", BranchID: 1}}, cancel}
 	turn := pilotRun(ctx, pilotFixture{}, model, pilotState{}, "Запись", pilotID(), time.Now(), false)
 	if ctx.Err() != context.Canceled || turn.State.Handoff != nil || turn.DraftFailed || turn.State.Version != 0 {
 		t.Fatalf("unexpected interrupted turn %+v", turn)

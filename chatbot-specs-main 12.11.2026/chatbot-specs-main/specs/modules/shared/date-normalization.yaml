@@ -123,10 +123,14 @@ runtime_contract:
   - DATE_EXPANSION_REQUIRES_PERMISSION
   - DATE_EXCLUSION_INVALID
 prompt_behavior:
-  rules:
+  rules: &stage_rules
   - Do not expose internal module, package, tool, state or policy names to client.
   - Return client-facing material only as validated payload, not as final message.
   - Ask short clarification when normalized result is ambiguous.
+pilot_prompt_bindings:
+  stages: [branch, timing]
+  order: 20
+  rules: *stage_rules
 test_cases:
 - id: date_tomorrow
   input: завтра

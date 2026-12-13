@@ -108,10 +108,14 @@ runtime_contract:
   - BRANCH_DIRECTORY_UNAVAILABLE
   - BRANCH_SET_INVALID
 prompt_behavior:
-  rules:
+  rules: &stage_rules
   - Do not expose internal module, package, tool, state or policy names to client.
   - Return client-facing material only as validated payload, not as final message.
   - Ask short clarification when normalized result is ambiguous.
+pilot_prompt_bindings:
+  stages: [branch]
+  order: 10
+  rules: *stage_rules
 test_cases:
 - id: branch_govorova
   input: на Говорова

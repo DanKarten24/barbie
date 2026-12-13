@@ -653,8 +653,8 @@ func TestPilotTurnUsesPublishedRuleOrder(t *testing.T) {
 	original := activeSpecBundle
 	t.Cleanup(func() { activeSpecBundle = original })
 	source := strings.ReplaceAll(original.Sources[transitionSpecPath], "\r\n", "\n")
-	price := "    - when: price_only\n      all: [price_requested, offer_unchanged, step_unchanged, no_new_date, no_new_time, no_new_time_bound, no_confirmation]\n      action: answer_price"
-	date := "    - {when: date_missing, action: ask_date}"
+	price := "    - id: price_only\n      all: [price_requested, offer_unchanged, step_unchanged, no_new_date, no_new_time, no_new_time_bound, no_confirmation]\n      action: answer_price"
+	date := "    - {id: date_missing, all: [date_missing], action: ask_date}"
 	if !strings.Contains(source, price+"\n"+date) {
 		t.Fatal("expected adjacent price and date rules")
 	}
@@ -662,6 +662,8 @@ func TestPilotTurnUsesPublishedRuleOrder(t *testing.T) {
 	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", Secondary: []string{"intent_consultation"}}}
 	for _, test := range []struct{ source, version, action, fact string }{
 		{source, "original", "answer_price", "price_only"},
+		{strings.Replace(source, price, "    - {id: price_without_date, all: [price_requested, date_missing], action: ask_date}\n"+price, 1),
+			"added", "ask_date", "price_without_date"},
 		{strings.Replace(source, price+"\n"+date, date+"\n"+price, 1), "modified", "ask_date", "date_missing"},
 	} {
 		sources := make(map[string]string, len(original.Sources))

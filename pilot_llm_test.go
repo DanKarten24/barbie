@@ -45,8 +45,8 @@ func TestBookingDecisionUsesSpecOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := strings.ReplaceAll(string(source), "\r\n", "\n")
-	priceRule := "    - when: price_only\n      all: [price_requested, offer_unchanged, step_unchanged, no_new_date, no_new_time, no_new_time_bound, no_confirmation]\n      action: answer_price"
-	dateRule := "    - {when: date_missing, action: ask_date}"
+	priceRule := "    - id: price_only\n      all: [price_requested, offer_unchanged, step_unchanged, no_new_date, no_new_time, no_new_time_bound, no_confirmation]\n      action: answer_price"
+	dateRule := "    - {id: date_missing, all: [date_missing], action: ask_date}"
 	priority, reordered := priceRule+"\n"+dateRule, dateRule+"\n"+priceRule
 	if !strings.Contains(original, priority) {
 		t.Fatal("expected adjacent price and date rules")

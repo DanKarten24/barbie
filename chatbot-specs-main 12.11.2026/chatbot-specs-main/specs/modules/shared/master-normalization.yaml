@@ -117,10 +117,14 @@ runtime_contract:
   - SERVICE_REQUIRED_FOR_MASTER_LEVEL
   - MASTER_DIRECTORY_UNAVAILABLE
 prompt_behavior:
-  rules:
+  rules: &stage_rules
   - Do not expose internal module, package, tool, state or policy names to client.
   - Return client-facing material only as validated payload, not as final message.
   - Ask short clarification when normalized result is ambiguous.
+pilot_prompt_bindings:
+  stages: [timing]
+  order: 10
+  rules: *stage_rules
 test_cases:
 - id: master_name
   input: к Анне

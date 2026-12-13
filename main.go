@@ -17,6 +17,18 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "validate-spec-bundle" {
+		if len(os.Args) != 3 {
+			log.Fatal("usage: barbie validate-spec-bundle PATH")
+		}
+		bundle, err := loadSpecBundle(os.Args[2])
+		if err != nil {
+			log.Fatalf("validate spec bundle: %v", err)
+		}
+		log.Printf("valid spec bundle: %s (%d specs)", bundle.SHA256, len(bundle.Sources))
+		return
+	}
+
 	password := os.Getenv("POSTGRES_PASSWORD")
 	if password == "" {
 		log.Fatal("POSTGRES_PASSWORD is required")
@@ -71,7 +83,7 @@ func main() {
 				log.Print("Umnico webhook is active")
 			}
 		default:
-			log.Fatal("usage: barbie [migrate|account|booking-check|messaging-check|umnico-webhook]")
+			log.Fatal("usage: barbie [migrate|account|booking-check|messaging-check|umnico-webhook|validate-spec-bundle]")
 		}
 		if err != nil {
 			log.Fatal(err)

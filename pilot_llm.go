@@ -255,7 +255,7 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		prompt := pilotPrompt(instruction) + pilotModelContextInstruction
 		if bundle := activeSpecBundle; bundle != nil {
 			prompt += "\n" + strings.Join(bundle.outboundContextRules, "\n") +
-				"\nFor a correction to one unambiguously linked booking proposal, use its remaining unchanged parameters when they are compatible with the supplied catalog and current inbound. Treat them as candidates requiring current verification. Never derive Confirm from the proposal." +
+				"\n" + pilotPrompt("correction") +
 				"\n" + strings.Join(bundle.normalizationRules[instruction], "\n") +
 				" Return only the specified structured fields. Signal ambiguity with the available missing-value or clarification fields so the orchestrator can ask."
 		}
@@ -279,7 +279,7 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 			Supported bool
 			Date, TargetDate, Time string
 		}
-		prompt := pilotPrompt(instruction) + "\nAlso return Time as HH:MM or empty, only for an explicitly specified existing appointment time. A reply with a date or time to an actual cancellation clarification continues the same cancellation request. Preserve ownership and scope restrictions."
+		prompt := pilotPrompt(instruction)
 		usage, err := m.complete(ctx, "Нормализация", m.config.Extraction, prompt+pilotModelContextInstruction, payload, &result)
 		return pilotDecision{BranchIDs: result.BranchIDs, Date: result.Date, Time: result.Time, AppointmentRequest: pilotAppointmentRequest{
 			Mode: "current", Fact: "general", MutationSupported: result.Supported,
@@ -297,10 +297,7 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 	case pilotAppointmentInstruction:
 		prompt := pilotPrompt(instruction)
 		ordinals := strings.Join(activeSpecBundle.historyOrdinals, ", ")
-		prompt += "\nReturn Ordinal as an integer, 0 when not applicable. The canonical history ordinal contract supersedes the older most-recent-only wording for the client's own completed visits. " +
-			"Supported ordinals: " + ordinals + ". For a supported ordinal use Mode=last_visit and return 1 for last, 2 for penultimate, or the requested positive number. Preserve every ownership and unsupported-scope restriction."
-		prompt += "\nSupported history filters: " + strings.Join(activeSpecBundle.historyFilters, ", ") +
-			". For Mode=last_visit, also return DateFrom and DateTo (inclusive ISO dates), ServiceFilter, ServiceGroupFilter and MasterFilter (exact client-stated names), all strings. Use either Date or both DateFrom and DateTo, never both forms in the same response. Leave absent filters empty. Do not invent, discard, or widen a requested filter. Use Mode=unsupported if any requested filter cannot be represented, including an unclear category name."
+		prompt += "\nSupported ordinals: " + ordinals + "\nSupported history filters: " + strings.Join(activeSpecBundle.historyFilters, ", ")
 		var result struct {
 			BranchIDs []int64
 			Mode, Date, Fact string
@@ -370,7 +367,7 @@ func (m polzaModel) Clarify(ctx context.Context, d pilotDecision, expected strin
 	}
 	var result struct{ Clarify *bool }
 	usage, err := m.complete(ctx, "Orchestrator · проверка неоднозначности", m.config.Orchestrator,
-		"Review the proposed route and expected answer. Return JSON {Clarify:true} only if the booking route is ambiguous or conflicts with the expected step. Do not select tools, change data, or veto an explicit operator request. Otherwise return {Clarify:false}.",
+		pilotPrompt("clarify"),
 		struct {
 			Decision pilotDecision
 			Expected string
@@ -389,7 +386,7 @@ func (m polzaModel) Draft(ctx context.Context, in pilotDraftInput) (string, pilo
 	var result struct{ Text string }
 	instruction := pilotPrompt("ux")
 	if in.Action == "ask_cancel_choice" {
-		instruction += "\nFor ask_cancel_choice ask for the date and time of the existing appointment the client wants to cancel. Ask one question and do not list appointments, echo the phone, or claim that anything was cancelled."
+		instruction += "\n" + pilotPrompt("ask_cancel_choice")
 	}
 	if bundle := activeSpecBundle; bundle != nil {
 		instruction += "\n" + strings.Join(bundle.uxRules, "\n")

@@ -90,10 +90,14 @@ runtime_contract:
   - RESPONSE_CONSULTATION_MEDIA_FACT_BLOCKED
 prompt_behavior:
   rules:
-  - Do not expose internal module, package, tool, state or policy names to client.
+  - &hide_internal Do not expose internal module, package, tool, state or policy names to client.
   - Return client-facing material only as validated payload, not as final message.
-  - Keep payload compact and operator-like before Conversation UX rendering.
+  - &compact Keep payload compact and operator-like before Conversation UX rendering.
   - For consultation media handoff, acceptable payload meaning is: photo will be passed to administrator or master for accurate guidance.
+pilot_prompt_bindings:
+  stages: [ux]
+  order: 10
+  rules: [*hide_internal, *compact]
 test_cases:
 - id: response_slot
   input: validated slots

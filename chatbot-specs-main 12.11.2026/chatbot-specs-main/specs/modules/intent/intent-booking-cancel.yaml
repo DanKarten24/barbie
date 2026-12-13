@@ -11,8 +11,13 @@ metadata:
   author: prompt-engineer
   created: '2026-06-10T00:00:00Z'
 pilot_prompts:
+  cancel_reply: |-
+    If the latest message answers the pending cancellation question with the existing appointment date or time, preserve intent_booking_cancel. Never interpret that answer as a new booking or as authorization to write.
+  ask_cancel_choice: |-
+    For ask_cancel_choice ask for the date and time of the existing appointment the client wants to cancel. Ask one question and do not list appointments, echo the phone, or claim that anything was cancelled.
   prepare_cancel: |-
-    Return only BranchIDs (array from the supplied directory), Supported (boolean), Date and TargetDate (strings).
+    Return only BranchIDs (array from the supplied directory), Supported (boolean), Date, Time and TargetDate (strings).
+    Return Time as HH:MM or empty, only for an explicitly specified existing appointment time. A reply with a date or time to an actual cancellation clarification continues the same cancellation request. Preserve ownership and scope restrictions.
     Identify only an explicit request to cancel the client's own single active appointment. Set supported=false for third-party requests, conditional cancellation, requests about cancellation rules, or uncertain scope. Do not treat this as authorization to cancel.
     Date is an explicit date of the current appointment, or empty. TargetDate is an explicit new date for reschedule, or empty for cancellation. Resolve relative dates using Today in YYYY-MM-DD. Do not put the proposed new date into Date. Use conversation history only to resolve references and never as proof of the current appointment.
 runtime_contract:

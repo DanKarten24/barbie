@@ -400,7 +400,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			stage = d.Intent
 		}
 		event := addEvent(component, "ok", stage, start)
-		if modules := normalizationSpecs[instruction]; activeSpecBundle != nil && len(modules) > 0 {
+		if modules := activeSpecBundle.normalizationSpecs[instruction]; len(modules) > 0 {
 			event.Detail = strings.Join(modules, ", ") + " · prompt_behavior.rules · " + routerOutboundContextRuleID
 		}
 		if dateSource != "" {
@@ -412,11 +412,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	in := pilotModelInput{Message: message, Now: now, State: previous}
 	instruction := pilotPrompt(pilotRouterInstruction)
 	if previous.Step == "cancel_choice" && previous.Intent == "intent_booking_cancel" {
-		instruction += "\nIf the latest message answers the pending cancellation question with the existing appointment date or time, preserve intent_booking_cancel. Never interpret that answer as a new booking or as authorization to write."
+		instruction += "\n" + pilotPrompt("cancel_reply")
 	}
 	if bundle := activeSpecBundle; bundle != nil {
 		instruction += "\n" + strings.Join(bundle.outboundContextRules, "\n") + "\n" + bundle.routerExpectedAnswerRule +
-			" For an ambiguous relation under this rule, return Intent=unknown and an empty Secondary array."
+			" " + pilotPrompt("ambiguous_relation")
 		event := addEvent("orchestrator-route", "ok", "router_spec_rule", time.Now())
 		event.Detail = routerExpectedAnswerRuleID + " · " + routerOutboundContextRuleID
 	}
@@ -428,7 +428,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	decide := func(checkpoint string, facts map[string]bool) string {
 		rule := selectBookingDecision(activeSpecBundle.bookingDecisions[checkpoint], facts)
 		event := addEvent("orchestrator-route", "ok", rule.Action, time.Now())
-		event.Detail = draftBookingDecisionsRuleID + "." + checkpoint + " · " + rule.When
+		id := rule.ID
+		if id == "" {
+			id = rule.When
+		}
+		event.Detail = draftBookingDecisionsRuleID + "." + checkpoint + " · " + id
 		return rule.Action
 	}
 	turn.Intent = d.Intent
@@ -914,14 +918,14 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		state.RequestedService = wording
 	}
 	in.State.RequestedService = state.RequestedService
-	if decide("after_initial_parameters", map[string]bool{
+	if question := decide("after_initial_parameters", map[string]bool{
 		"date_context_resolved": !d.DateNeedsClarification,
 		"service_wording_missing": state.RequestedService == "",
 		"saved_service_missing": previous.Service.ID == 0 && len(previous.FlexibleBooking) == 0,
 		"no_branch_resolution": len(d.BranchIDs) == 0 && d.BranchID == 0,
 		"no_saved_branch": previous.Branch.ID == 0 && len(previous.BranchChoices) == 0,
 		"multiple_branches": len(branches) > 1,
-	}) == "ask_service" {
+	}); question != "continue_booking" {
 		if d.Date != "" {
 			state.Date, state.DateFrom, state.DateTo = d.Date, "", ""
 		} else if d.DateFrom != "" || d.DateTo != "" {
@@ -931,7 +935,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			state.After, state.AfterExclusive = d.After, d.AfterExclusive
 		}
 		state.Nearest = d.Nearest
-		state.Step, state.Pending, draft.Action = "service", []string{"service"}, "ask_service"
+		draft.Action = question
 		return turn
 	}
 	advisor, advisory := model.(pilotOutputAdvisor)

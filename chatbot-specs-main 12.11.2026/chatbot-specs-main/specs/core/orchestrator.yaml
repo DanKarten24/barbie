@@ -11,6 +11,9 @@ metadata:
   notes: "Executes bounded transient atomic slot-search plans through the existing logged read-tool wrapper and aggregates coverage without weakening freshness or write gates."
   updated: "2026-09-20T00:00:00Z"
 
+pilot_prompts:
+  clarify: |-
+    Review the proposed route and expected answer. Return JSON {Clarify:true} only if the booking route is ambiguous or conflicts with the expected step. Do not select tools, change data, or veto an explicit operator request. Otherwise return {Clarify:false}.
 pilot_model_limits:
   max_attempts: 10
   attempt_timeout_seconds: 10
