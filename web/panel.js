@@ -34,6 +34,7 @@ let discovered = false;
 let visible = 20;
 let busy = false;
 let refreshing = false;
+let historyRetryQueued = false;
 let latestLocal = "";
 let failed = false;
 const older = historyPane?.querySelector(".older");
@@ -142,10 +143,24 @@ function drawHistory() {
   else historyPane.scrollTop = historyPane.scrollHeight;
 }
 
+async function advanceHistoryRound(pending, unavailable) {
+  const results = await Promise.allSettled(pending.map(advance));
+  for (const [index, result] of results.entries()) {
+    const stream = pending[index];
+    stream.failed = result.status === "rejected";
+    if (stream.failed) unavailable.add(stream);
+  }
+}
+
 async function loadHistory(more) {
-  if (busy || refreshing) return;
+  if (busy) return;
+  if (refreshing) {
+    if (more) historyRetryQueued = true;
+    return;
+  }
   busy = true;
   older.disabled = true;
+  if (more) older.textContent = "Загружаем историю…";
   if (more && !failed) visible += 20;
   failed = false;
   try {
@@ -156,15 +171,16 @@ async function loadHistory(more) {
         discovered = true;
       } catch { failed = true; }
     }
-    // Each source has its own cursor. Cover the visible time range before rendering.
+    // Continue healthy streams even when another source failed in this load.
+    const unavailable = new Set();
     for (let round = 0; round < 8; round++) {
       const boundary = ordered().at(-visible);
-      const pending = streams.filter(s => !s.done &&
-        (s.oldest === undefined || !boundary || s.oldest >= sortTimestamp(boundary[1].Timestamp)));
+      const pending = streams.filter(s => !s.done && !unavailable.has(s) &&
+        (s.failed || s.oldest === undefined || !boundary || s.oldest >= sortTimestamp(boundary[1].Timestamp)));
       if (!pending.length) break;
-      const results = await Promise.allSettled(pending.map(advance));
-      if (results.some(r => r.status === "rejected")) { failed = true; break; }
+      await advanceHistoryRound(pending, unavailable);
     }
+    failed ||= streams.some(s => s.failed);
     drawHistory();
   } finally {
     older.disabled = false;
@@ -230,6 +246,10 @@ async function refreshDialogs(button) {
   finally {
     if (button) button.disabled = false;
     refreshing = false;
+    if (historyRetryQueued) {
+      historyRetryQueued = false;
+      void loadHistory(true);
+    }
   }
 }
 if (dialogList) setInterval(refreshDialogs, 10000);

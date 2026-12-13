@@ -69,3 +69,25 @@ test("linked Umnico sources show one copy of the same provider message", () => {
   assert.equal(run("messages.size"), 2);
   assert.equal(run("ordered().find(([,row]) => row.ID === '69413')[1].Local"), "99");
 });
+
+test("history retry waits for an active refresh", async () => {
+  const run = panel();
+  await run("refreshing = true; loadHistory(true)");
+  assert.equal(run("historyRetryQueued"), true);
+});
+
+test("one failed history stream does not discard progress from another", async () => {
+  const run = panel();
+  await run(`
+    const unavailable = new Set();
+    const failing = {source: "offline"};
+    const working = {source: "active"};
+    advance = async stream => {
+      if (stream === failing) throw new Error("timeout");
+      stream.cursor = "next";
+    };
+    advanceHistoryRound([failing, working], unavailable);
+  `);
+  assert.equal(run("failing.failed && unavailable.has(failing)"), true);
+  assert.equal(run('working.cursor === "next" && !working.failed'), true);
+});

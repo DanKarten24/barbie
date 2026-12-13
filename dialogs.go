@@ -267,7 +267,16 @@ func serveHistory(w http.ResponseWriter, r *http.Request, db *sql.DB, credential
 		page, err = readProviderHistory(r.Context(), credentials, current.ID, key, q.Get("source"), q.Get("cursor"))
 	}
 	if err != nil {
-		panelError(w, "История переписки недоступна", 502, err)
+		panelError(w, "История переписки недоступна", http.StatusBadGateway, err)
+		if out, ok := w.(*statusWriter); ok {
+			stage := "Umnico · загрузка страницы"
+			if q.Get("history") == "local" {
+				stage = "Локальная история"
+			} else if q.Get("source") == "" {
+				stage = "Umnico · список источников"
+			}
+			out.location += " · " + stage
+		}
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
