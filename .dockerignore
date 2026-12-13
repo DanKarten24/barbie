@@ -37,3 +37,4 @@
 !validation.go
 !prompt_bindings.go
 !booking_questions.go
+!booking_context.go

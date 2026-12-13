@@ -15,6 +15,10 @@ import (
 const pilotSpecsVersion = "snapshot-12.11.2026/router-1.7.0/booking-1.10.0"
 
 type pilotState struct {
+	bookingPreferences
+	PreviewBase *pilotState `json:",omitempty"`
+	PreviewSource string `json:",omitempty"`
+	PreviewReplyHash string `json:",omitempty"`
 	Version          int64
 	SpecsVersion     string
 	Mode             string
@@ -85,6 +89,10 @@ type pilotComplaint struct {
 }
 
 type pilotDecision struct {
+	NewBooking, ResumeBooking, ChangeService bool
+	AnyBranch, BranchUnclear, UseLastVisit bool
+	ClearTime, ClearWishes bool
+	RequestedMaster, MasterLevel, Wishes string
 	GeneralWelcomeQuestion bool
 	AppointmentRequest pilotAppointmentRequest
 	Complaint pilotComplaint
@@ -145,6 +153,7 @@ type pilotModel interface {
 }
 
 type pilotDraftInput struct {
+	bookingPreferences
 	Message                 string
 	Action                  string
 	Branch                  string
@@ -222,6 +231,7 @@ func draftTimesMatch(reply string, times []string) bool {
 }
 
 func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, previous pilotState, message, trace string, now time.Time, detailed bool) (turn pilotTurn) {
+	original := previous
 	started := time.Now()
 	turn = pilotTurn{TraceID: trace, Message: message, State: previous, CreatedAt: now}
 	traceLog := &pilotTrace{turn: &turn, debug: detailed}
@@ -251,6 +261,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if state.Handoff != nil || turn.Reply != "" || turn.NoReply() || ctx.Err() != nil {
 			return
 		}
+		draft.bookingPreferences = state.bookingPreferences
 		draft.Branch, draft.Service, draft.Date = state.Branch.Name, state.Service.Name, state.Date
 		if draft.DiscussPrice {
 			draft.PriceMin, draft.PriceMax = state.Service.PriceMin, state.Service.PriceMax
@@ -270,7 +281,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			addEvent("conversation-ux", "error", "draft_invalid_or_unavailable", start)
 			if failureAction("draft_invalid_or_unavailable") == "restore_state" {
 				version := state.Version
-				*state = previous
+				*state = original
 				state.Version, state.SpecsVersion = version, pilotSpecsVersion
 			}
 			return
@@ -289,7 +300,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		switch failureAction(reason) {
 		case "clarify_intent":
 			version := state.Version
-			*state = previous
+			*state = original
 			state.Version, state.SpecsVersion, state.Mode = version, pilotSpecsVersion, "draft_only"
 			draft.Action = "clarify_intent"
 		default:
@@ -298,7 +309,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	defer func() {
 		if ctx.Err() != nil {
-			turn.State = previous
+			turn.State = original
 			return
 		}
 		decision := addEvent("orchestrator", state.Mode, draft.Action, started)
@@ -432,6 +443,13 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return turn
 	}
 	turn.Intent = d.Intent
+	if d.Intent == "intent_booking_create" && (d.NewBooking || previous.ConfirmedOfferID != "") {
+		previous = pilotState{Version: original.Version}
+		*state = pilotState{Version: state.Version, SpecsVersion: pilotSpecsVersion, Mode: "draft_only"}
+		in.State = previous
+		ctx = context.WithValue(ctx, dialogPreviewContextKey{}, []dialogPreviewLine(nil))
+		addEvent("orchestrator-route", "ok", "new_booking_task", time.Now())
+	}
 	secondary := d.Secondary
 	action := activeSpecBundle.intentActions[d.Intent]
 	event := addEvent("orchestrator-route", "ok", "draft_intent_transition", time.Now())
@@ -441,6 +459,16 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			return now.In(zone)
 		}
 		return now
+	}
+	if previous.Intent == "intent_booking_create" && (action == "read_promo_information" || action == "read_branch_information" || action == "read_service_information") {
+		// Side questions must not replace the active branch or selected slot.
+		defer func() {
+			if state.Handoff == nil && ctx.Err() == nil && turn.Reply != "" {
+				version := state.Version
+				*state = previous
+				state.Version = version
+			}
+		}()
 	}
 	switch action {
 	case "read_promo_information":
@@ -735,6 +763,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			return turn
 		}
 		info := query.Consultation
+		useBookingBranch(&query, previous, branches)
 		var branch BookingBranch
 		if len(query.BranchIDs) == 1 {
 			for _, candidate := range branches {
@@ -827,6 +856,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			return turn
 		}
 		info := query.BranchInformation
+		if !info.AllBranches {
+			useBookingBranch(&query, previous, branches)
+		}
 		lines := make([]string, 0, len(branches))
 		unavailable := false
 		for _, branch := range branches {
@@ -906,31 +938,75 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		fail("normalization_unavailable")
 		return turn
 	}
+	if d.AnyBranch {
+		d.BranchIDs, d.BranchID = nil, 0
+		for _, branch := range branches {
+			d.BranchIDs = append(d.BranchIDs, branch.ID)
+		}
+	} else if d.BranchUnclear {
+		d.BranchIDs, d.BranchID = nil, 0
+		state.Branch, state.BranchChoices, state.FlexibleBooking = BookingBranch{}, nil, nil
+		state.Service, state.Master = BookingService{}, BookingMaster{}
+		state.clearOffer()
+	} else if len(d.BranchIDs) == 0 && d.BranchID == 0 {
+		if previous.Branch.ID == 0 && len(previous.BranchChoices) == 0 && len(branches) > 1 {
+			historyID := branchChoiceFromHistory(ctx, branches)
+			phone, _ := ctx.Value(pilotPhoneContextKey{}).(string)
+			records, readable := booking.(Booking)
+			switch decide("booking_branch_default", map[string]bool{
+				"history_choice": d.ResumeBooking && historyID != 0,
+				"visit_lookup_allowed": d.UseLastVisit && readable && phone != "" && historyID == 0,
+			}) {
+			case "use_history_choice":
+				d.BranchIDs = []int64{historyID}
+			case "lookup_visit_branch":
+				started := time.Now()
+				id, err := lastVisitBranch(ctx, records, branches, phone, now)
+				if err != nil {
+					addEvent("visit-history-read", "error", "appointment_lookup_failed", started)
+				} else if id != 0 {
+					d.BranchIDs = []int64{id}
+					addEvent("visit-history-read", "ok", "last_visit_branch", started)
+				}
+			}
+		}
+	}
 	if len(d.BranchIDs) == 1 {
 		d.BranchID = d.BranchIDs[0]
+	}
+	if d.ChangeService {
+		state.Service, state.Master, state.FlexibleBooking = BookingService{}, BookingMaster{}, nil
+		state.RequestedService = ""
+		state.clearOffer()
+	}
+	mergePreferences(state, d)
+	if d.Date != "" {
+		state.Date, state.DateFrom, state.DateTo, state.Nearest = d.Date, "", "", false
+	} else if d.DateFrom != "" || d.DateTo != "" {
+		state.Date, state.DateFrom, state.DateTo, state.Nearest = "", d.DateFrom, d.DateTo, false
+	} else if d.Nearest {
+		state.Date, state.DateFrom, state.DateTo, state.Nearest = "", "", "", true
+	}
+	if state.Date != previous.Date || state.DateFrom != previous.DateFrom || state.DateTo != previous.DateTo || state.After != previous.After || state.AfterExclusive != previous.AfterExclusive || d.Alternative {
+		state.clearOffer()
 	}
 	d.Secondary = secondary
 	if wording := modelText(d.RequestedService); wording != "" {
 		state.RequestedService = wording
 	}
-	in.State.RequestedService = state.RequestedService
+	in.State = *state
+	if d.BranchUnclear {
+		draft.Action = "ask_branch"
+		return turn
+	}
 	if question := decide("after_initial_parameters", map[string]bool{
 		"date_context_resolved": !d.DateNeedsClarification,
 		"service_wording_missing": state.RequestedService == "",
-		"saved_service_missing": previous.Service.ID == 0 && len(previous.FlexibleBooking) == 0,
+		"saved_service_missing": state.Service.ID == 0 && len(state.FlexibleBooking) == 0,
 		"no_branch_resolution": len(d.BranchIDs) == 0 && d.BranchID == 0,
 		"no_saved_branch": previous.Branch.ID == 0 && len(previous.BranchChoices) == 0,
 		"multiple_branches": len(branches) > 1,
 	}); question != "continue_booking" {
-		if d.Date != "" {
-			state.Date, state.DateFrom, state.DateTo = d.Date, "", ""
-		} else if d.DateFrom != "" || d.DateTo != "" {
-			state.Date, state.DateFrom, state.DateTo = "", d.DateFrom, d.DateTo
-		}
-		if d.After != "" {
-			state.After, state.AfterExclusive = d.After, d.AfterExclusive
-		}
-		state.Nearest = d.Nearest
 		draft.Action = question
 		return turn
 	}
@@ -983,17 +1059,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		draft.Action = pilotDateClarification(ctx, in.Message, d.Month, decide)
 		return turn
 	}
-	if d.DateFrom != "" || d.DateTo != "" {
-		state.Date, state.DateFrom, state.DateTo = "", d.DateFrom, d.DateTo
-	}
-	if d.Date != "" {
-		state.DateFrom, state.DateTo = "", ""
-	}
 	choiceIDs := previous.BranchChoices
 	if decide("branch_scope_source", map[string]bool{"explicit_branch_scope": len(d.BranchIDs) > 0}) == "use_explicit_scope" {
 		choiceIDs = d.BranchIDs
 	}
-	if len(choiceIDs) == 0 && (d.Nearest || state.DateFrom != "" || state.DateTo != "") {
+	if len(choiceIDs) == 0 && (d.Nearest || state.Nearest || state.DateFrom != "" || state.DateTo != "") {
 		if state.Branch.ID != 0 {
 			choiceIDs = []int64{state.Branch.ID}
 		} else if len(branches) == 1 {
@@ -1002,7 +1072,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	runFlexible := func(choiceIDs []int64, choice pilotDecision) {
 		flex := pilotFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: choice,
-			Previous: previous, Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: route, Fail: fail, Handoff: handoff, Decide: decide, CatalogSource: catalogSource}
+			Previous: flexiblePrevious(previous, *state), Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: route, Fail: fail, Handoff: handoff, Decide: decide, CatalogSource: catalogSource}
 		flex.run(&turn, &draft)
 		if turn.Reply != "" {
 			addEvent("conversation-ux", "ok", draft.Action, time.Now())
@@ -1050,11 +1120,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		state.Step, state.Pending = step, []string{step}
 		draft.Action = action
 	}
-	resetOffer := func() {
-		state.OfferID, state.ConfirmedOfferID, state.Options, state.Selected = "", "", nil, nil
-		state.OfferAt = time.Time{}
-	}
-	if state.OfferID != "" && now.Sub(state.OfferAt) > pilotOfferTTL() {
+	resetOffer := state.clearOffer
+	if state.OfferID != "" && (now.Before(state.OfferAt) || now.Sub(state.OfferAt) > pilotOfferTTL()) {
 		resetOffer()
 		event := addEvent("validation", "expired", "offer_timeout", time.Now())
 		if activeSpecBundle != nil {
@@ -1082,7 +1149,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return turn
 	}
 	addEvent("service-catalog-read", "ok", "branch_catalog", start)
-	in.State.Branch = state.Branch
+	in.State = *state
 	in.Now, in.Services = routingNow(state.Branch), services
 	dispatch("Вызываю нормализацию услуги", "Сопоставить услугу из сообщения с каталогом")
 	d, err = route(in, pilotServiceInstruction, "booking-extraction", "service_parameters_checked")
@@ -1120,7 +1187,14 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return turn
 	}
 	addEvent("master-directory-read", "ok", "service_binding", start)
-	in.State.Branch, in.State.Service = state.Branch, state.Service
+	in.State = *state
+	masters = activeSpecBundle.bookingContext.eligible(masters, state.MasterLevel)
+	if state.MasterLevel != "" && len(masters) == 0 {
+		resetOffer()
+		state.Master = BookingMaster{}
+		ask("master", "master_unavailable")
+		return turn
+	}
 	in.Masters = masters
 	dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера и уточнить дату и время")
 	d, err = route(in, pilotTimingInstruction, "booking-extraction", "master_parameters_checked")
@@ -1157,6 +1231,16 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		d.Time = branchChoice.Time
 	}
 	d.Confirm = d.Confirm || branchChoice.Confirm
+	d.AnyMaster = d.AnyMaster || branchChoice.AnyMaster
+	if d.AnyMaster {
+		state.RequestedMaster, state.MasterLevel = "", ""
+		d.MasterID = 0
+	}
+	if state.RequestedMaster != "" && d.MasterID == 0 && state.Master.ID == 0 {
+		resetOffer()
+		ask("master", "master_unavailable")
+		return turn
+	}
 	switch decide("master_source", map[string]bool{"explicit_master": d.MasterID != 0, "any_master": d.AnyMaster}) {
 	case "clear_master":
 		state.Master = BookingMaster{}
@@ -1178,6 +1262,12 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	if d.After != "" {
 		state.After, state.AfterExclusive = d.After, d.AfterExclusive
+	}
+	if d.Time != "" {
+		state.PreferredTime = d.Time
+	}
+	if d.Time == "" && previous.Step != "slot" && previous.Step != "confirmation" && !d.Alternative && !d.Confirm {
+		d.Time = state.PreferredTime
 	}
 	if decide("after_booking_parameter_change", map[string]bool{
 		"date_changed": state.Date != previous.Date,
@@ -1220,7 +1310,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	if decide("before_confirmation", map[string]bool{
 		"explicit_confirmation": d.Confirm,
-		"no_new_time": d.Time == "",
+		"no_new_time": d.Time == "" && !d.ClearTime && !branchChoice.ClearTime,
 		"selected_slot_present": state.Selected != nil,
 		"offer_present": state.OfferID != "",
 		"awaiting_confirmation": previous.Step == "confirmation",
@@ -1420,6 +1510,12 @@ func pilotModelFailureCode(err error) string {
 }
 
 func pilotValidate(in pilotModelInput, d pilotDecision) error {
+	if d.AnyBranch && d.BranchUnclear {
+		return errors.New("conflicting_branch_preferences")
+	}
+	if d.MasterLevel != "" && activeSpecBundle.bookingContext.patterns[d.MasterLevel] == nil {
+		return errors.New("unknown_master_level")
+	}
 	for _, id := range d.BranchIDs {
 		if !slices.ContainsFunc(in.Branches, func(b BookingBranch) bool { return b.ID == id }) {
 			return errors.New("branch_outside_catalog")
@@ -1718,9 +1814,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	ask := func(step, action string) {
 		state.Step, state.Pending, draft.Action = step, []string{step}, action
 	}
-	clearOffer := func() {
-		state.Options, state.Selected, state.OfferID, state.ConfirmedOfferID, state.OfferAt = nil, nil, "", "", time.Time{}
-	}
+	clearOffer := state.clearOffer
 	if action := f.Decide("flexible_before_search", map[string]bool{
 		"master_missing": len(candidates) == 0 && masterNotFound,
 		"branch_missing": len(candidates) == 0 && len(state.BranchChoices) == 0,
@@ -1796,6 +1890,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 			}
 		case "clarify_slot":
 			state.Options = choices
+			state.OfferID = f.Trace
 			ask("slot", "clarify_slot")
 			turn.Reply = f.optionsText(pilotPrompt("flexible_clarify_heading"), choices, candidates)
 			return
@@ -1948,6 +2043,10 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 		return candidate, false, false
 	}
 	f.Event("master-directory-read", "ok", "service_binding", started)
+	candidate.Masters = activeSpecBundle.bookingContext.eligible(candidate.Masters, in.State.MasterLevel)
+	if in.State.MasterLevel != "" && len(candidate.Masters) == 0 {
+		return candidate, true, true
+	}
 	in.State.Service, in.Masters = candidate.Service, candidate.Masters
 	f.Dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера в филиале "+branch.Name)
 	d, err := f.Normalize(in, pilotTimingInstruction, "booking-extraction", "master_parameters_checked")
@@ -1961,6 +2060,9 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 		masterID = d.MasterID
 	case "validate_saved_master":
 		masterID = in.State.Master.ID
+	}
+	if masterID == 0 && in.State.RequestedMaster != "" && !d.AnyMaster {
+		return candidate, true, true
 	}
 	if masterID != 0 {
 		index = slices.IndexFunc(candidate.Masters, func(master BookingMaster) bool { return master.ID == masterID })
@@ -2005,6 +2107,11 @@ func (f pilotFlexibleInput) search(candidate pilotFlexibleBranch, state pilotSta
 			return nil, err
 		}
 		filtered := pilotFilterSlots(slots, candidate.Branch.ID, candidate.Service.ID, candidate.Master.ID, candidate.Masters, date, state.After, state.AfterExclusive, f.Now)
+		if state.PreferredTime != "" {
+			filtered = slices.DeleteFunc(filtered, func(slot BookingSlot) bool {
+				return slot.StartAt.Format("15:04") != state.PreferredTime
+			})
+		}
 		f.Event("slot-search", "ok", "branch_service_master_date_verified", started)
 		if f.Decide("flexible_search_day", map[string]bool{"matches_found": len(filtered) > 0}) == "return_matches" {
 			return filtered, nil

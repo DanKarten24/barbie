@@ -24,6 +24,14 @@ type decisionCapability struct {
 }
 
 var decisionCapabilities = map[string]decisionCapability{
+	"booking_branch_default": {
+		facts: []string{"history_choice", "visit_lookup_allowed"},
+		requiredByAction: map[string][]string{
+			"use_history_choice": {"history_choice"},
+			"lookup_visit_branch": {"visit_lookup_allowed"},
+		},
+		fallback: "leave_branch_unresolved",
+	},
 	"promo_information": {
 		facts: []string{"general_welcome_question"},
 		requiredByAction: map[string][]string{

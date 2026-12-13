@@ -105,16 +105,18 @@ func decodeRuntimeBlock(node yaml.Node, path, key string, target any) error {
 }
 
 func validateSpecSection(source, path, key string, target any) error {
-	var doc struct {
-		Model   yaml.Node            `yaml:"pilot_model_limits"`
-		Runtime map[string]yaml.Node `yaml:"runtime_contract"`
-	}
+	var doc map[string]yaml.Node
 	if err := yaml.Unmarshal([]byte(source), &doc); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	node := doc.Model
+	node := doc[key]
 	if field, ok := strings.CutPrefix(key, "runtime_contract."); ok {
-		node = doc.Runtime[field]
+		var runtime map[string]yaml.Node
+		contract := doc["runtime_contract"]
+		if err := contract.Decode(&runtime); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		node = runtime[field]
 	}
 	return decodeRuntimeBlock(node, path, key, target)
 }

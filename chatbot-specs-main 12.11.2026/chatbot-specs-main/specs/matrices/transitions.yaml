@@ -156,6 +156,10 @@ spec:
       all: [no_branch_date, date_range_present]
       action: use_flexible_search
     - {id: fallback, action: merge_timing}
+    booking_branch_default:
+    - {id: client_choice, all: [history_choice], action: use_history_choice}
+    - {id: requested_visit, all: [visit_lookup_allowed], action: lookup_visit_branch}
+    - {id: fallback, action: leave_branch_unresolved}
     branch_scope_source:
     - {id: explicit_branch_scope, all: [explicit_branch_scope], action: use_explicit_scope}
     - {id: fallback, action: retain_branch_scope}

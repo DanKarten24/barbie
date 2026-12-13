@@ -92,6 +92,7 @@ type pilotCalendar struct {
 }
 
 type specBundle struct {
+	bookingContext bookingContextPolicy
 	historyOrdinals []string
 	historyFilters []string
 	flexibleRanking string
@@ -380,6 +381,9 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	}
 	bundle.prompts, err = loadPilotPrompts(bundle.Sources)
 	if err != nil {
+		return nil, err
+	}
+	if err := bundle.bookingContext.compile(bundle.Sources[routerSpecPath]); err != nil {
 		return nil, err
 	}
 	if err := compilePromptBindings(&bundle); err != nil {

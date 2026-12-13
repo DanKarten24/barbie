@@ -168,6 +168,7 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 			}
 			traceCtx := context.WithValue(ctx, bookingTraceKey{}, requestID)
 			traceCtx = context.WithValue(traceCtx, diagnosticsContextKey{}, detailed)
+			traceCtx = context.WithValue(traceCtx, pilotPhoneContextKey{}, singlePilotPhone(message))
 			turn := pilotRun(traceCtx, booking, model, state, message, requestID, time.Now(), debug)
 			if ctx.Err() != nil {
 				logInterruptedTurn(db, current.ID, turn, ctx.Err())

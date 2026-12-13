@@ -433,17 +433,6 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		page.Error = "Настройки Debug недоступны."
 		return
 	}
-	history := make([]dialogPreviewLine, 0, 12)
-	for _, message := range messages[max(0, len(messages)-13) : len(messages)-1] {
-		if strings.TrimSpace(message.Text) == "" {
-			continue
-		}
-		role := "client"
-		if message.Outgoing {
-			role = "operator"
-		}
-		history = append(history, dialogPreviewLine{role, modelText(message.Text)})
-	}
 	encodedKey, _ := json.Marshal(key)
 	digest := sha256.Sum256(append([]byte("dialog-preview:"), encodedKey...))
 	id := fmt.Sprintf("%x", digest[:16])
@@ -457,16 +446,28 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		return
 	}
 
+	state, history := previewBookingContext(stored, version, messages)
 	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
 	ctx = context.WithValue(ctx, pilotAttachmentContextKey{}, last.HasAttachments)
 	ctx = context.WithValue(ctx, pilotPhoneContextKey{}, singlePilotPhone(last.Text))
 	ctx = context.WithValue(ctx, bookingTraceKey{}, trace)
-	state := pilotState{Version: version}
 	if previous, phone := previewCancellationContinuation(stored, messages); phone != "" {
 		state = previous
 		ctx = context.WithValue(ctx, pilotCancelPhoneContextKey{}, phone)
 	}
 	page.Turn = pilotRun(ctx, credentials.booking(current.ID), model, state, modelText(last.Text), trace, time.Now(), page.Debug && user.Role == "admin")
+	if page.Turn.State.Intent == "intent_booking_create" && page.Turn.State.Handoff == nil && !page.Turn.DraftFailed {
+		if state.Intent == "intent_booking_create" {
+			base := state
+			base.PreviewBase = nil
+			page.Turn.State.PreviewBase = &base
+		}
+		page.Turn.State.PreviewSource = last.Local
+		page.Turn.State.PreviewReplyHash = ""
+		if page.Turn.Reply != "" && page.Turn.State.OfferID == trace {
+			page.Turn.State.PreviewReplyHash = previewReplyHash(page.Turn.Reply)
+		}
+	}
 	if page.Turn.State.Step == "cancel_choice" && page.Turn.Reply != "" && singlePilotPhone(last.Text) != "" {
 		page.Turn.State.CancelQuestionSource = last.Local
 		page.Turn.State.CancelQuestionHash = previewReplyHash(page.Turn.Reply)

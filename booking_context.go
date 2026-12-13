@@ -1,0 +1,251 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+type bookingPreferences struct {
+	RequestedMaster string `json:",omitempty"`
+	MasterLevel     string `json:",omitempty"`
+	Wishes          string `json:",omitempty"`
+	PreferredTime   string `json:",omitempty"`
+}
+
+type bookingContextPolicy struct {
+	HistoryHours int               `yaml:"history_hours"`
+	Levels       map[string]string `yaml:"master_levels"`
+	patterns     map[string]*regexp.Regexp
+}
+
+func (p *bookingContextPolicy) compile(source string) error {
+	if err := validateSpecSection(source, routerSpecPath, "pilot_booking_context", p); err != nil {
+		return err
+	}
+	if p.HistoryHours < 1 || p.HistoryHours > 168 || len(p.Levels) == 0 {
+		return fmt.Errorf("%s: invalid pilot_booking_context", routerSpecPath)
+	}
+	p.patterns = make(map[string]*regexp.Regexp)
+	for level, pattern := range p.Levels {
+		re, err := regexp.Compile(pattern)
+		if err != nil || level == "" || re.MatchString("") {
+			return fmt.Errorf("%s: invalid master level %q", routerSpecPath, level)
+		}
+		p.patterns[level] = re
+	}
+	return nil
+}
+
+func (p bookingContextPolicy) eligible(masters []BookingMaster, level string) []BookingMaster {
+	if level == "" {
+		return masters
+	}
+	var matches []BookingMaster
+	for _, m := range masters {
+		// Overlapping classifications do not establish a staff level.
+		specialization := strings.TrimSpace(m.Specialization)
+		if !p.patterns[level].MatchString(specialization) {
+			continue
+		}
+		ambiguous := false
+		for other, re := range p.patterns {
+			if other != level && re.MatchString(specialization) {
+				ambiguous = true
+				break
+			}
+		}
+		if !ambiguous {
+			matches = append(matches, m)
+		}
+	}
+	return matches
+}
+
+func (s *pilotState) clearOffer() {
+	s.Options, s.Selected, s.OfferID, s.ConfirmedOfferID, s.OfferAt = nil, nil, "", "", time.Time{}
+}
+
+func previewBookingContext(stored []byte, version int64, messages []dialogMessage) (pilotState, []dialogPreviewLine) {
+	fresh := pilotState{Version: version}
+	last := messages[len(messages)-1]
+	end, err := time.Parse(time.RFC3339Nano, last.Timestamp)
+	if err != nil {
+		return fresh, nil
+	}
+	cutoff := end.Add(-time.Duration(activeSpecBundle.bookingContext.HistoryHours) * time.Hour)
+	var saved pilotState
+	valid := json.Unmarshal(stored, &saved) == nil && saved.Version == version && saved.SpecsVersion == pilotSpecsVersion && saved.Intent == "intent_booking_create" && saved.Handoff == nil && saved.ConfirmedOfferID == "" && saved.PreviewSource != ""
+	history := make([]dialogPreviewLine, 0, len(messages)-1)
+	anchor := -1
+	for i, m := range messages[:len(messages)-1] {
+		sent, err := time.Parse(time.RFC3339Nano, m.Timestamp)
+		if err != nil || sent.Before(cutoff) || sent.After(end) {
+			continue
+		}
+		if valid && !m.Outgoing && m.Local == saved.PreviewSource {
+			anchor = i
+		}
+		if strings.TrimSpace(m.Text) == "" {
+			continue
+		}
+		role := "client"
+		if m.Outgoing {
+			role = "operator"
+		}
+		history = append(history, dialogPreviewLine{role, modelText(m.Text)})
+	}
+	// Regeneration starts with the same input, never the draft for this message.
+	if valid && saved.PreviewSource == last.Local && saved.PreviewBase != nil {
+		base := *saved.PreviewBase
+		base.Version, base.PreviewBase = version, nil
+		if base.OfferID != "" {
+			base.clearOffer()
+			base.Step, base.Pending, base.ExpectedAnswerFor = "", nil, ""
+		}
+		return base, history
+	}
+	if anchor < 0 {
+		return fresh, history
+	}
+	saved.PreviewBase = nil
+	// Parameters may survive intervening questions. A draft can authorize a
+	// slot reply only when the matching text was actually sent immediately before it.
+	sent := messages[len(messages)-2]
+	if !sent.Outgoing || previewReplyHash(sent.Text) != saved.PreviewReplyHash || anchor != len(messages)-3 {
+		saved.clearOffer()
+		saved.Step, saved.Pending, saved.ExpectedAnswerFor = "", nil, ""
+	}
+	saved.PreviewSource, saved.PreviewReplyHash = "", ""
+	return saved, history
+}
+
+// Only accept a unique, short customer reply to a branch list. An operator's
+// list alone and unconfirmed suggestions cannot establish a preference.
+func branchChoiceFromHistory(ctx context.Context, branches []BookingBranch) int64 {
+	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
+	normalize := func(s string) string {
+		return strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(s, ",", " ")), " "))
+	}
+	for i := len(history) - 1; i > 0; i-- {
+		if history[i].Role != "client" || history[i-1].Role != "operator" {
+			continue
+		}
+		text := normalize(history[i].Text)
+		if text == "" {
+			continue
+		}
+		question := normalize(history[i-1].Text)
+		var id int64
+		count := 0
+		for _, b := range branches {
+			found := false
+			for _, address := range []string{b.Address, b.Name} {
+				key := normalize(address)
+				if key == "" || !strings.Contains(question, key) {
+					continue
+				}
+				found = true
+				if text == key || strings.HasSuffix(key, " "+text) && strings.Contains(text, " ") {
+					if id != 0 && id != b.ID {
+						return 0
+					}
+					id = b.ID
+				}
+			}
+			if found {
+				count++
+			}
+		}
+		if count >= 2 {
+			return id
+		}
+	}
+	return 0
+}
+
+func lastVisitBranch(ctx context.Context, booking Booking, branches []BookingBranch, phone string, now time.Time) (int64, error) {
+	var latest time.Time
+	var id int64
+	for _, b := range branches {
+		today := now
+		if loc, err := time.LoadLocation(b.TimeZone); err == nil {
+			today = now.In(loc)
+		}
+		visits, err := booking.GetVisitHistory(ctx, BookingClientQuery{BranchID: b.ID, Phone: phone, DateFrom: today.AddDate(0, 0, -activeSpecBundle.readLimits.AppointmentHistoryDays).Format(time.DateOnly), DateTo: today.Format(time.DateOnly)})
+		if err != nil {
+			return 0, err
+		}
+		for _, v := range visits {
+			if v.BranchID != b.ID || v.Attendance != 1 || !v.StartAt.Before(now) || v.StartAt.IsZero() {
+				continue
+			}
+			if v.StartAt.After(latest) {
+				latest, id = v.StartAt, b.ID
+			} else if v.StartAt.Equal(latest) && id != b.ID {
+				id = 0
+			}
+		}
+	}
+	return id, nil
+}
+
+func mergePreferences(s *pilotState, d pilotDecision) {
+	before := s.bookingPreferences
+	if d.ClearTime || d.After != "" || d.Alternative {
+		s.After, s.AfterExclusive, s.PreferredTime = d.After, d.AfterExclusive, ""
+	}
+	if d.Time != "" {
+		s.PreferredTime = d.Time
+		if d.Time < s.After || (d.Time == s.After && s.AfterExclusive) {
+			s.After, s.AfterExclusive = "", false
+		}
+	}
+	if d.ClearWishes || d.Wishes != "" {
+		s.Wishes = modelText(d.Wishes)
+	}
+	if d.AnyMaster || d.MasterLevel != "" || d.RequestedMaster != "" {
+		s.MasterLevel, s.RequestedMaster = d.MasterLevel, modelText(d.RequestedMaster)
+		if d.AnyMaster {
+			s.MasterLevel, s.RequestedMaster = "", ""
+		}
+		if s.MasterLevel != before.MasterLevel || s.RequestedMaster != before.RequestedMaster || d.AnyMaster {
+			s.Master = BookingMaster{}
+			s.FlexibleBooking = slices.Clone(s.FlexibleBooking)
+			for i := range s.FlexibleBooking {
+				s.FlexibleBooking[i].MasterID = 0
+			}
+			s.clearOffer()
+		}
+	}
+	if d.ClearTime || s.Wishes != before.Wishes {
+		s.clearOffer()
+	}
+}
+
+// Keep prior dates for comparison but discard invalidated references before
+// looking up saved branch-specific IDs or rechecking a previous suggestion.
+func flexiblePrevious(previous, current pilotState) pilotState {
+	previous.Service, previous.Master, previous.FlexibleBooking = current.Service, current.Master, current.FlexibleBooking
+	if current.OfferID == "" {
+		previous.clearOffer()
+	}
+	return previous
+}
+
+func useBookingBranch(query *pilotDecision, previous pilotState, branches []BookingBranch) {
+	if len(query.BranchIDs) > 0 || previous.Intent != "intent_booking_create" {
+		return
+	}
+	id := previous.Branch.ID
+	if len(previous.BranchChoices) == 1 {
+		id = previous.BranchChoices[0]
+	}
+	if id != 0 && slices.ContainsFunc(branches, func(b BookingBranch) bool { return b.ID == id }) {
+		query.BranchIDs = []int64{id}
+	}
+}
