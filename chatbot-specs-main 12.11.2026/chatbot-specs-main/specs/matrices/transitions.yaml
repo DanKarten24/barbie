@@ -48,6 +48,8 @@ spec:
   draft_only_offer_ttl_minutes: 30
   # Totals across one alternative search. A request is one slot query.
   draft_only_search_policy:
+    # Только при отсутствии точного совпадения. Не меняем день, филиал, услугу и мастера.
+    suggest_nearby_times: true
     strategy: balanced
     max_alternatives: 5
     max_date_ranges: 10

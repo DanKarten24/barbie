@@ -56,6 +56,12 @@ func validateRuntimeSources(sources map[string]string) error {
 	// yaml.v3 can silently convert a fractional limit into an integer.
 	for i := 0; i < len(search.Content); i += 2 {
 		field := search.Content[i].Value
+		if field == "suggest_nearby_times" {
+			if search.Content[i+1].ShortTag() != "!!bool" {
+				return fmt.Errorf("%s: spec.draft_only_search_policy.%s requires a boolean", transitionSpecPath, field)
+			}
+			continue
+		}
 		if field != "strategy" && search.Content[i+1].ShortTag() != "!!int" {
 			return fmt.Errorf("%s: spec.draft_only_search_policy.%s requires an integer", transitionSpecPath, field)
 		}

@@ -10,6 +10,7 @@ import (
 )
 
 type bookingSearchPolicy struct {
+	SuggestNearby bool `yaml:"suggest_nearby_times"`
 	MaxAlternatives int    `yaml:"max_alternatives"`
 	MaxDateRanges   int    `yaml:"max_date_ranges"`
 	MaxSearchDays   int    `yaml:"max_search_days"`

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -185,6 +186,115 @@ func alternativeTime(a BookingAlternative, state botState, clock string) bool {
 	})
 }
 
+// Keep exact requests separate from checked alternatives. Only explicit
+// point times may move; ranges and "after" constraints stay hard limits.
+type nearbySearch struct {
+	times []string
+	slots []nearbySlot
+}
+
+type nearbySlot struct {
+	slot BookingSlot
+	gap  int
+}
+
+func exactClocks(a BookingAlternative, s botState) []string {
+	if len(a.TimeWindows) == 0 {
+		if s.PreferredTime != "" {
+			return []string{s.PreferredTime}
+		}
+		return nil
+	}
+	var times []string
+	for _, w := range a.TimeWindows {
+		if w.From == "" || w.From != w.To || w.FromExclusive || w.ToExclusive {
+			return nil
+		}
+		times = append(times, w.From)
+	}
+	return times
+}
+
+func requestedClocks(s botState) []string {
+	if len(s.Alternatives) == 0 {
+		return exactClocks(BookingAlternative{}, s)
+	}
+	var times []string
+	for _, a := range s.Alternatives {
+		clocks := exactClocks(a, s)
+		if len(clocks) == 0 {
+			return nil
+		}
+		for _, clock := range clocks {
+			if !slices.Contains(times, clock) {
+				times = append(times, clock)
+			}
+		}
+	}
+	slices.Sort(times)
+	return times
+}
+
+func unavailableText(times []string) string {
+	if len(times) == 0 || len(times) > 3 {
+		return ""
+	}
+	for _, clock := range times {
+		if _, err := time.Parse("15:04", clock); err != nil || len(clock) != 5 {
+			return ""
+		}
+	}
+	label := times[0]
+	if len(times) > 1 {
+		label = strings.Join(times[:len(times)-1], ", ") + " и " + times[len(times)-1]
+	}
+	return strings.ReplaceAll(botPrompt("unavailable_times"), "{times}", label)
+}
+
+func (n *nearbySearch) consider(slot BookingSlot, clocks []string, s botState) {
+	if n == nil || !activeSpecBundle.searchPolicy.SuggestNearby || len(n.times) == 0 {
+		return
+	}
+	clock := slot.StartAt.Format("15:04")
+	if clock < s.After || (s.AfterExclusive && clock == s.After) {
+		return
+	}
+	gap := 1440
+	for _, target := range clocks {
+		t, err := time.Parse("15:04", target)
+		if err != nil {
+			continue
+		}
+		diff := (slot.StartAt.Hour()-t.Hour())*60 + slot.StartAt.Minute() - t.Minute()
+		gap = min(gap, max(diff, -diff))
+	}
+	if gap > 0 && gap < 1440 {
+		n.slots = append(n.slots, nearbySlot{slot, gap})
+	}
+}
+
+func (n nearbySearch) closest() []BookingSlot {
+	slices.SortStableFunc(n.slots, func(a, b nearbySlot) int {
+		if a.gap != b.gap {
+			return a.gap - b.gap
+		}
+		return a.slot.StartAt.Compare(b.slot.StartAt)
+	})
+	var result []BookingSlot
+	for _, entry := range n.slots {
+		if slices.ContainsFunc(result, func(s BookingSlot) bool {
+			return s.StartAt.Format("2006-01-02 15:04") == entry.slot.StartAt.Format("2006-01-02 15:04")
+		}) {
+			continue
+		}
+		result = append(result, entry.slot)
+		if len(result) == botSlotOfferLimit() {
+			break
+		}
+	}
+	return result
+}
+
 type alternativeMatch struct {
 	Slot     BookingSlot
 	Variant  int
@@ -345,6 +455,24 @@ func (f botFlexibleInput) searchAlternatives(candidates []botFlexibleBranch, sta
 				continue
 			}
 			match := task.match(slot, state)
+			if match.Variant == 0 && f.nearby != nil {
+				for _, v := range task.Variants {
+					a := state.Alternatives[v-1]
+					clocks := exactClocks(a, state)
+					if len(clocks) == 0 || !allowsID(slot.MasterID, a.MasterIDs, a.ExcludedMasterIDs) {
+						continue
+					}
+					if recheck == nil {
+						f.nearby.consider(slot, clocks, state)
+					} else if f.Decision.Time == slot.StartAt.Format("15:04") && slices.ContainsFunc(f.Previous.Options, func(old BookingSlot) bool {
+						return sameBotSlot(old, slot)
+					}) {
+						// Only the specific previously offered and freshly rechecked slot.
+						match.Variant = v
+						break
+					}
+				}
+			}
 			if match.Variant == 0 {
 				rejected["Мастер или время не соответствуют варианту"]++
 				continue

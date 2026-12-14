@@ -385,6 +385,21 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		if state.Handoff != nil || turn.Reply != "" || turn.NoReply() || ctx.Err() != nil {
 			return
 		}
+		if draft.Action == "no_slots" {
+			turn.Reply = botPrompt("no_matching_slots")
+			if text := unavailableText(requestedClocks(*state)); text != "" {
+				turn.Reply = text + " " + botPrompt("other_date_question")
+			}
+			if draft.DiscussPrice && state.Service.ID != 0 {
+				turn.Reply = catalogPriceText(state.Service) + "\n" + turn.Reply
+			}
+			event := addEvent("conversation-ux", "ok", draft.Action, time.Now())
+			event.Detail = slotOfferSpecPath + " · no_matching_slots"
+			if detailed {
+				traceLog.data(requestedClocks(*state), turn.Reply)
+			}
+			return
+		}
 		if draft.Action == "ask_branch" {
 			var addresses []string
 			for _, branch := range in.Branches {
@@ -460,6 +475,21 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		if code := draftValidationFailure(reply, draft.Times, err); code != "" {
 			event := addEvent("conversation-ux", "error", "draft_invalid_or_unavailable", start)
 			event.Detail = draft.Action + " · " + code
+			if draft.Action == "offer_slots" && ctx.Err() == nil && len(state.Options) > 0 && state.OfferID == trace {
+				safe := (botFlexibleInput{}).optionsText(botPrompt("flexible_offer_heading"), state.Options,
+					[]botFlexibleBranch{{Branch: state.Branch, Masters: in.Masters}})
+				if draft.DiscussPrice {
+					safe = catalogPriceText(state.Service) + "\n" + safe
+				}
+				if draftValidationFailure(safe, draft.Times, nil) == "" {
+					turn.Reply = safe
+					addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = slotOfferSpecPath + " · flexible_offer_heading"
+					if detailed {
+						traceLog.data(state.Options, turn.Reply)
+					}
+					return
+				}
+			}
 			if draft.Action == "ask_service" && ctx.Err() == nil {
 				prompt := "recovery_ask_service"
 				if state.RequestedService != "" && state.Intent == "intent_booking_create" {
@@ -1958,6 +1988,24 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		ask("master", "ask_master")
 		return turn
 	}
+	if d.Time != "" && activeSpecBundle.searchPolicy.SuggestNearby &&
+		!slices.ContainsFunc(slots, func(slot BookingSlot) bool { return slot.StartAt.Format("15:04") == d.Time }) {
+		nearby := nearbySearch{times: []string{d.Time}}
+		for _, slot := range slots {
+			nearby.consider(slot, nearby.times, *state)
+		}
+		if options := nearby.closest(); len(options) > 0 {
+			resetOffer()
+			state.Options, state.OfferID, state.OfferAt = options, trace, now
+			ask("slot", "offer_slots")
+			turn.Reply = (botFlexibleInput{Context: ctx, Event: addEvent}).nearbyText(nearby.times, options,
+				[]botFlexibleBranch{{Branch: state.Branch, Masters: masters}})
+			if draft.DiscussPrice {
+				turn.Reply = catalogPriceText(state.Service) + "\n" + turn.Reply
+			}
+			return turn
+		}
+	}
 	state.Options = selectFlexibleOfferSlots(slots, botSlotOfferLimit(), activeSpecBundle.flexibleRanking)
 	state.Selected, state.OfferID, state.ConfirmedOfferID, state.OfferAt = nil, trace, "", now
 	times := []string{}
@@ -2554,6 +2602,7 @@ type botBranchBooking struct {
 }
 
 type botFlexibleInput struct {
+	nearby        *nearbySearch
 	Context       context.Context
 	Booking       BookingCatalog
 	Input         botModelInput
@@ -2679,6 +2728,8 @@ func (f botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 		handleSearchError(resolveErr,"slot_query_failed")
 		return
 	}
+	nearby := nearbySearch{times: requestedClocks(searchState)}
+	f.nearby = &nearby
 	rechecks := 0
 	offerAge := f.Now.Sub(f.Previous.OfferAt)
 	if f.Decide("flexible_before_recheck", map[string]bool{
@@ -2714,6 +2765,7 @@ func (f botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 					}
 					slots,err=f.searchAlternatives(candidates,searchState,&offered)
 				} else {
+					check.PreferredTime = f.Decision.Time
 					slots,err=f.search(candidate,check)
 				}
 				if err != nil {
@@ -2772,6 +2824,7 @@ func (f botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 		}
 		f.Dispatch("Ищу окна с "+from+" по "+state.DateTo, why)
 	}
+	nearby.slots = nil
 	var slots []BookingSlot
 	if planned {
 		if rechecks>0 {
@@ -2797,6 +2850,14 @@ func (f botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 			slots = append(slots, found...)
 		}
 		slices.SortStableFunc(slots, func(a, b BookingSlot) int { return a.StartAt.Compare(b.StartAt) })
+	}
+	if len(slots) == 0 && len(nearby.slots) > 0 {
+		clearOffer()
+		state.Options = nearby.closest()
+		state.OfferID, state.OfferAt = f.Trace, f.Now
+		ask("slot", "offer_slots")
+		turn.Reply = f.nearbyText(nearby.times, state.Options, candidates)
+		return
 	}
 	if action := f.Decide("flexible_after_search", map[string]bool{
 		"no_slots_in_range": len(slots) == 0 && state.DateTo != "",
@@ -2856,6 +2917,21 @@ func botOfferTTL() time.Duration {
 
 func botSlotOfferLimit() int {
 	return activeSpecBundle.maxOfferOptions
+}
+
+func (f botFlexibleInput) nearbyText(times []string, slots []BookingSlot, candidates []botFlexibleBranch) string {
+	prefix := unavailableText(times)
+	if prefix == "" {
+		prefix = botPrompt("unavailable_generic")
+	}
+	if f.Event != nil {
+		event := f.Event("alternative-plan", "ok", "Ближайшие окна в тот же день", time.Now())
+		event.Detail = transitionSpecPath + " · suggest_nearby_times"
+		if trace, _ := f.Context.Value(botTraceContextKey{}).(*botTrace); trace != nil && trace.debug {
+			trace.data(map[string]any{"Запрошено": times}, slots)
+		}
+	}
+	return prefix + "\n" + f.optionsText(botPrompt("nearby_heading"), slots, candidates)
 }
 
 func (f botFlexibleInput) optionsText(prefix string, slots []BookingSlot, candidates []botFlexibleBranch) string {
@@ -3014,6 +3090,7 @@ func (f botFlexibleInput) search(candidate botFlexibleBranch, state botState) ([
 		if state.PreferredTime != "" {
 			filtered = slices.DeleteFunc(filtered, func(slot BookingSlot) bool {
 				if slot.StartAt.Format("15:04") != state.PreferredTime {
+					f.nearby.consider(slot, []string{state.PreferredTime}, state)
 					rejected["Другое время"]++
 					return true
 				}

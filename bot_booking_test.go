@@ -179,15 +179,31 @@ func TestServiceDraftTimeRecovery(t *testing.T) {
 	}
 }
 
-func TestBotDoesNotActivateAnOfferWithoutDraft(t *testing.T) {
+type invalidOfferModel struct{ scriptedBotModel }
+
+func (invalidOfferModel) Draft(context.Context, botDraftInput) (string, botUsage, error) {
+	return "Есть окно в 17:30.", botUsage{}, nil
+}
+
+func TestBotReplacesUnverifiedTimeWithCatalogOffer(t *testing.T) {
+	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	model := invalidOfferModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchID: 1, ServiceID: 1, Date: "2026-12-08"}}}
+	turn := botRun(context.Background(), botFixture{}, model, botState{}, "Запись", botID(), now, true)
+	if turn.DraftFailed || strings.Contains(turn.Reply, "17:30") || !strings.Contains(turn.Reply, "18:30") || !strings.Contains(turn.Reply, "19:00") {
+		t.Fatalf("unsafe offer %q", turn.Reply)
+	}
+}
+
+func TestBotUsesVerifiedOfferWhenDraftUnavailable(t *testing.T) {
 	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	model := scriptedBotModel{
 		decision:  botDecision{Intent: "intent_booking_create", BranchID: 1, ServiceID: 1, Date: "2026-12-08"},
 		failDraft: true,
 	}
 	turn := botRun(context.Background(), botFixture{}, model, botState{}, "Запись", botID(), now, false)
-	if turn.Reply != "" || !turn.DraftFailed || turn.State.OfferID != "" || len(turn.State.Options) > 0 || turn.State.Version != 1 {
-		t.Fatalf("unexpected turn without a draft: %+v", turn)
+	if turn.DraftFailed || turn.State.OfferID == "" || len(turn.State.Options) != 2 || turn.State.Version != 1 ||
+		!draftTimesMatch(turn.Reply, []string{"18:30", "19:00"}) || !strings.Contains(turn.Reply, "Тверская") {
+		t.Fatalf("expected a verified template offer: %+v", turn)
 	}
 }
 

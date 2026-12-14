@@ -24,6 +24,79 @@ func (m alternativeFixtureModel) Extract(_ context.Context, instruction string, 
 	}
 }
 
+type nearbyCatalog struct {
+	planCatalog
+	empty bool
+}
+
+func (b *nearbyCatalog) SearchAvailableSlots(ctx context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
+	slots, err := b.planCatalog.SearchAvailableSlots(ctx, q)
+	if b.empty {
+		return nil, nil
+	}
+	for i, s := range slots {
+		if s.StartAt.Hour() == 12 && s.MasterID == 1 {
+			slots[i].StartAt = s.StartAt.Add(30 * time.Minute)
+			slots[i].EndAt = s.EndAt.Add(30 * time.Minute)
+		}
+	}
+	return slots, err
+}
+
+func TestNearbyTimesStayInScopeAndRequireRecheck(t *testing.T) {
+	b := &nearbyCatalog{}
+	now := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
+	run := func(s botState, d botDecision) botTurn {
+		m := alternativeFixtureModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}, d}
+		return botRun(context.Background(), b, m, s, "В 12ч., в 13ч.", botID(), now, true)
+	}
+	request := botDecision{RequestedService: "маникюр", Alternatives: []BookingAlternative{{
+		BranchIDs: []int64{1}, MasterNames: []string{"Анна"},
+		DateRanges:  []BookingDateRange{{"2026-12-22", "2026-12-22"}},
+		TimeWindows: []BookingTimeWindow{{From: "12:00", To: "12:00"}, {From: "13:00", To: "13:00"}},
+	}}}
+	first := run(botState{}, request)
+	if !strings.Contains(first.Reply, "12:00 и 13:00 свободных мест нет") || len(first.State.Options) < 2 {
+		t.Fatalf("unexpected offer %q, options %v", first.Reply, first.State.Options)
+	}
+	for i, clock := range []string{"12:30", "14:00"} {
+		s := first.State.Options[i]
+		if s.MasterID != 1 || s.BranchID != 1 || s.ServiceID != 1 || s.StartAt.Format("2006-01-02 15:04") != "2026-12-22 "+clock || !strings.Contains(first.Reply, clock) {
+			t.Fatalf("wrong alternative %v %q", s, first.Reply)
+		}
+	}
+	b.queries = nil
+	pick := run(first.State, botDecision{Time: "12:30"})
+	if len(b.queries) != 1 || pick.State.Selected == nil || !sameBotSlot(*pick.State.Selected, first.State.Options[0]) {
+		t.Fatalf("selection %q, queries %v", pick.Reply, b.queries)
+	}
+	b.empty = true
+	if stale := run(first.State, botDecision{Time: "12:30"}); stale.State.Selected != nil || stale.Reply == "" {
+		t.Fatal("stale choice must not be accepted")
+	}
+	if empty := run(botState{}, request); !strings.Contains(empty.Reply, "12:00 и 13:00") || len(empty.State.Options) != 0 || empty.DraftFailed {
+		t.Fatalf("empty search %q", empty.Reply)
+	}
+	b.empty = false
+	request.Alternatives[0].TimeWindows = []BookingTimeWindow{{From: "14:00", To: "14:00"}}
+	if exact := run(botState{}, request); len(exact.State.Options) != 1 || strings.Contains(exact.Reply, "мест нет") {
+		t.Fatalf("exact match %q", exact.Reply)
+	}
+	request.Alternatives[0].TimeWindows = []BookingTimeWindow{{From: "10:00", To: "11:00"}}
+	if bounded := run(botState{}, request); len(bounded.State.Options) != 0 || bounded.Reply == "" {
+		t.Fatalf("range relaxed %q", bounded.Reply)
+	}
+}
+
+func TestNearbySingleTime(t *testing.T) {
+	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchID: 1, ServiceID: 1, Date: "2026-12-08", Time: "19:10"}}
+	turn := botRun(context.Background(), botFixture{}, model, botState{}, "Можно на 19:10?", botID(), now, true)
+	if !strings.Contains(turn.Reply, "19:10 свободных мест нет") || len(turn.State.Options) != 2 || turn.State.Options[0].StartAt.Format("15:04") != "19:00" {
+		t.Fatalf("single %q %v", turn.Reply, turn.State.Options)
+	}
+}
+
 func TestBookingAlternativesEndToEnd(t *testing.T) {
 	b := &planCatalog{}
 	now := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
