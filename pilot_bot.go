@@ -226,6 +226,19 @@ type pilotTurn struct {
 
 var pilotDraftClock = regexp.MustCompile(`\b(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\b`)
 
+// A price-only follow-up can be routed as booking continuation when history contains an active request.
+var pilotPriceOnly = regexp.MustCompile(`(?i)^(?:а\s+)?(?:(?:напишите|подскажите|скажите|сообщите)[,\s]+(?:пожалуйста[,\s]+)?(?:цен[уы]|стоимость|сколько\s+(?:это\s+)?стоит)|(?:сколько\s+(?:это\s+)?стоит|сколько\s+будет\s+стоить|какая\s+цена|цен[ау]|стоимость))(?:[,\s]+пожалуйста)?[?.!\s]*$`)
+
+func catalogPriceText(service BookingService) string {
+	if service.PriceMin == nil || service.PriceMax == nil {
+		return "Точную стоимость по каталогу подсказать не могу."
+	}
+	if *service.PriceMin == *service.PriceMax {
+		return fmt.Sprintf("%g ₽", *service.PriceMin)
+	}
+	return fmt.Sprintf("%g–%g ₽", *service.PriceMin, *service.PriceMax)
+}
+
 func draftTimesMatch(reply string, times []string) bool {
 	found := pilotDraftClock.FindAllString(reply, -1)
 	for _, clock := range found {
@@ -307,6 +320,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			return
 		}
 		draft.bookingPreferences = state.bookingPreferences
+		if draft.Action == "master_unavailable" {
+			draft.PreferredTime = ""
+		}
 		draft.Branch, draft.Service, draft.Date = state.Branch.Name, state.Service.Name, state.Date
 		if draft.DiscussPrice {
 			draft.PriceMin, draft.PriceMax = state.Service.PriceMin, state.Service.PriceMax
@@ -927,11 +943,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			draft.Action = "answer_service_information"
 			facts := []string{modelText(branch.Name), modelText(service.Name)}
 			if info.PriceRequested {
-				if *service.PriceMin == *service.PriceMax {
-					facts = append(facts, fmt.Sprintf("%g ₽", *service.PriceMin))
-				} else {
-					facts = append(facts, fmt.Sprintf("%g–%g ₽", *service.PriceMin, *service.PriceMax))
-				}
+				facts = append(facts, catalogPriceText(service))
 			}
 			if info.DurationRequested {
 				facts = append(facts, fmt.Sprintf("%d мин.", (service.DurationSeconds+59)/60))
@@ -1347,6 +1359,19 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return turn
 	case "ask_service":
 		ask("service", "ask_service")
+		return turn
+	}
+	if pilotPriceOnly.MatchString(strings.TrimSpace(message)) && state.Service.ID != 0 {
+		turn.Reply = catalogPriceText(state.Service)
+		if state.Service.PriceMin != nil && state.Service.PriceMax != nil {
+			turn.Reply = modelText(state.Service.Name) + " — " + turn.Reply
+		}
+		if previous.Intent == "intent_booking_create" {
+			version := state.Version
+			*state = previous
+			state.Version = version
+		}
+		addEvent("conversation-ux", "ok", "answer_price", time.Now())
 		return turn
 	}
 	start = time.Now()

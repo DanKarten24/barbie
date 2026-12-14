@@ -423,6 +423,9 @@ func (m polzaModel) Draft(ctx context.Context, in pilotDraftInput) (string, pilo
 	if bundle := activeSpecBundle; bundle != nil {
 		instruction += "\n" + strings.Join(bundle.uxRules, "\n")
 	}
+	if in.Action == "master_unavailable" {
+		instruction += "\nFor master_unavailable, ask whether to search other masters without mentioning any clock time, even if the message contains one."
+	}
 	usage, err := m.complete(ctx, "Conversation UX", model, instruction, in, &result)
 	return result.Text, usage, err
 }
