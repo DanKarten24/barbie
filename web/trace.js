@@ -191,15 +191,18 @@ function traceRenderPayload(group, payload, copyValues) {
       block.remove();
       continue;
     }
+    if (field === "Input" && traceJSON(text)?.PreviousMemory) {
+      block.remove();
+      continue;
+    }
     block.hidden = false;
     data.hidden = false;
     const output = block.querySelector("pre");
     output.textContent = tracePretty(text);
-    if (field === "Input" || field === "Output") {
-      const value = traceJSON(text);
-      const memory = field === "Input" ? value?.PreviousMemory : value?.ConversationMemory;
+    if (field === "Output") {
+      const memory = traceJSON(text)?.ConversationMemory;
       if (memory) {
-        block.querySelector("h4").textContent = field === "Input" ? "До обновления" : "Память диалога";
+        block.querySelector("h4").textContent = "Память диалога";
         output.hidden = true;
         traceRenderMemory(block, memory);
       }
