@@ -702,6 +702,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			return turn
 		}
 		mode, fact := request.AppointmentRequest.Mode, request.AppointmentRequest.Fact
+		if mode == "current" && !mutation && request.AppointmentRequest.ServiceFilter == "" {
+			request.AppointmentRequest.ServiceFilter = appointmentServiceHint(message)
+		}
 		ordinal := request.AppointmentRequest.Ordinal
 		if ordinal == 0 {
 			ordinal = 1
@@ -827,6 +830,23 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			matches = append(matches, items...)
 		}
 		items := matches
+		if filter := request.AppointmentRequest.ServiceFilter; mode == "current" && !mutation && filter != "" {
+			total := len(items)
+			items = slices.DeleteFunc(items, func(item BookingAppointment) bool {
+				return !appointmentServiceMatches(item, filter)
+			})
+			event := addEvent("appointment-lookup", "ok", "Проверка услуги в записи", time.Now())
+			event.Detail = fmt.Sprintf("Будущих записей %d · подходят по услуге %d", total, len(items))
+			if detailed {
+				traceLog.data(map[string]string{"Услуга": filter}, map[string]int{"Подходят": len(items)})
+			}
+			if total > 0 && len(items) == 0 {
+				state.Step, state.Pending = "appointment_choice", []string{"date"}
+				draft.Action = "ask_appointment_choice"
+				turn.Reply = pilotPrompt("appointment_service_missing")
+				return turn
+			}
+		}
 		if len(items) == 0 && automatic {
 			askPhone()
 			turn.Reply = pilotPrompt("appointment_alternate_phone_question")
@@ -930,6 +950,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			case "time", "general", "list":
 				value = item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04")
 				if mode == "current" && fact == "general" {
+					if request.AppointmentRequest.ServiceFilter != "" {
+						local := item.StartAt.In(today.Location())
+						value = offerDay(local) + " в " + local.Format("15:04")
+					}
 					value = strings.ReplaceAll(pilotPrompt("appointment_active_reply"), "{datetime}", value)
 				}
 			case "master":
@@ -1808,6 +1832,9 @@ func pilotHistoryFiltersAllowed(request pilotDecision) bool {
 	hasRange := request.DateFrom != "" || request.DateTo != ""
 	hasNamedFilter := request.AppointmentRequest.ServiceFilter != "" ||
 		request.AppointmentRequest.ServiceGroupFilter != "" || request.AppointmentRequest.MasterFilter != ""
+	if request.AppointmentRequest.Mode == "current" {
+		return !hasRange && request.AppointmentRequest.ServiceGroupFilter == "" && request.AppointmentRequest.MasterFilter == ""
+	}
 	if request.AppointmentRequest.Mode != "last_visit" {
 		return !hasRange && !hasNamedFilter
 	}
@@ -1818,6 +1845,44 @@ func pilotHistoryFiltersAllowed(request pilotDecision) bool {
 		(request.AppointmentRequest.ServiceFilter == "" || slices.Contains(allowed, "service")) &&
 		(request.AppointmentRequest.ServiceGroupFilter == "" || slices.Contains(allowed, "service_group")) &&
 		(request.AppointmentRequest.MasterFilter == "" || slices.Contains(allowed, "master"))
+}
+
+// Backstop for direct service questions when extraction omits the filter.
+// Calendar expressions and reminders are handled by the appointment extractor.
+var appointmentNamedService = regexp.MustCompile(`(?i)(?:^|[^а-яё])на\s+((?:маникюр|педикюр|стрижк|окрашивани|наращивани|ламинировани|коррекци|укладк)[а-яё]*(?:[ \t]+[а-яё0-9-]+){0,4}?)(?:\s+(?:я\s+)?записан[аы]?|[?!.]|$)`)
+
+func appointmentServiceHint(message string) string {
+	if match := appointmentNamedService.FindStringSubmatch(message); len(match) > 1 {
+		return match[1]
+	}
+	return ""
+}
+
+var appointmentTerms = regexp.MustCompile(`[а-яa-z0-9]+`)
+
+func appointmentServiceMatches(item BookingAppointment, filter string) bool {
+	terms := func(s string) []string {
+		return appointmentTerms.FindAllString(strings.ReplaceAll(serviceKey(s), "ё", "е"), -1)
+	}
+	wanted := terms(filter)
+	if len(wanted) == 0 {
+		return false
+	}
+	return slices.ContainsFunc(item.Services, func(service BookingService) bool {
+		available := terms(service.Name)
+		for _, word := range wanted {
+			if !slices.ContainsFunc(available, func(candidate string) bool {
+				if word == candidate {
+					return true
+				}
+				stem := strings.TrimRight(word, "ауыеиюя")
+				return len([]rune(stem)) >= 4 && stem == strings.TrimRight(candidate, "ауыеиюя")
+			}) {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 func pilotVisitMatchesFilters(item BookingAppointment, request pilotAppointmentRequest) bool {

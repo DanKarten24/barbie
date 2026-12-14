@@ -26,6 +26,29 @@ func (c *selectionCatalog) GetAppointments(_ context.Context, q BookingClientQue
 	return result, nil
 }
 
+func TestCurrentServiceBeforeNearest(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	ctx := withDialogIdentity(context.Background(), nil, credentialStore{}, 1, dialogKey{}, "", "79991234567", false)
+	catalog := &selectionCatalog{&appointmentLookupFixture{}, []BookingAppointment{
+		{BranchID: 1, StartAt: time.Date(2026, 12, 19, 13, 0, 0, 0, time.UTC), Services: []BookingService{{Name: "Женская стрижка — Мастер-эксперт"}}},
+		{BranchID: 2, StartAt: time.Date(2026, 12, 21, 10, 30, 0, 0, time.UTC), Services: []BookingService{{Name: "Маникюр + гель-лак + укрепление гелем — Топ-мастер"}}},
+	}}
+	for _, tc := range []struct{ message, filter, want string }{
+		{"Здравствуйте! На маникюр я записана?)", "", "21 декабря в 10:30"},
+		{"Запись в силе?", "маникюр", "21 декабря в 10:30"},
+		{"А на стрижку?", "", "19 декабря в 13:00"},
+		{"На педикюр я записана?", "", "Не нашла запись"},
+		{"Всё в силе?", "", "19.12.2026 в 13:00"},
+	} {
+		model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_appointment_check",
+			AppointmentRequest: pilotAppointmentRequest{Mode: "current", Fact: "general", ServiceFilter: tc.filter}}}
+		turn := pilotRun(ctx, catalog, model, pilotState{}, tc.message, pilotID(), now, true)
+		if !strings.Contains(turn.Reply, tc.want) {
+			t.Fatalf("%s: %q, want %q", tc.message, turn.Reply, tc.want)
+		}
+	}
+}
+
 func TestCurrentAppointmentSelection(t *testing.T) {
 	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
 	ctx := withDialogIdentity(context.Background(), nil, credentialStore{}, 1, dialogKey{}, "", "79991234567", false)
