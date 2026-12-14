@@ -257,7 +257,7 @@
   <div class="chat-example-mode">
     {{with .Turn.ReplyActionLabel}}<strong>{{.}}</strong>{{end}}
     {{if and .Debug .Turn.TraceID}}
-    <button id="open-preview-debug" class="preview-debug-button" type="button" aria-label="Открыть разбор предпросмотра" title="Разбор предпросмотра" aria-haspopup="dialog"><span aria-hidden="true">☷</span></button>
+    <button id="open-preview-debug" class="preview-debug-button" type="button" aria-label="Debug" title="Debug" aria-haspopup="dialog"><span aria-hidden="true">🐞</span></button>
     {{end}}
     <a class="preview-debug-button preview-refresh" href="?preview=1{{if .Through}}&amp;through={{.Through}}{{end}}" onclick="const status = window.parent.document.getElementById('preview-loading'); if (status) { if (!status.hidden) return false; status.hidden = false; }" aria-label="Сформировать ответ заново" title="Сформировать ответ заново"><span aria-hidden="true">↻</span></a>
     <span style="margin-left:auto">{{if .Through}}Тест по выбранному сообщению{{else}}Ручной режим{{end}}</span>
@@ -273,7 +273,7 @@
   {{if and .Debug .Turn.TraceID}}
   <dialog id="preview-debug" class="pilot-journal" aria-labelledby="preview-debug-title">
     <header class="pilot-turn-header">
-      <h2 id="preview-debug-title">Разбор предпросмотра</h2>
+      <h2 id="preview-debug-title">Debug</h2>
       <form method="dialog"><button class="test-connection" aria-label="Закрыть" type="submit">×</button></form>
     </header>
     {{template "trace" (.Turn.DebugView "")}}
