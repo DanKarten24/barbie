@@ -38,7 +38,7 @@ func TestCurrentServiceBeforeNearest(t *testing.T) {
 		{"Запись в силе?", "маникюр", "21 декабря в 10:30"},
 		{"А на стрижку?", "", "19 декабря в 13:00"},
 		{"На педикюр я записана?", "", "Не нашла запись"},
-		{"Всё в силе?", "", "19.12.2026 в 13:00"},
+		{"Всё в силе?", "", "19 декабря в 13:00"},
 	} {
 		model := scriptedBotModel{decision: botDecision{Intent: "intent_appointment_check",
 			AppointmentRequest: botAppointmentRequest{Mode: "current", Fact: "general", ServiceFilter: tc.filter}}}
@@ -56,7 +56,7 @@ func TestCurrentAppointmentSelection(t *testing.T) {
 		fact, date, clock, want string
 		tie bool
 	}{
-		{"general", "", "", "12.12.2026 в 11:00 в силе", false},
+		{"general", "", "", "Да, запись в силе.\nМаникюр · Second · 12 декабря в 11:00 · Анна", false},
 		{"time", "", "", "11:00", false},
 		{"branch", "", "", "Second", false},
 		{"master", "", "", "Анна", false},

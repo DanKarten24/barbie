@@ -24,7 +24,7 @@ func offerDay(day time.Time) string {
 	return fmt.Sprintf("%d %s", day.Day(), months[day.Month()])
 }
 
-var openAvailability = regexp.MustCompile(`(?i)(?:^|[^а-яё])(?:окн[аоуе]|окон|окош[а-яё]*|свободн[а-яё]*\s+(?:врем[яе]|мест[ао]|слот[а-яё]*)|когда\s+(?:можно|есть|свобод[а-яё]*)|какие\s+есть\s+слоты)(?:$|[^а-яё])`)
+var openAvailability = regexp.MustCompile(`(?i)(?:^|[^а-яё])(?:(?:могу|можно)\s+(?:ли\s+)?(?:я\s+)?записаться|окн[аоуе]|окон|окош[а-яё]*|свободн[а-яё]*\s+(?:врем[яе]|мест[ао]|слот[а-яё]*)|когда\s+(?:можно|есть|свобод[а-яё]*)|какие\s+есть\s+слоты)(?:$|[^а-яё])`)
 var calendarHint = regexp.MustCompile(`(?i)\d|сегодня|завтра|недел|выходн|будн|понедель|вторник|сред[ауые]|четверг|пятниц|суббот|воскресен|месяц|(?:^|[^а-яё])(?:пн|вт|ср|чт|пт|сб|вс|` + botRussianMonthNames + `)(?:$|[^а-яё])`)
 
 func normalizeAvailability(in botModelInput, d *botDecision) {

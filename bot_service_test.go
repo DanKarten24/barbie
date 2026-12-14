@@ -42,7 +42,7 @@ func TestBaseServiceCatalogPolicy(t *testing.T) {
 		want     int64
 		handled  bool
 	}{
-		{"стрижка", "", 0, true}, {" женскую  СТРИЖКУ ", "", 8009810, true}, {"женская стрижка", "top", 8009811, true},
+		{"стрижка", "", 0, true}, {"стрижку", "top", 0, true}, {"мужская стрижка", "", 0, true}, {" женскую  СТРИЖКУ ", "", 8009810, true}, {"женская стрижка", "top", 8009811, true},
 		{"женская стрижка", "expert", 0, true}, {"стрижка чёлки", "", 0, false}, {"стрижка по акции", "", 0, false},
 	} {
 		in := botModelInput{State: botState{RequestedService: tc.q}, Services: services}
@@ -53,18 +53,122 @@ func TestBaseServiceCatalogPolicy(t *testing.T) {
 		}
 	}
 	in := botModelInput{State: botState{RequestedService: "стрижка"}, Services: append(services, BookingService{ID: 99, Name: "Стрижка"})}
-	if _, id, _ := activeSpecBundle.baseServices.resolve(in); id != 99 {
-		t.Fatal("unique base service not found")
+	if _, id, _ := activeSpecBundle.baseServices.resolve(in); id != 0 {
+		t.Fatal("missing gender hint should prompt for a choice")
 	}
-	in.Services = append(in.Services, BookingService{ID: 100, Name: "СТРИЖКА"})
+	in.State.RequestedService = "женская стрижка"
+	in.Services = append(in.Services, BookingService{ID: 100, Name: "ЖЕНСКАЯ СТРИЖКА"})
 	if _, id, ok := activeSpecBundle.baseServices.resolve(in); !ok || id != 0 {
 		t.Fatal("duplicate catalog names must be clarified")
 	}
 }
 
+type namedHaircutCatalog struct {
+	sakkoCatalog
+	ids []int64
+	err error
+}
+
+func (c namedHaircutCatalog) GetMasters(context.Context, int64, int64) ([]BookingMaster, error) {
+	return []BookingMaster{{ID: 1, Name: "Ольга Ф.", ServiceIDs: c.ids}}, c.err
+}
+
+type namedHaircutModel struct{ scriptedBotModel }
+
+func (m namedHaircutModel) Extract(_ context.Context, instruction string, in botModelInput) (botDecision, botUsage, error) {
+	if instruction == botBranchInstruction {
+		return botDecision{BranchIDs: []int64{1}, RequestedService: "стрижка", RequestedMaster: "Ольга Ф."}, botUsage{}, nil
+	}
+	return botDecision{MasterID: 1, Nearest: true}, botUsage{}, nil
+}
+
+func TestNamedHaircutOffer(t *testing.T) {
+	model := namedHaircutModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}}
+	now := time.Date(2026, 12, 14, 8, 44, 0, 0, time.UTC)
+	run := func(c namedHaircutCatalog) botTurn {
+		return botRun(context.Background(), c, model, botState{}, "Здравствуйте! Могу записаться на стрижку к Ольге Ф.?", botID(), now, true)
+	}
+	turn := run(namedHaircutCatalog{ids: []int64{8009811}})
+	if len(turn.State.Options) == 0 || turn.State.Options[0].ServiceID != 8009811 || turn.State.Options[0].MasterID != 1 {
+		t.Fatalf("expected named haircut offer: %+v %s", turn.State, turn.Reply)
+	}
+	failed := run(namedHaircutCatalog{err: context.DeadlineExceeded})
+	if !slices.ContainsFunc(failed.Events, func(e botEvent) bool { return e.Reason == "masters_unavailable" && e.Result == "error" }) {
+		t.Fatal("missing directory error event")
+	}
+}
+
+type correctionCatalog struct{ namedHaircutCatalog }
+
+func (c correctionCatalog) GetServices(ctx context.Context, branch int64) ([]BookingService, error) {
+	services, err := c.sakkoCatalog.GetServices(ctx, branch)
+	return append(services, BookingService{ID: 42, Name: "Мужская стрижка — Топ-мастер"}), err
+}
+
+func TestHaircutCorrectionRechecksSelection(t *testing.T) {
+	model := namedHaircutModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}}
+	catalog := correctionCatalog{namedHaircutCatalog{ids: []int64{8009811, 42}}}
+	now := time.Date(2026, 12, 14, 8, 44, 0, 0, time.UTC)
+	ctx := context.Background()
+	branches, _ := catalog.GetBranches(ctx)
+	slots, _ := catalog.SearchAvailableSlots(ctx, BookingSlotQuery{BranchID: 1, ServiceID: 8009811})
+	previous := botState{Step: "confirmation", Intent: "intent_booking_create", Date: "2026-12-14",
+		Branch: branches[0], Service: BookingService{ID: 8009811, Name: "Женская стрижка — Топ-мастер"},
+		Selected: &slots[0], OfferID: "previous", OfferAt: now, RequestedService: "стрижка"}
+	turn := botRun(ctx, catalog, model, previous, "Нет, мужская!", botID(), now, true)
+	if turn.State.Selected == nil || turn.State.Selected.ServiceID != 42 || turn.State.OfferID == previous.OfferID ||
+		turn.State.ConfirmedOfferID != "" || !strings.Contains(turn.Reply, "Мужская стрижка — Топ-мастер · Сакко, 16 · 14 декабря в 14:00 · Ольга Ф.") {
+		t.Fatalf("wrong correction: %+v %s", turn.State, turn.Reply)
+	}
+}
+
+func TestHaircutDefaults(t *testing.T) {
+	p := activeSpecBundle.baseServices
+	services := []BookingService{{ID: 1, Name: "Женская стрижка"}, {ID: 2, Name: "Мужская стрижка"}}
+	for _, tc := range []struct {
+		hint, query string
+		want        int64
+	}{
+		{"", "стрижка", 1}, {"женский", "стрижка", 1}, {"мужской", "стрижку", 2},
+		{"женский", haircutCorrection("Нет, мужская!"), 2}, {"мужской", "женская стрижка", 1},
+	} {
+		ctx := context.WithValue(context.Background(), memoryFactsKey{}, conversationFacts{"GenderHint": {Value: tc.hint}})
+		in, err := p.forMaster(ctx, sakkoCatalog{}, botModelInput{State: botState{RequestedService: tc.query}, Services: services})
+		if _, id, _ := p.resolve(in); err != nil || id != tc.want {
+			t.Fatalf("%+v: %d %v", tc, id, err)
+		}
+	}
+}
+
+func TestNamedHaircut(t *testing.T) {
+	ctx := context.WithValue(context.Background(), memoryFactsKey{}, conversationFacts{"GenderHint": {Value: "женский"}})
+	p := activeSpecBundle.baseServices
+	services, _ := (sakkoCatalog{}).GetServices(ctx, 1)
+	services = append(services, BookingService{ID: 88, Name: "Женская стрижка — Мастер-эксперт"})
+	in := botModelInput{State: botState{Branch: BookingBranch{ID: 1}, RequestedService: "стрижку"}, Services: services}
+	in.State.RequestedMaster = "Ольга Ф."
+	for _, tc := range []struct {
+		ids  []int64
+		want int64
+	}{
+		{[]int64{8009811, 10693225}, 8009811},
+		{[]int64{88}, 88},
+		{[]int64{8009811, 88}, 0},
+		{[]int64{10693225, 8009805}, 0},
+	} {
+		filtered, err := p.forMaster(ctx, namedHaircutCatalog{ids: tc.ids}, in)
+		if _, got, _ := p.resolve(filtered); err != nil || got != tc.want {
+			t.Fatalf("bindings %v: got %d, %v", tc.ids, got, err)
+		}
+	}
+	if _, err := p.forMaster(ctx, namedHaircutCatalog{err: context.DeadlineExceeded}, in); err == nil {
+		t.Fatal("directory error suppressed")
+	}
+}
+
 func TestBaseServiceSpecValidation(t *testing.T) {
 	src := activeSpecBundle.Sources[servicePolicyPath]
-	for _, change := range [][2]string{{"id: haircut", "id: womens_haircut"}, {"стрижка, стрижку", "стрижка, СТРИЖКА"}, {"catalog_name: Стрижка", "catalog_name: ''"}, {"by_level:", "bad_field:"}, {"standard: Стрижка", "unknown_level: Стрижка"}, {"question: Подскажите", "question: 17:00 Подскажите"}} {
+	for _, change := range [][2]string{{"мужской: мужская стрижка", "мужской: стрижка"}, {"id: haircut", "id: womens_haircut"}, {"стрижка, стрижку", "стрижка, СТРИЖКА"}, {"catalog_name: Стрижка", "catalog_name: ''"}, {"by_level:", "bad_field:"}, {"standard: Стрижка", "unknown_level: Стрижка"}, {"question: Подскажите", "question: 17:00 Подскажите"}} {
 		var p baseServicePolicy
 		if err := p.compile(strings.Replace(src, change[0], change[1], 1), activeSpecBundle.bookingContext.Levels); err == nil {
 			t.Errorf("accepted %v", change)
@@ -130,21 +234,17 @@ func TestSakkoHaircutTrace(t *testing.T) {
 			ctx := context.WithValue(context.Background(), dialogPreviewContextKey{}, []dialogPreviewLine{{"client", "Добрый день хочу записаться на стрижку сегодня или завтра после 14"}})
 			turn := botRun(ctx, sakkoCatalog{}, model, botState{}, "в сакко", botID(), now, true)
 			s := turn.State
-			if s.Handoff != nil || s.Step != "service" || !slices.Equal(s.BranchChoices, []int64{1}) || s.DateFrom != "2026-12-14" || s.DateTo != "2026-12-15" || s.After != "14:00" || !s.AfterExclusive || len(s.Options) > 0 || turn.Reply == "" {
-				t.Fatalf("expected only a service question, got %+v %q", s, turn.Reply)
-			}
-			if !policy {
-				if serviceCalls.Load() != 2 || !slices.ContainsFunc(turn.Events, func(e botEvent) bool { return e.Reason == "service_output_invalid" && e.Result == "error" }) {
-					t.Fatal("missing recovery or failure log")
+			if policy {
+				if serviceCalls.Load() != 0 || len(s.Options) != 1 || s.Options[0].ServiceID != 8009810 || s.Options[0].StartAt.Hour() != 15 {
+					t.Fatalf("expected a standard haircut offer: %+v %s", s, turn.Reply)
 				}
 				return
 			}
-			if serviceCalls.Load() != 0 || !strings.Contains(turn.Reply, "стрижку") {
-				t.Fatal("expected YAML clarification without guessing a service")
+			if s.Handoff != nil || s.Step != "service" || !slices.Equal(s.BranchChoices, []int64{1}) || s.DateFrom != "2026-12-14" || s.DateTo != "2026-12-15" || s.After != "14:00" || !s.AfterExclusive || len(s.Options) > 0 || turn.Reply == "" {
+				t.Fatalf("expected only a service question, got %+v %q", s, turn.Reply)
 			}
-			next := botRun(context.Background(), sakkoCatalog{}, model, s, "женскую", botID(), now.Add(time.Minute), true)
-			if len(next.State.Options) != 1 || next.State.Options[0].ServiceID != 8009810 || next.State.Options[0].BranchID != 1 || next.State.Options[0].StartAt.Hour() != 15 {
-				t.Fatalf("bad followup: %+v %s", next.State, next.Reply)
+			if serviceCalls.Load() != 2 || !slices.ContainsFunc(turn.Events, func(e botEvent) bool { return e.Reason == "service_output_invalid" && e.Result == "error" }) {
+				t.Fatal("missing recovery or failure log")
 			}
 		})
 	}

@@ -10,6 +10,29 @@ import (
 	"time"
 )
 
+func TestHaircutMemory(t *testing.T) {
+	now := time.Now()
+	input := memoryInput{ClientName: "Анна", New: []memoryLine{{"1", "client", "Стрижка", now}}}
+	named, err := applyMemoryPatch(input, memoryPatch{Set: []memoryChange{{"GenderHint", "женский", "1"}}})
+	if err != nil || named["GenderHint"].Source != "name:1" {
+		t.Fatal(named, err)
+	}
+	input = memoryInput{Previous: named, New: []memoryLine{{"2", "client", "Нет, мужская", now}}}
+	patch := memoryPatch{Set: []memoryChange{{"Service", "мужская стрижка", "2"}}}
+	chosen, err := applyMemoryPatch(input, patch)
+	if err != nil || chosen["GenderHint"].Value != "мужской" || chosen["GenderHint"].Source != "haircut:2" {
+		t.Fatal(chosen, err)
+	}
+	patch.Set = append(patch.Set, memoryChange{"OtherRecipient", "да", "2"})
+	other, err := applyMemoryPatch(input, patch)
+	if err != nil || other["GenderHint"] != named["GenderHint"] {
+		t.Fatal(other, err)
+	}
+	if memoryClientName("+79000000000") != "" || memoryDigests(input.New, false, "Анна")[0] == memoryDigests(input.New, false, "Иван")[0] {
+		t.Fatal("profile isolation")
+	}
+}
+
 func TestSharedMemoryPreferences(t *testing.T) {
 	at := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 	old := conversationFacts{"Branch": {Value: "Сакко"}, "Service": {Value: "Стрижка и окрашивание"}}

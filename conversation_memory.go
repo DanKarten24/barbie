@@ -28,6 +28,7 @@ type memoryRequest struct {
 	login, botID string
 	version        int64
 	last, message  string
+	clientName     string
 }
 
 type memoryLine struct {
@@ -50,6 +51,7 @@ type memoryPatch struct {
 }
 
 type memoryInput struct {
+	ClientName   string `json:",omitempty"`
 	Previous     conversationFacts
 	Context, New []memoryLine
 }
@@ -115,10 +117,24 @@ func (r memoryRequest) lines(ctx context.Context, now time.Time) ([]memoryLine, 
 
 // Match the complete prefix, including edited, backfilled and reordered messages.
 // Replaying an older turn cannot overwrite or read a later snapshot.
-func memoryDigests(lines []memoryLine, bot bool) []string {
+// Pass only short name-like labels to the extractor, never contact details.
+var memoryNamePattern = regexp.MustCompile(`^[\pL][\pL .'-]{1,63}$`)
+
+func memoryClientName(raw string) string {
+	name := strings.TrimSpace(raw)
+	if !memoryNamePattern.MatchString(name) || len(strings.Fields(name)) > 3 || strings.EqualFold(name, "Клиент") {
+		return ""
+	}
+	return name
+}
+
+func memoryDigests(lines []memoryLine, bot bool, name ...string) []string {
 	hash := sha256.New()
 	encoder := json.NewEncoder(hash)
 	encoder.Encode(botPrompt("conversation_memory"))
+	if len(name) > 0 && name[0] != "" {
+		encoder.Encode(name[0])
+	}
 	digests := make([]string, len(lines))
 	for i, line := range lines {
 		// Test messages receive their database timestamp only after generation.
@@ -133,16 +149,42 @@ func memoryDigests(lines []memoryLine, bot bool) []string {
 
 func validMemoryField(field string) bool {
 	switch field {
-	case "Service", "Branch", "Master", "Level", "Schedule", "Wishes":
+	case "Service", "Branch", "Master", "Level", "Schedule", "Wishes", "GenderHint", "OtherRecipient":
 		return true
 	}
 	return false
+}
+
+var haircutGenderWord = regexp.MustCompile(`(?i)(?:^|[^\pL])(женск|мужск)(?:ую|ая|ой|ие|их)(?:$|[^\pL])`)
+
+func haircutCorrection(text string) string {
+	switch strings.Trim(strings.TrimPrefix(strings.Trim(serviceKey(text), " .!?"), "нет,"), " .!?") {
+	case "мужская", "мужскую", "мужская стрижка", "мужскую стрижку":
+		return "мужская стрижка"
+	case "женская", "женскую", "женская стрижка", "женскую стрижку":
+		return "женская стрижка"
+	}
+	return ""
+}
+
+func haircutChoice(text string) string {
+	matches := haircutGenderWord.FindAllStringSubmatch(text, -1)
+	if len(matches) != 1 {
+		return ""
+	}
+	if strings.EqualFold(matches[0][1], "мужск") {
+		return "мужской"
+	}
+	return "женский"
 }
 
 func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, error) {
 	next := maps.Clone(input.Previous)
 	if patch.Reset || next == nil {
 		next = conversationFacts{}
+		if hint, ok := input.Previous["GenderHint"]; ok {
+			next["GenderHint"] = hint
+		}
 	}
 	for _, field := range patch.Clear {
 		if !validMemoryField(field) {
@@ -164,7 +206,35 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 			return nil, errStructuredModelReply
 		}
 		seen[change.Field] = true
-		next[change.Field] = memoryFact{value, line.ID, line.SentAt}
+		source := line.ID
+		if change.Field == "GenderHint" {
+			if input.ClientName == "" || (value != "женский" && value != "мужской") || strings.HasPrefix(next["GenderHint"].Source, "haircut:") {
+				continue
+			}
+			source = "name:" + source
+		}
+		next[change.Field] = memoryFact{value, source, line.SentAt}
+	}
+	// A bare correction can follow an offer even when the extractor omits a change.
+	if len(input.New) > 0 && !patch.Reset && !seen["Service"] && strings.Contains(serviceKey(next["Service"].Value), "стрижк") {
+		line := input.New[len(input.New)-1]
+		if choice := haircutCorrection(line.Text); line.Role == "client" && choice != "" {
+			next["Service"] = memoryFact{choice, line.ID, line.SentAt}
+			seen["Service"] = true
+		}
+	}
+	// The sender's preference survives a booking for someone else, but is
+	// neither updated from nor applied to that booking.
+	if next["OtherRecipient"].Value != "" {
+		delete(next, "GenderHint")
+		if previous, ok := input.Previous["GenderHint"]; ok {
+			next["GenderHint"] = previous
+		}
+	} else if service := next["Service"]; seen["Service"] {
+		line := sources[service.Source]
+		if hint := haircutChoice(line.Text); hint != "" && hint == haircutChoice(service.Value) && strings.Contains(serviceKey(service.Value), "стрижк") {
+			next["GenderHint"] = memoryFact{hint, "haircut:" + line.ID, line.SentAt}
+		}
 	}
 	if strings.HasPrefix(next["Branch"].Source, "staff:") &&
 		(next["Master"].Value != input.Previous["Master"].Value || next["Service"].Value != input.Previous["Service"].Value ||
@@ -214,7 +284,20 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	if err != nil {
 		return result, err
 	}
-	digests := memoryDigests(lines, r.botID != "")
+	name := memoryClientName(r.clientName)
+	if r.botID == "" {
+		var displayName string
+		err := r.db.QueryRowContext(ctx, `SELECT COALESCE(display_name,'') FROM dialog_profiles
+ WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4`,
+			r.tenant, r.key.Provider, r.key.AccountID, r.key.ConversationID).Scan(&displayName)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return result, err
+		}
+		if profile := memoryClientName(displayName); profile != "" {
+			name = profile
+		}
+	}
+	digests := memoryDigests(lines, r.botID != "", name)
 	var raw []byte
 	var offset int
 	err = r.db.QueryRowContext(ctx, `SELECT message_count,facts FROM conversation_memory
@@ -240,7 +323,7 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 			size += len(lines[end].Text)
 			end++
 		}
-		input := memoryInput{facts, lines[max(0, offset-4):offset], lines[offset:end]}
+		input := memoryInput{ClientName: name, Previous: facts, Context: lines[max(0, offset-4):offset], New: lines[offset:end]}
 		// Only expose previous preferences as background if the sole missing
 		// message is the current one. Never default from an unverified update.
 		if end == len(lines) && end-offset == 1 {

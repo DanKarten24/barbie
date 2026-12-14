@@ -498,7 +498,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
 	ctx = context.WithValue(ctx, botAttachmentContextKey{}, last.HasAttachments)
 	ctx = withDialogIdentity(ctx, db, credentials, current.ID, key, trace, last.Text, through != 0)
-	ctx = withConversationMemory(ctx, memoryRequest{db: db, tenant: current.ID, key: key, last: last.Local})
+	ctx = withConversationMemory(ctx, memoryRequest{db: db, tenant: current.ID, key: key, last: last.Local, clientName: last.Sender})
 	ctx = context.WithValue(ctx, bookingTraceKey{}, trace)
 	if previous, phone := previewCancellationContinuation(stored, messages); previous.Step == "cancel_choice" {
 		state = previous

@@ -12,6 +12,10 @@ metadata:
   updated: "2026-08-30T00:00:00Z"
 
 bot_prompts:
+  # Общий формат подтверждения: услуга, филиал, дата, время и мастер из выбранного окна.
+  booking_confirmation: |-
+    {details}
+    Подтверждаете запись?
   ask_branch_addresses: |-
     Наши адреса — {addresses}. Куда вам удобнее подойти?
   clarify_visit_services: |-

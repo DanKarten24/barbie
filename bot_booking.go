@@ -228,6 +228,31 @@ type botTurn struct {
 
 var botDraftClock = regexp.MustCompile(`\b(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\b`)
 
+func visitDetails(branch BookingBranch, start time.Time, master string, services []BookingService) string {
+	var names []string
+	for _, s := range services {
+		if name := strings.TrimSpace(modelText(s.Name)); name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	parts := []string{}
+	if len(names) > 0 {
+		parts = append(parts, strings.Join(names, ", "))
+	}
+	address := shortBranchName(branch.Name)
+	if branch.Address != "" && !strings.ContainsAny(address, "0123456789") {
+		address = shortBranchName(branch.Address)
+	}
+	if address == "" {
+		address = "Филиал не указан"
+	}
+	if strings.TrimSpace(master) == "" {
+		master = "Мастер не указан"
+	}
+	parts = append(parts, modelText(address), offerDay(start)+" в "+start.Format("15:04"), modelText(master))
+	return strings.Join(parts, " · ")
+}
+
 func catalogPriceText(service BookingService) string {
 	if service.PriceMin == nil || service.PriceMax == nil {
 		return "Точную стоимость по каталогу подсказать не могу."
@@ -342,6 +367,15 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			turn.Reply = botPrompt(recoveryPrompt)
 			event := addEvent("conversation-ux", "ok", draft.Action, time.Now())
 			event.Detail = "transitions.bot_prompts." + recoveryPrompt
+			if detailed {
+				traceLog.data(traceParameters(*state), turn.Reply)
+			}
+			return
+		}
+		if draft.Action == "ask_confirmation" && state.Selected != nil {
+			details := visitDetails(state.Branch, state.Selected.StartAt, draft.Master, []BookingService{state.Service})
+			turn.Reply = strings.ReplaceAll(botPrompt("booking_confirmation"), "{details}", details)
+			addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = uxSpecPath + " · booking_confirmation"
 			if detailed {
 				traceLog.data(traceParameters(*state), turn.Reply)
 			}
@@ -544,7 +578,14 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}
 	route := func(in botModelInput, instruction, component, stage string) (botDecision, error) {
 		if instruction == botServiceInstruction && stage == "service_parameters_checked" {
-			if rule, id, matched := activeSpecBundle.baseServices.resolve(in); matched {
+			started := time.Now()
+			serviceInput, err := activeSpecBundle.baseServices.forMaster(ctx, booking, in)
+			if err != nil {
+				addEvent("master-directory-read", "error", "masters_unavailable", started)
+				fail("masters_unavailable")
+				return botDecision{}, err
+			}
+			if rule, id, matched := activeSpecBundle.baseServices.resolve(serviceInput); matched {
 				reason := "base_service_selected"
 				if id == 0 {
 					reason = "base_service_ambiguous"
@@ -555,7 +596,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				event.Why = "Проверить точное название базовой услуги в каталоге выбранного филиала"
 				if detailed {
 					traceLog.data(map[string]any{"Филиал": in.State.Branch.Name, "Запрос": in.State.RequestedService,
-						"Уровень": in.State.MasterLevel, "Искомое название": rule.target(in.State.MasterLevel)},
+						"Уровень": serviceInput.State.MasterLevel, "Искомое название": rule.target(serviceInput.State.MasterLevel)},
 						map[string]any{"ServiceID": id, "Нужно уточнение": id == 0})
 				}
 				return botDecision{Intent: state.Intent, ServiceID: id, ServiceAmbiguous: id == 0}, nil
@@ -972,11 +1013,8 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			case "time", "general", "list":
 				value = item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04")
 				if mode == "current" && fact == "general" {
-					if request.AppointmentRequest.ServiceFilter != "" {
-						local := item.StartAt.In(today.Location())
-						value = offerDay(local) + " в " + local.Format("15:04")
-					}
-					value = strings.ReplaceAll(botPrompt("appointment_active_reply"), "{datetime}", value)
+					details := visitDetails(branch, item.StartAt.In(today.Location()), item.MasterName, item.Services)
+					value = strings.ReplaceAll(botPrompt("appointment_active_reply"), "{details}", details)
 				}
 			case "master":
 				if len(item.Services) <= 1 { value = modelText(item.MasterName) }
@@ -1228,6 +1266,16 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		return turn
 	}
 	memoryDefaults(ctx, &d)
+	if strings.Contains(serviceKey(previous.Service.Name), "стрижк") {
+		if choice := haircutCorrection(message); choice != "" {
+			d.RequestedService, d.ChangeService, d.Confirm = choice, true, false
+			if previous.Step == "confirmation" && previous.Selected != nil && d.Time == "" && d.Date == "" && d.DateFrom == "" && d.DateTo == "" {
+				d.Date = previous.Selected.StartAt.Format(time.DateOnly)
+				d.Time = previous.Selected.StartAt.Format("15:04")
+				d.Nearest, d.DateNeedsClarification = false, false
+			}
+		}
+	}
 	if len(d.Participants)>0 {
 		state.Participants=d.Participants
 		if len(d.Participants)>1||len(d.Participants[0].Services)>1 {

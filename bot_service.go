@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -14,6 +15,7 @@ type baseServiceRule struct {
 	Phrases     []string          `yaml:"phrases"`
 	CatalogName string            `yaml:"catalog_name"`
 	ByLevel     map[string]string `yaml:"by_level"`
+	ByGender    map[string]string `yaml:"by_gender"`
 	Question    string            `yaml:"question"`
 }
 
@@ -53,6 +55,14 @@ func (p *baseServicePolicy) compile(source string, levels map[string]string) err
 			p.lookup[key] = i
 		}
 	}
+	for _, r := range p.Rules {
+		for gender, phrase := range r.ByGender {
+			i, ok := p.lookup[serviceKey(phrase)]
+			if !ok || len(p.Rules[i].ByGender) != 0 || (gender != "default" && gender != "женский" && gender != "мужской") {
+				return fmt.Errorf("%s: invalid gender mapping for %s", servicePolicyPath, r.ID)
+			}
+		}
+	}
 	return nil
 }
 
@@ -71,13 +81,13 @@ func (p baseServicePolicy) resolve(in botModelInput) (baseServiceRule, int64, bo
 		return baseServiceRule{}, 0, false
 	}
 	rule := p.Rules[i]
-	name := rule.target(in.State.MasterLevel)
-	if name == "" {
+	if len(rule.ByGender) > 0 {
 		return rule, 0, true
 	}
+	name := rule.target(in.State.MasterLevel)
 	var id int64
 	for _, s := range in.Services {
-		if serviceKey(s.Name) != serviceKey(name) {
+		if name == "" || serviceKey(s.Name) != serviceKey(name) {
 			continue
 		}
 		if id != 0 || s.ID <= 0 {
@@ -86,6 +96,75 @@ func (p baseServicePolicy) resolve(in botModelInput) (baseServiceRule, int64, bo
 		id = s.ID
 	}
 	return rule, id, true
+}
+
+// Only use a different tier when the named master offers exactly one
+// matching variant. Keep the client's explicit level intact.
+func (p baseServicePolicy) forMaster(ctx context.Context, catalog BookingCatalog, in botModelInput) (botModelInput, error) {
+	i, ok := p.lookup[serviceKey(in.State.RequestedService)]
+	if !ok || in.State.Service.ID != 0 {
+		return in, nil
+	}
+	if variants := p.Rules[i].ByGender; len(variants) > 0 {
+		facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
+		phrase := variants[facts["GenderHint"].Value]
+		if facts["OtherRecipient"].Value != "" || len(in.State.Participants) > 0 {
+			phrase = ""
+		}
+		if phrase == "" {
+			phrase = variants["default"]
+		}
+		if phrase == "" {
+			return in, nil
+		}
+		in.State.RequestedService = phrase
+	}
+	if in.State.RequestedMaster == "" {
+		return in, nil
+	}
+	match, err := findStaffBranch(ctx, catalog, []BookingBranch{in.State.Branch}, in.State.RequestedMaster, in.State.RequestedService)
+	if err != nil || match.master.ID == 0 {
+		return in, err
+	}
+	ids := match.master.ServiceIDs
+	if directory, ok := catalog.(interface {
+		services(context.Context, int64, int64) ([]BookingService, error)
+	}); ok {
+		services, err := directory.services(ctx, match.branch.CompanyID, match.master.ID)
+		if err != nil {
+			return in, err
+		}
+		for _, s := range services {
+			ids = append(ids, s.ID)
+		}
+	}
+	var available []BookingService
+	for _, s := range in.Services {
+		if slices.Contains(ids, s.ID) {
+			available = append(available, s)
+		}
+	}
+	in.Services = available
+	rule, id, _ := p.resolve(in)
+	if id != 0 || in.State.MasterLevel != "" {
+		return in, nil
+	}
+	var level string
+	for _, s := range available {
+		if serviceKey(s.Name) == serviceKey(rule.CatalogName) {
+			return in, nil // Duplicate base names still require clarification.
+		}
+		for key, name := range rule.ByLevel {
+			if serviceKey(s.Name) == serviceKey(name) {
+				if level != "" {
+					return in, nil
+				}
+				level = key
+			}
+		}
+	}
+	in.State.MasterLevel = level
+	return in, nil
 }
 
 // The service matcher has no calendar or master selection responsibilities.

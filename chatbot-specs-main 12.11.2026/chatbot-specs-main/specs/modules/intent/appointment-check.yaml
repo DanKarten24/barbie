@@ -24,7 +24,8 @@ bot_prompts:
   appointment_service_missing: |-
     Не нашла запись на эту услугу. Подскажите, на какую дату вы записывались?
   appointment_active_reply: |-
-    Да, ваша запись на {datetime} в силе.
+    Да, запись в силе.
+    {details}
   appointment_choice_question: |-
     Нашла несколько записей. Подскажите, пожалуйста, дату или филиал нужной записи.
   appointment_phone_question: |-

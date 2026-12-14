@@ -110,6 +110,9 @@ func TestBotBookingPriceAndDateCorrection(t *testing.T) {
 		t.Fatalf("price interruption: %+v", price)
 	}
 	pick := talk("Тогда давайте в 19:00.", botDecision{Time: "19:00"})
+	if !strings.Contains(pick.Reply, "Маникюр · Тверская · 8 декабря в 19:00 · Анна") || !strings.Contains(pick.Reply, "Подтверждаете запись?") {
+		t.Fatalf("missing confirmation details: %s", pick.Reply)
+	}
 	if state.Selected == nil || state.Step != "confirmation" || state.Selected.StartAt.Format("15:04") != "19:00" {
 		t.Fatalf("slot selection: %+v", pick)
 	}
