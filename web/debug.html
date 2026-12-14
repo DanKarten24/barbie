@@ -80,9 +80,6 @@
             </details>
             {{else if .HasPayload}}{{template "trace-payload" .}}{{end}}
           {{end}}
-          <details class="trace-raw-meta"><summary>Коды событий</summary>
-            <ul>{{range .Entries}}<li><code>{{.Component}} · {{.Result}} · {{.Reason}}</code></li>{{end}}</ul>
-          </details>
         </section>
       {{end}}
       <section class="trace-pane" data-trace-parameters hidden>
