@@ -62,7 +62,9 @@
             <p class="trace-subtitle">{{$step.ActorLabel}}</p>
             <h3>{{$step.OperationLabel}}</h3>
             {{if $step.Why}}<p><strong>Зачем</strong> {{$step.Why}}</p>{{end}}
-            <p><strong>Результат</strong> {{$step.TraceResult}}</p>
+            {{if or (ne $step.Component "conversation-memory") (ne $step.TraceResult "ok")}}
+              <p><strong>Результат</strong> {{$step.TraceResult}}</p>
+            {{end}}
             {{if $step.Detail}}<p>{{$step.Detail}}</p>{{end}}
           </div>
           <div class="trace-links" data-trace-links hidden></div>
