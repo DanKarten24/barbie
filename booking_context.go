@@ -126,7 +126,7 @@ func previewBookingContext(stored []byte, version int64, messages []dialogMessag
 
 // Only accept a unique, short customer reply to a branch list. An operator's
 // list alone and unconfirmed suggestions cannot establish a preference.
-func branchChoiceFromHistory(ctx context.Context, branches []BookingBranch) int64 {
+func branchChoiceFromHistory(ctx context.Context, branches []BookingBranch) (int64, string) {
 	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
 	normalize := func(s string) string {
 		return strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(s, ",", " ")), " "))
@@ -152,7 +152,7 @@ func branchChoiceFromHistory(ctx context.Context, branches []BookingBranch) int6
 				found = true
 				if text == key || strings.HasSuffix(key, " "+text) && strings.Contains(text, " ") {
 					if id != 0 && id != b.ID {
-						return 0
+						return 0, history[i].Text
 					}
 					id = b.ID
 				}
@@ -162,10 +162,10 @@ func branchChoiceFromHistory(ctx context.Context, branches []BookingBranch) int6
 			}
 		}
 		if count >= 2 {
-			return id
+			return id, history[i].Text
 		}
 	}
-	return 0
+	return 0, ""
 }
 
 func lastVisitBranch(ctx context.Context, booking Booking, branches []BookingBranch, phone string, now time.Time) (int64, error) {

@@ -1,0 +1,382 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+)
+
+type traceView struct {
+	Turn pilotTurn
+	ID   string
+}
+
+func (turn pilotTurn) DebugView(id string) traceView { return traceView{turn, id} }
+
+func (e pilotEvent) Technical() bool {
+	if e.Result == "error" || e.HasChanges {
+		return false
+	}
+	switch e.Reason {
+	case "spec_bundle_loaded", "router_spec_rule", "start_booking", "keep_parameters", "keep_offer", "retain_dates", "retain_nearest", "retain_time_constraint", "continue_booking":
+		return true
+	}
+	return e.Component == "orchestrator-dispatch" && !strings.HasPrefix(e.Reason, "Определяю")
+}
+
+func (e pilotEvent) ActorLabel() string {
+	if e.Checkpoint != "" {
+		return "Правила YAML"
+	}
+	switch e.Component {
+	case "router", "Router":
+		return "Маршрутизатор"
+	case "booking-extraction", "Нормализация":
+		return "Нормализация"
+	case "conversation-ux", "Conversation UX":
+		return "Подготовка ответа"
+	case "orchestrator-model", "Orchestrator · проверка неоднозначности":
+		return "Проверка неоднозначности"
+	case "branch-directory-read", "service-catalog-read", "master-directory-read", "slot-search", "appointment-lookup", "visit-history-read":
+		return "Сервис записи"
+	case "YCLIENTS":
+		return e.Component
+	default:
+		return "Сценарий Go"
+	}
+}
+
+func (e pilotEvent) OperationLabel() string {
+	if e.Checkpoint != "" {
+		if title := traceCheckpoints[e.Checkpoint]; title != "" {
+			return title
+		}
+		return e.Checkpoint
+	}
+	switch e.Component {
+	case "orchestrator-dispatch":
+		return e.Reason
+	case "orchestrator-route":
+		if e.Reason == "draft_intent_transition" {
+			return "Выбрать сценарий для цели клиента"
+		}
+	case "orchestrator-start":
+		if e.Reason == "prepare_context" {
+			return "Собрать историю и параметры"
+		}
+	case "router":
+		return "Определить цель обращения"
+	case "booking-extraction":
+		switch e.Reason {
+		case "branch_parameters_checked":
+			return "Найти филиал и пожелания"
+		case "service_parameters_checked":
+			return "Сопоставить услугу с каталогом"
+		case "master_parameters_checked":
+			return "Уточнить мастера, дату и время"
+		}
+	case "appointment-lookup":
+		return "Найти запись клиента"
+	case "visit-history-read":
+		return "Проверить прошлые визиты"
+	case "orchestrator":
+		return "Выбрать действие для ответа"
+	}
+	return e.StageLabel()
+}
+
+var traceCheckpoints = map[string]string{
+	"booking_branch_default":         "Можно ли взять филиал из истории?",
+	"promo_information":              "Какие условия акции сообщить?",
+	"loyalty_information":            "Доступны ли данные о бонусах?",
+	"appointment_lookup_scope":       "Достаточно ли данных для поиска записи?",
+	"cancellation_disambiguation":    "Какую запись отменить?",
+	"appointment_mutation_result":    "Как обработать изменение записи?",
+	"replacement_search":             "Можно ли искать время для переноса?",
+	"history_group_scope":            "Какие услуги учитывать в истории?",
+	"appointment_record_selection":   "Какой визит подходит?",
+	"appointment_lookup_result":      "Что сообщить о записи?",
+	"complaint_triage":               "Нужна ли срочная передача жалобы?",
+	"consultation_scope":             "Можно ли ответить по каталогу?",
+	"consultation_facts":             "Какие данные об услуге доступны?",
+	"branch_information":             "Какие сведения о филиале нужны?",
+	"booking_path":                   "Как продолжить запись?",
+	"booking_advisory":               "Нужно ли уточнение модели?",
+	"day_reference":                  "От какой даты считать день?",
+	"date_clarification":             "Нужно ли уточнить месяц?",
+	"timing_resolution":              "Как применить дату и время?",
+	"branch_scope_source":            "Где искать свободное время?",
+	"single_branch_source":           "Какой филиал использовать?",
+	"service_source":                 "Какую услугу использовать?",
+	"master_source":                  "Какого мастера выбрать?",
+	"timing_source":                  "Откуда взять время?",
+	"flexible_search_day":            "Нашлись ли окна в этот день?",
+	"after_initial_parameters":       "Как применить пожелания?",
+	"after_branch_resolution":        "Изменился ли филиал?",
+	"branch_question":                "Нужно ли спросить филиал?",
+	"after_service_resolution":       "Изменилась ли услуга?",
+	"service_question":               "Нужно ли уточнить услугу?",
+	"after_booking_parameter_change": "Нужно ли обновить предложение?",
+	"before_search":                  "Можно ли искать окна?",
+	"after_search":                   "Что предложить по итогам поиска?",
+	"flexible_date_source":           "Какие даты проверить?",
+	"flexible_nearest_mode":          "Искать ли ближайший день?",
+	"flexible_time_source":           "Какое время учитывать?",
+	"flexible_saved_parameters":      "Какие параметры филиала сохранить?",
+	"flexible_before_search":         "Готовы ли параметры поиска?",
+	"before_confirmation":            "Нужно ли перепроверить окно?",
+	"after_confirmation_recheck":     "Осталось ли окно доступным?",
+	"flexible_before_recheck":        "Можно ли проверить выбранное время?",
+	"flexible_after_recheck":         "Подтвердилась ли доступность?",
+	"flexible_after_search":          "Как продолжить после поиска?",
+}
+
+// Payloads live only in expiring debug storage. Event metadata is also used
+// by the regular journal, so never put model data or snapshots there.
+func (t *pilotTrace) payload(i int) *pilotPayload {
+	ps := t.turn.Payloads
+	if len(ps) > 0 && ps[len(ps)-1].Event == i {
+		return &ps[len(ps)-1]
+	}
+	t.turn.Events[i].HasPayload = true
+	t.turn.Payloads = append(ps, pilotPayload{Event: i})
+	return &t.turn.Payloads[len(ps)]
+}
+
+func traceJSON(v any) string {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "Данные недоступны"
+	}
+	return limitDebugText(redactModelDebug(string(raw), ""))
+}
+
+func (t *pilotTrace) data(in, out any) {
+	if !t.debug {
+		return
+	}
+	p := t.payload(len(t.turn.Events) - 1)
+	p.Input, p.Output = traceJSON(in), traceJSON(out)
+}
+
+// Bind completed calls to their actual operation even when another YAML
+// decision was evaluated between the provider reply and Go validation.
+func (t *pilotTrace) outcome() *pilotEvent {
+	i := len(t.turn.Events) - 1
+	e := &t.turn.Events[i]
+	e.StepID = i + 1
+	switch e.Component {
+	case "orchestrator-dispatch":
+		return e
+	case "orchestrator-route", "orchestrator-start":
+	default:
+		e.Why = t.purpose
+		t.purpose = ""
+		for _, idx := range t.pending {
+			t.turn.Events[idx].ParentStepID = e.StepID
+		}
+		t.pending = nil
+	}
+	if t.debug {
+		t.observe(i)
+	}
+	return e
+}
+
+func traceParameters(s pilotState) map[string]any {
+	m := map[string]any{
+		"Сценарий": s.Intent, "Этап": s.Step, "Ожидаемый ответ": s.ExpectedAnswerFor,
+		"Филиал": s.Branch.Name, "ID филиала": s.Branch.ID, "Филиалы": slices.Clone(s.BranchChoices),
+		"Запрошенная услуга": s.RequestedService, "Услуга": s.Service.Name, "ID услуги": s.Service.ID,
+		"Мастер": s.Master.Name, "ID мастера": s.Master.ID, "Категория мастера": s.MasterLevel,
+		"Запрошенный мастер": s.RequestedMaster, "Пожелания": s.Wishes, "Желаемое время": s.PreferredTime,
+		"Дата": s.Date, "С даты": s.DateFrom, "По дату": s.DateTo, "Ближайшее время": s.Nearest,
+		"После": s.After, "Строго позже": s.AfterExclusive, "Предложенные окна": slices.Clone(s.Options),
+		"Выбранное окно": s.Selected, "Параметры филиалов": slices.Clone(s.FlexibleBooking),
+	}
+	for k, v := range m {
+		if reflect.ValueOf(v).IsZero() {
+			delete(m, k)
+		}
+	}
+	return m
+}
+
+func traceDecisionFields(d pilotDecision) map[string]any {
+	result := map[string]any{}
+	v := reflect.ValueOf(d)
+	for i := 0; i < v.NumField(); i++ {
+		if !v.Field(i).IsZero() {
+			result[v.Type().Field(i).Name] = v.Field(i).Interface()
+		}
+	}
+	return result
+}
+
+func (t *pilotTrace) observe(i int) {
+	next := traceParameters(t.turn.State)
+	// Flexible searches retain a list of IDs instead of a single Branch.
+	if len(t.turn.State.BranchChoices) > 0 {
+		names := make([]string, 0, len(t.turn.State.BranchChoices))
+		for _, id := range t.turn.State.BranchChoices {
+			for _, branch := range t.branches {
+				if branch.ID == id {
+					names = append(names, branch.Name)
+					break
+				}
+			}
+		}
+		if len(names) > 0 {
+			next["Названия филиалов"] = names
+		}
+	}
+	changes := map[string]map[string]any{}
+	for k, v := range next {
+		if !reflect.DeepEqual(t.last[k], v) {
+			changes[k] = map[string]any{"before": t.last[k], "after": v}
+		}
+	}
+	for k, v := range t.last {
+		if _, ok := next[k]; !ok {
+			changes[k] = map[string]any{"before": v, "after": nil}
+		}
+	}
+	t.last = next
+	if len(changes) > 0 {
+		t.turn.Events[i].HasChanges = true
+		p := t.payload(i)
+		if p.Changes != "" {
+			var earlier map[string]map[string]any
+			if json.Unmarshal([]byte(p.Changes), &earlier) == nil {
+				for k, v := range earlier {
+					if c := changes[k]; c != nil {
+						c["before"] = v["before"]
+					} else {
+						changes[k] = v
+					}
+				}
+			}
+		}
+		p.Changes = traceJSON(changes)
+	}
+}
+
+func (t *pilotTrace) decision(key string, facts map[string]bool, selected bookingDecisionRule) {
+	var checks []map[string]any
+	matched := false
+	for _, r := range activeSpecBundle.bookingDecisions[key] {
+		status := "Пропущено после выбора"
+		var failed []string
+		if !matched {
+			for _, k := range r.All {
+				if !facts[k] {
+					failed = append(failed, k)
+				}
+			}
+			status = "Условия не выполнены"
+			if r.ID == selected.ID {
+				matched = true
+				status = "Выбрано"
+			}
+		}
+		item := map[string]any{"id": r.ID, "all": r.All, "action": r.Action, "Статус": status}
+		if len(failed) > 0 {
+			item["Не выполнены"] = failed
+		}
+		checks = append(checks, item)
+	}
+	t.data(facts, map[string]string{"Правило": selected.ID, "Действие": selected.Action})
+	t.payload(len(t.turn.Events) - 1).Rule = traceJSON(map[string]any{"Файл": transitionSpecPath, "Проверка": key, "Правила по порядку": checks})
+}
+
+func (t *pilotTrace) catalogBranches(branches []BookingBranch) {
+	if t.debug {
+		t.branches = branches
+		t.data("Филиалы сети", branches)
+	}
+}
+
+func traceCatalog(ctx context.Context, branch int64, services []BookingService) {
+	if t, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace); t != nil && t.debug {
+		t.data(map[string]int64{"ID филиала": branch}, map[string]any{"Количество": len(services), "Услуги": services})
+	}
+}
+
+func traceMasters(ctx context.Context, branch, service int64, level string, all, eligible []BookingMaster) {
+	if t, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace); t != nil && t.debug {
+		t.data(map[string]any{"ID филиала": branch, "ID услуги": service, "Категория": level, "Всего": len(all)}, map[string]any{"Исключено по категории": len(all) - len(eligible), "Подходят": eligible})
+	}
+}
+
+func traceSlots(ctx context.Context, branch, service, master int64, date string, s pilotState, all, filtered []BookingSlot, rejected map[string]int) {
+	if t, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace); t != nil && t.debug {
+		t.data(map[string]any{"ID филиала": branch, "ID услуги": service, "ID мастера": master, "Дата": date, "После": s.After, "Строго позже": s.AfterExclusive, "Желаемое время": s.PreferredTime}, map[string]any{"Получено": len(all), "Отсеяно": len(all) - len(filtered), "Причины": rejected, "Осталось": len(filtered), "Результат": filtered})
+	}
+}
+
+var traceActions = map[string]string{
+	"answer_appointment_information": "Ответить о записи",
+	"answer_branch_information":      "Сообщить сведения о филиале",
+	"answer_service_information":     "Сообщить сведения об услуге",
+	"ask_appointment_phone":          "Запросить телефон для поиска записи",
+	"ask_cancel_choice":              "Уточнить, какую запись отменить",
+	"ask_complaint_context":          "Уточнить обстоятельства жалобы",
+	"check_replacement_slots":        "Проверить окна для переноса",
+	"clarify_date":                   "Уточнить дату",
+	"clear_dates":                    "Сбросить даты",
+	"clear_master":                   "Сбросить мастера",
+	"clear_offer":                    "Сбросить старое предложение",
+	"continue_booking":               "Продолжить запись",
+	"continue_mutation_result":       "Продолжить обработку изменения",
+	"continue_search":                "Продолжить поиск",
+	"disable_nearest":                "Отключить поиск ближайшего окна",
+	"enable_nearest":                 "Искать ближайшее окно",
+	"explain_general_welcome":        "Объяснить условия первого визита",
+	"handoff":                        "Передать оператору",
+	"keep_handoff":                   "Оставить передачу оператору",
+	"keep_offer":                     "Сохранить предложение",
+	"keep_parameters":                "Сохранить параметры",
+	"leave_branch_unresolved":        "Филиал не определён",
+	"leave_date_unresolved":          "Дата не определена",
+	"lookup_appointment":             "Искать запись",
+	"lookup_visit_branch":            "Проверить филиал прошлого визита",
+	"merge_timing":                   "Объединить параметры времени",
+	"prepare_cancel_handoff":         "Передать отмену оператору",
+	"read_master_directory":          "Проверить мастеров",
+	"read_service_catalog":           "Проверить услуги",
+	"recheck_slot":                   "Перепроверить окно",
+	"replace_time_constraint":        "Обновить ограничение времени",
+	"replace_with_date_range":        "Применить диапазон дат",
+	"replace_with_exact_date":        "Применить точную дату",
+	"reset_branch_dependents":        "Сбросить параметры прежнего филиала",
+	"reset_service_dependents":       "Сбросить мастера и предложение",
+	"retain_branch_scope":            "Сохранить выбранные филиалы",
+	"retain_dates":                   "Сохранить даты",
+	"retain_nearest":                 "Сохранить режим поиска",
+	"retain_time_constraint":         "Сохранить ограничение времени",
+	"return_matches":                 "Подходящие окна найдены",
+	"search_new_slots":               "Искать другие окна",
+	"search_slots":                   "Найти свободные окна",
+	"select_record":                  "Выбрать запись",
+	"start_without_saved_parameters": "Начать без сохранённых параметров",
+	"use_branch_snapshot":            "Взять сохранённые параметры филиала",
+	"use_branch_value":               "Взять значение из разбора филиала",
+	"use_catalog_branch":             "Взять единственный филиал каталога",
+	"use_current_month_date":         "Взять дату текущего месяца",
+	"use_explicit_branch":            "Применить определённый филиал",
+	"use_explicit_master":            "Применить выбранного мастера",
+	"use_explicit_scope":             "Применить выбранные филиалы",
+	"use_explicit_service":           "Применить выбранную услугу",
+	"use_flexible_search":            "Поиск по диапазону дат или филиалам",
+	"use_group_matches":              "Использовать совпадения по группе услуг",
+	"use_history_choice":             "Взять филиал из переписки",
+	"use_history_date":               "Взять дату из переписки",
+	"use_main_state":                 "Взять текущие параметры записи",
+	"use_single_branch_search":       "Поиск в одном филиале",
+	"use_timing_value":               "Взять значение из разбора времени",
+	"validate_saved_branch":          "Проверить сохранённый филиал",
+	"validate_saved_master":          "Проверить сохранённого мастера",
+	"validate_saved_service":         "Проверить сохранённую услугу",
+}

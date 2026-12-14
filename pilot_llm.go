@@ -453,6 +453,7 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 	trace, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace)
 	event := pilotEvent{Attempt: number, Component: component, Model: model, Reason: "Polza.ai · chat/completions"}
 	var requestText, responseText string
+	var providerBody bytes.Buffer
 	if trace != nil {
 		defer func() {
 			event.DurationMS = time.Since(started).Milliseconds()
@@ -470,6 +471,9 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 				markRecovered(m.db, m.tenantID, trace.turn.TraceID, component, model, event.Reason)
 			}
 			trace.append(event, requestText, responseText)
+			if trace.debug && providerBody.Len() > 0 {
+				trace.payload(len(trace.turn.Events)-1).ProviderResponse = limitDebugText(redactModelDebug(providerBody.String(), m.token))
+			}
 		}()
 	}
 	raw, err := json.Marshal(input)
@@ -523,7 +527,14 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 	}
 	defer resp.Body.Close()
 	event.HTTPStatus = resp.StatusCode
+	var reader io.Reader = io.LimitReader(resp.Body, 1<<20)
+	if trace != nil && trace.debug {
+		reader = io.TeeReader(reader, &providerBody)
+	}
 	if resp.StatusCode != http.StatusOK {
+		if trace != nil && trace.debug {
+			_, _ = io.Copy(io.Discard, io.LimitReader(reader, (128<<10)+1))
+		}
 		code := resp.StatusCode
 		*retry = code == 408 || code == 429 || code >= 500
 		v := resp.Header.Get("Retry-After")
@@ -545,7 +556,7 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 			Cost       *float64 `json:"cost_rub"`
 		}
 	}
-	if err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&reply); err != nil {
+	if err = json.NewDecoder(reader).Decode(&reply); err != nil {
 		var timed interface{ Timeout() bool }
 		*retry = errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || (errors.As(err, &timed) && timed.Timeout())
 		if ctx.Err() != nil {

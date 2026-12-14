@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,14 +18,23 @@ import (
 type pilotTraceContextKey struct{}
 
 type pilotPayload struct {
-	Event    int
-	Request  string
-	Response string
+	Event            int
+	Request          string
+	Response         string
+	ProviderResponse string `json:",omitempty"`
+	Input            string `json:",omitempty"`
+	Output           string `json:",omitempty"`
+	Changes          string `json:",omitempty"`
+	Rule             string `json:",omitempty"`
 }
 
 type pilotTrace struct {
-	turn  *pilotTurn
-	debug bool
+	branches []BookingBranch
+	turn     *pilotTurn
+	debug    bool
+	last     map[string]any
+	pending  []int
+	purpose  string
 }
 
 func pilotDebugEnabled(ctx context.Context, db *sql.DB, tenantID int64) (bool, error) {
@@ -63,16 +73,25 @@ func savePilotDebugSetting(db *sql.DB) func(http.ResponseWriter, *http.Request, 
 
 func (t *pilotTrace) append(event pilotEvent, request, response string) {
 	index := len(t.turn.Events)
-	event.HasPayload = t.debug && (request != "" || response != "")
+	event.StepID = index + 1
 	t.turn.Events = append(t.turn.Events, event)
-	if event.HasPayload {
-		t.turn.Payloads = append(t.turn.Payloads, pilotPayload{index, limitDebugText(request), limitDebugText(response)})
+	t.pending = append(t.pending, index)
+	if t.debug && (request != "" || response != "") {
+		p := t.payload(index)
+		p.Request, p.Response = limitDebugText(request), limitDebugText(response)
 	}
 }
+
+var debugCredentials = regexp.MustCompile(`(?i)("?(?:api[_-]?key|authorization|access[_-]?token|password|secret|user[_-]?token)"?\s*[:=]\s*"?|bearer\s+)(?:bearer\s+)?[^"\s,}]+`)
+var debugString = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 
 func redactModelDebug(value, token string) string {
 	if token != "" {
 		value = strings.ReplaceAll(value, token, "[redacted]")
+	}
+	value = debugCredentials.ReplaceAllString(value, "${1}[redacted]")
+	if json.Valid([]byte(value)) {
+		return debugString.ReplaceAllStringFunc(value, modelText)
 	}
 	return modelText(value)
 }
@@ -88,27 +107,23 @@ func showPilotPayload(db *sql.DB) func(http.ResponseWriter, *http.Request, tenan
 		}
 		var raw []byte
 		err := db.QueryRowContext(r.Context(), `
-			SELECT payloads FROM pilot_turn_debug
+			SELECT item FROM pilot_turn_debug
+			CROSS JOIN LATERAL jsonb_array_elements(payloads) AS entries(item)
 			WHERE tenant_id=$1 AND login=$2 AND conversation_id=$3 AND version=$4 AND expires_at>now()
-		`, current.ID, user.Login, id, version).Scan(&raw)
+			  AND item->>'Event'=$5 LIMIT 1
+		`, current.ID, user.Login, id, version, strconv.Itoa(index)).Scan(&raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
 			return
 		}
-		var payloads []pilotPayload
-		if err != nil || json.Unmarshal(raw, &payloads) != nil {
+		var payload pilotPayload
+		if err != nil || json.Unmarshal(raw, &payload) != nil || payload.Event != index {
 			panelError(w, "Данные Debug недоступны", 503)
 			return
 		}
-		for _, payload := range payloads {
-			if payload.Event == index {
-				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("Cache-Control", "no-store")
-				_ = json.NewEncoder(w).Encode(payload)
-				return
-			}
-		}
-		http.NotFound(w, r)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(payload)
 	}
 }
 
@@ -199,7 +214,7 @@ func (row pilotDebugRow) Heading() string {
 		return "Router · " + row.Outcome.Explanation()
 	}
 	heading := row.Outcome.DebugHeading() + " · " + row.Outcome.Explanation()
-	if row.Outcome.Why != "" {
+	if row.Outcome.Why != "" && row.Outcome.Component != "conversation-ux" {
 		heading += " · " + row.Outcome.Why
 	}
 	return heading
@@ -227,9 +242,22 @@ func (turn pilotTurn) DebugRows() []pilotDebugRow {
 		payloads[payload.Event] = payload
 	}
 	var rows []pilotDebugRow
+	children := map[int][]pilotDebugEntry{}
+	for i, e := range turn.Events {
+		if e.ParentStepID > 0 && e.ParentStepID <= len(turn.Events) && turn.Events[e.ParentStepID-1].StepID == e.ParentStepID {
+			children[e.ParentStepID] = append(children[e.ParentStepID], pilotDebugEntry{e, i, payloads[i]})
+		}
+	}
 	for index, event := range turn.Events {
+		if event.ParentStepID > 0 && len(children[event.ParentStepID]) > 0 {
+			continue
+		}
 		entry := pilotDebugEntry{event, index, payloads[index]}
-		row := pilotDebugRow{Outcome: entry}
+		row := pilotDebugRow{Outcome: entry, Calls: children[event.StepID]}
+		if event.StepID > 0 {
+			rows = append(rows, row)
+			continue
+		}
 		for len(rows) > 0 {
 			last := rows[len(rows)-1]
 			if !debugCallMatches(event, last.Outcome.pilotEvent) {

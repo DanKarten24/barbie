@@ -250,13 +250,13 @@
 
 {{define "dialog-preview"}}
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/panel.css"></head>
+<html lang="ru"><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/panel.css"><script defer src="/assets/trace.js"></script></head>
 <body class="preview-page">
 <section class="integration-form preview-panel">
   <div class="chat-example-mode">
     {{with .Turn.ReplyActionLabel}}<strong>{{.}}</strong>{{end}}
     {{if and .Debug .Turn.TraceID}}
-    <button id="open-preview-debug" class="preview-debug-button" type="button" aria-label="Открыть Debug" title="Открыть Debug" aria-haspopup="dialog"><span aria-hidden="true">☷</span></button>
+    <button id="open-preview-debug" class="preview-debug-button" type="button" aria-label="Открыть разбор предпросмотра" title="Разбор предпросмотра" aria-haspopup="dialog"><span aria-hidden="true">☷</span></button>
     {{end}}
     <a class="preview-debug-button preview-refresh" href="?preview=1" onclick="const status = window.parent.document.getElementById('preview-loading'); if (status) { if (!status.hidden) return false; status.hidden = false; }" aria-label="Сформировать ответ заново" title="Сформировать ответ заново"><span aria-hidden="true">↻</span></a>
     <span style="margin-left:auto">Ручной режим</span>
@@ -272,18 +272,12 @@
   {{if and .Debug .Turn.TraceID}}
   <dialog id="preview-debug" class="pilot-journal" aria-labelledby="preview-debug-title">
     <header class="pilot-turn-header">
-      <h2 id="preview-debug-title">Debug</h2>
+      <h2 id="preview-debug-title">Разбор предпросмотра</h2>
       <form method="dialog"><button class="test-connection" aria-label="Закрыть" type="submit">×</button></form>
     </header>
-    <p><small>Trace ID {{.Turn.TraceID}}</small></p>
-    {{range .Turn.DebugRows}}
-    <details class="debug-details">
-      <summary><strong>{{.Heading}}</strong></summary>
-      {{if .StartedByOrchestrator}}<p>Запустил Orchestrator</p>{{end}}
-      {{range .Entries}}{{template "debug-event-details" .}}{{template "debug-inline-payload" .Payload}}{{end}}
-    </details>
-    {{end}}
+    {{template "trace" (.Turn.DebugView "")}}
   </dialog>
+  {{template "trace-data-template"}}
   <script>
     const debugButton = document.getElementById("open-preview-debug");
     debugButton.addEventListener("click", () => {
@@ -294,6 +288,7 @@
         dialog.remove();
         debugButton.focus();
       }, { once: true });
+      prepareBarbieTrace(dialog.querySelector("[data-trace]"));
       dialog.showModal();
     });
   </script>

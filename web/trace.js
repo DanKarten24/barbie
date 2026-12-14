@@ -1,0 +1,384 @@
+"use strict";
+
+function traceJSON(text) {
+  try {
+    return JSON.parse(text, (_key, value, context) =>
+      typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) &&
+      /^-?\d+$/.test(context?.source) ? context.source : value);
+  } catch {
+    return undefined;
+  }
+}
+
+function tracePretty(text) {
+  // Formatting the original tokens keeps identifiers with more than 53 bits exact.
+  if (!text || typeof traceJSON(text) !== "object") return text;
+  const tokens = text.match(/"(?:\\.|[^"\\])*"|[{}\[\],:]|[^\s{}\[\],:"]+/g);
+  if (!tokens) return text;
+  let indent = 0;
+  let formatted = "";
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    const previous = tokens[index - 1];
+    if (token === "}" || token === "]") {
+      indent -= 1;
+      if (previous !== "{" && previous !== "[") formatted += "\n" + "  ".repeat(indent);
+    } else if (previous === "{" || previous === "[" || previous === ",") {
+      formatted += "\n" + "  ".repeat(indent);
+    } else if (previous === ":") {
+      formatted += " ";
+    }
+    formatted += token;
+    if (token === "{" || token === "[") indent += 1;
+  }
+  return formatted;
+}
+
+function traceValue(value) {
+  if (value === undefined || value === null || value === "") return "—";
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function traceChangeList(document, changes) {
+  const list = document.createElement("ul");
+  list.className = "trace-change-list";
+  for (const [field, change] of Object.entries(changes)) {
+    if (!change || typeof change !== "object") continue;
+    const item = document.createElement("li");
+    const name = document.createElement("strong");
+    name.textContent = field;
+    const previous = document.createElement("span");
+    previous.textContent = traceValue(change.before);
+    previous.className = "trace-before";
+    const current = document.createElement("span");
+    current.textContent = traceValue(change.after);
+    current.className = "trace-after";
+    item.append(name, previous, " → ", current);
+    list.append(item);
+  }
+  return list;
+}
+
+function traceRenderMessages(container, requestText) {
+  const messages = traceJSON(requestText)?.messages;
+  if (!Array.isArray(messages)) {
+    // Keep malformed or truncated data available without a second click.
+    container.nextElementSibling.open = true;
+    return;
+  }
+  const document = container.ownerDocument;
+  const labels = {
+    system: "Системная инструкция",
+    developer: "Инструкция разработчика",
+    user: "Пользовательские данные",
+    assistant: "Ответ ассистента в контексте",
+    tool: "Результат инструмента",
+  };
+  for (const message of messages) {
+    if (!message || typeof message !== "object") continue;
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = Object.hasOwn(labels, message.role) ? labels[message.role] : String(message.role ?? "Сообщение");
+    const content = document.createElement("pre");
+    content.textContent = typeof message.content === "string"
+      ? tracePretty(message.content)
+      : JSON.stringify(message.content ?? message, null, 2);
+    details.append(summary, content);
+    container.append(details);
+  }
+}
+
+function traceRenderRule(container, text) {
+  const evaluation = traceJSON(text);
+  const rules = evaluation?.["Правила по порядку"];
+  if (!Array.isArray(rules) || !rules.length) {
+    container.nextElementSibling.open = true;
+    return;
+  }
+  const document = container.ownerDocument;
+  const source = document.createElement("p");
+  source.className = "trace-subtitle";
+  source.textContent = evaluation["Файл"] ?? "";
+  const list = document.createElement("ol");
+  list.className = "trace-rule-list";
+  for (const rule of rules) {
+    if (!rule || typeof rule !== "object") continue;
+    const item = document.createElement("li");
+    const id = document.createElement("code");
+    id.textContent = rule.id ?? "";
+    const status = document.createElement("span");
+    status.textContent = rule["Статус"] ?? "";
+    if (rule["Статус"] === "Выбрано") status.className = "trace-after";
+    item.append(id, status);
+    if (Array.isArray(rule["Не выполнены"]) && rule["Не выполнены"].length) {
+      const unmet = document.createElement("p");
+      unmet.textContent = "Не выполнены " + rule["Не выполнены"].join(", ");
+      item.append(unmet);
+    }
+    if (rule["Статус"] === "Выбрано" && rule.action) {
+      const action = document.createElement("p");
+      action.textContent = "Действие " + rule.action;
+      item.append(action);
+    }
+    list.append(item);
+  }
+  container.append(source, list);
+}
+
+function traceReadInline(group) {
+  const source = group.querySelector("[data-trace-source]").content;
+  return Object.fromEntries([...source.querySelectorAll("[data-field]")].map(field =>
+    [field.dataset.field, field.textContent]));
+}
+
+function traceRenderPayload(group, payload, copyValues) {
+  const template = document.getElementById("trace-data-template");
+  const data = group.ownerDocument.importNode(template.content.firstElementChild, true);
+  for (const block of data.querySelectorAll("[data-trace-field]")) {
+    const field = block.dataset.traceField;
+    const text = payload[field];
+    if (typeof text !== "string" || text === "") {
+      block.remove();
+      continue;
+    }
+    block.hidden = false;
+    data.hidden = false;
+    const output = block.querySelector("pre");
+    output.textContent = tracePretty(text);
+    const copy = block.querySelector("[data-trace-copy]");
+    if (copy) copyValues.set(copy, text);
+    if (field === "Rule") traceRenderRule(block.querySelector("[data-trace-rule]"), text);
+    if (field === "Request") traceRenderMessages(block.querySelector("[data-trace-request-messages]"), text);
+    if (field === "Changes") {
+      const changes = traceJSON(text);
+      if (changes && typeof changes === "object" && !Array.isArray(changes)) {
+        const list = traceChangeList(group.ownerDocument, changes);
+        if (list.childElementCount) {
+          output.hidden = true;
+          block.querySelector("[data-trace-changes]").append(list);
+        }
+      }
+    }
+  }
+  if (!data.hidden) group.append(data);
+  return !data.hidden;
+}
+
+function prepareBarbieTrace(root) {
+  if (!root || root.dataset.ready) return;
+  root.dataset.ready = "1";
+  const document = root.ownerDocument;
+  const panes = new Map([...root.querySelectorAll("[data-trace-pane]")].map(pane => [pane.dataset.tracePane, pane]));
+  const rows = [...root.querySelectorAll("[data-trace-item]")].map(element => {
+    const pane = panes.get(element.dataset.index);
+    const calls = [...pane.querySelectorAll("[data-trace-call]")];
+    const models = calls.filter(call => call.hasAttribute("data-trace-model"));
+    return {element, pane, button: element.querySelector("button"), calls, models};
+  });
+  if (!rows.length) return;
+
+  const filterButtons = [...root.querySelectorAll("[data-trace-filter]")];
+  const technical = root.querySelector("[data-trace-technical]");
+  const navigation = root.querySelector(".trace-navigation");
+  const layout = root.querySelector(".trace-layout");
+  const empty = root.querySelector("[data-trace-empty]");
+  const historyPane = root.querySelector("[data-trace-parameters]");
+  const payloads = new WeakMap();
+  const copyValues = new WeakMap();
+  const modelCount = rows.reduce((count, row) => count + row.models.length, 0);
+  root.querySelector("[data-trace-model-count]").textContent = String(modelCount);
+
+  let mode = "main";
+  let selected;
+  let historyTask;
+
+  function readPayload(group) {
+    if (!payloads.has(group)) {
+      const request = group.hasAttribute("data-inline")
+        ? Promise.resolve(traceReadInline(group))
+        : (async () => {
+          const params = new URLSearchParams({
+            id: root.dataset.conversation,
+            version: root.dataset.version,
+            event: group.dataset.tracePayload,
+          });
+          const response = await fetch("/pilot/debug?" + params, {cache: "no-store"});
+          if (!response.ok || response.redirected) throw new Error("payload unavailable");
+          return response.json();
+        })();
+      payloads.set(group, request);
+      request.catch(() => payloads.delete(group));
+    }
+    return payloads.get(group);
+  }
+
+  async function showPayload(group) {
+    if (group.dataset.rendered) return;
+    group.dataset.rendered = "loading";
+    const status = group.querySelector("[data-trace-load-status]");
+    status.hidden = false;
+    status.textContent = "Загружаем данные…";
+    try {
+      const found = traceRenderPayload(group, await readPayload(group), copyValues);
+      status.hidden = found;
+      if (!found) status.textContent = "Данные этого шага не сохранились.";
+      group.dataset.rendered = "yes";
+    } catch {
+      status.textContent = "Данные недоступны. Возможно, истёк срок хранения.";
+      delete group.dataset.rendered;
+    }
+  }
+
+  function linkTo(row, prefix = "", suffix = "") {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "trace-link";
+    button.textContent = prefix + row.button.querySelector("strong").textContent + suffix;
+    button.addEventListener("click", () => {
+      if (row.element.hasAttribute("data-technical")) technical.checked = true;
+      applyFilter("main", row);
+      row.button.focus();
+    });
+    return button;
+  }
+
+  function renderLinks(row) {
+    const links = row.pane.querySelector("[data-trace-links]");
+    links.replaceChildren();
+    const parentID = row.element.dataset.parent;
+    if (parentID && parentID !== "0") {
+      const parent = rows.find(candidate => candidate !== row && (
+        candidate.element.dataset.step === parentID ||
+        candidate.calls.some(call => call.dataset.step === parentID)));
+      if (parent) links.append(linkTo(parent, "Вызван из шага «", "»"));
+    }
+    const next = rows.slice(rows.indexOf(row) + 1).find(candidate => !candidate.element.hasAttribute("data-technical"));
+    if (next) {
+      const button = linkTo(next, "Следующий шаг · ");
+      links.append(button);
+    }
+    links.hidden = !links.children.length;
+  }
+
+  function select(row) {
+    selected = row;
+    for (const candidate of rows) {
+      const current = candidate === row;
+      candidate.pane.hidden = !current;
+      if (current) candidate.button.setAttribute("aria-current", "step");
+      else candidate.button.removeAttribute("aria-current");
+    }
+    if (!row) return;
+    renderLinks(row);
+    for (const group of row.pane.querySelectorAll("[data-trace-payload]")) {
+      if (!group.closest("[data-trace-call]")) showPayload(group);
+    }
+    if (mode === "model" && row.models.length) row.models[0].open = true;
+  }
+
+  function applyFilter(value, target = selected) {
+    mode = value;
+    const history = mode === "parameters";
+    for (const button of filterButtons) button.setAttribute("aria-pressed", String(button.dataset.traceFilter === mode));
+    technical.closest("label").hidden = mode !== "main";
+    navigation.hidden = history;
+    layout.classList.toggle("trace-history-view", history);
+    historyPane.hidden = !history;
+    for (const row of rows) {
+      row.element.hidden = mode === "model" ? row.models.length === 0 :
+        row.element.hasAttribute("data-technical") && !technical.checked;
+    }
+    const first = rows.find(row => !row.element.hidden);
+    empty.hidden = Boolean(first) || history;
+    select(history ? undefined : (target && !target.element.hidden ? target : first));
+    if (history && !historyTask) historyTask = renderHistory();
+  }
+
+  async function renderHistory() {
+    const status = historyPane.querySelector("[data-trace-history-status]");
+    const content = historyPane.querySelector("[data-trace-history]");
+    const events = rows.flatMap(row => [...row.pane.querySelectorAll("[data-trace-has-changes]")].map(group => ({row, group})));
+    if (!events.length) {
+      status.textContent = "Изменения параметров не записаны для этого хода.";
+      return;
+    }
+    status.textContent = "Загружаем изменения…";
+    const fields = new Map();
+    let unavailable = false;
+    for (const {row, group} of events) {
+      try {
+        const payload = await readPayload(group);
+        const changes = traceJSON(payload.Changes);
+        if (!changes || typeof changes !== "object" || Array.isArray(changes)) {
+          unavailable = true;
+          continue;
+        }
+        for (const [field, change] of Object.entries(changes)) {
+          if (!change || typeof change !== "object") continue;
+          if (!fields.has(field)) fields.set(field, []);
+          fields.get(field).push({row, change});
+        }
+      } catch {
+        unavailable = true;
+      }
+    }
+    for (const [field, entries] of fields) {
+      const section = document.createElement("section");
+      section.className = "trace-history-field";
+      const title = document.createElement("h4");
+      title.textContent = field;
+      const list = document.createElement("ol");
+      for (const {row, change} of entries) {
+        const item = document.createElement("li");
+        const values = document.createElement("p");
+        values.textContent = traceValue(change.before) + " → " + traceValue(change.after);
+        item.append(linkTo(row), values);
+        list.append(item);
+      }
+      section.append(title, list);
+      content.append(section);
+    }
+    status.textContent = unavailable
+      ? "Часть данных недоступна или срок их хранения истёк."
+      : fields.size ? "" : "Параметры на записанных шагах не изменились.";
+  }
+
+  root.addEventListener("click", async event => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.hasAttribute("data-trace-filter")) {
+      applyFilter(button.dataset.traceFilter);
+    } else if (button.hasAttribute("data-trace-select")) {
+      select(rows.find(row => row.button === button));
+    } else if (button.hasAttribute("data-trace-copy")) {
+      const text = copyValues.get(button);
+      const label = button.textContent;
+      button.disabled = true;
+      try {
+        await navigator.clipboard.writeText(text);
+        button.textContent = "Скопировано";
+      } catch {
+        button.textContent = "Копирование недоступно";
+      }
+      setTimeout(() => {
+        button.textContent = label;
+        button.disabled = false;
+      }, 1600);
+    }
+  });
+  technical.addEventListener("change", () => applyFilter("main"));
+  root.addEventListener("toggle", event => {
+    if (event.target.open && event.target.hasAttribute("data-trace-call")) {
+      for (const group of event.target.querySelectorAll("[data-trace-payload]")) showPayload(group);
+    }
+  }, true);
+  applyFilter("main");
+}
+
+for (const button of document.querySelectorAll("[data-journal]")) {
+  button.addEventListener("click", () => {
+    const dialog = document.getElementById(button.dataset.journal);
+    prepareBarbieTrace(dialog.querySelector("[data-trace]"));
+    dialog.showModal();
+  });
+}

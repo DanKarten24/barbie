@@ -16,7 +16,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-//go:embed web/*.html web/panel.css web/panel.js web/icons/*.svg
+//go:embed web/*.html web/panel.css web/panel.js web/trace.js web/icons/*.svg
 var panelFiles embed.FS
 
 var panelTemplates = template.Must(template.ParseFS(panelFiles, "web/*.html"))
@@ -68,7 +68,7 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	if err != nil {
 		panic(err)
 	}
-	for _, name := range []string{"panel.css", "panel.js"} {
+	for _, name := range []string{"panel.css", "panel.js", "trace.js"} {
 		mux.HandleFunc("GET /assets/"+name, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, assets, name)
 		})

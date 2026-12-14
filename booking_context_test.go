@@ -81,6 +81,25 @@ func TestBookingContextFromActualConversation(t *testing.T) {
 	if turn.State.Step != "slot" || len(turn.State.Options) == 0 || !strings.Contains(turn.Reply, "Гоголя, 33") {
 		t.Fatalf("expected offer, got %s %s", turn.State.Step, turn.Reply)
 	}
+	calls, rule, changes, slots := 0, false, false, false
+	for _, row := range turn.DebugRows() {
+		o := row.Outcome
+		for _, call := range row.Calls {
+			if call.Model == "" { continue }
+			calls++
+			if call.ParentStepID != o.StepID || call.Payload.Request == "" || call.Payload.Response == "" || !strings.Contains(call.Payload.ProviderResponse, "finish_reason") {
+				t.Fatal("broken LLM trace", call.Index)
+			}
+		}
+		if o.Checkpoint == "booking_branch_default" {
+			rule = strings.Contains(o.Payload.Rule, "Выбрано") && strings.Contains(o.Payload.Input, "ResumeBooking") && strings.Contains(o.Payload.Input, "гоголя 33") && strings.Contains(o.Payload.Output, "use_history_choice")
+		}
+		changes = changes || o.HasChanges && strings.Contains(o.Payload.Changes, "Гоголя")
+		slots = slots || o.Component == "slot-search" && strings.Contains(o.Payload.Input, "2026-12-21") && strings.Contains(o.Payload.Output, "Осталось") && strings.Contains(o.Payload.Output, "Мастер не входит")
+	}
+	if calls != 4 || !rule || !changes || !slots {
+		t.Fatalf("trace calls=%d rule=%t changes=%t slots=%t", calls, rule, changes, slots)
+	}
 	for _, slot := range turn.State.Options {
 		if slot.BranchID != 1 || slot.MasterID != 1 || slot.StartAt.Format(time.DateOnly) != "2026-12-21" {
 			t.Fatal(slot)

@@ -1,14 +1,134 @@
-{{define "debug-event-details"}}
-<p><code>{{.Component}} · {{.Result}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}</code>
-  {{if .Attempt}} · Попытка {{.Attempt}}{{end}}</p>
-<p>{{.Reason}} · {{.DurationMS}} мс{{if .Model}} · {{.Model}}{{end}}</p>
-{{with .Detail}}<p>{{.}}</p>{{end}}
-{{with .Tokens}}<p>{{.InputTokens}} токенов на входе · {{.OutputTokens}} на выходе{{with .Cost}} · {{.}} ₽{{end}}</p>{{end}}
+{{define "trace"}}
+<div class="trace" data-trace data-conversation="{{.ID}}" data-version="{{.Turn.State.Version}}">
+  <div class="trace-summary">
+    <section><h3>Сообщение клиента</h3><p>{{.Turn.Message}}</p></section>
+    <section><h3>Результат обработки</h3>
+      {{if .Turn.State.Handoff}}<p>Передача оператору</p>{{with .Turn.State.Handoff.Summary}}<p>{{.}}</p>{{end}}
+      {{else if .Turn.NoReply}}<p>Ответ не требуется</p>
+      {{else if .Turn.DraftFailed}}<p>Черновик ответа не сформирован</p>
+      {{else}}<p>{{.Turn.Reply}}</p>{{end}}
+    </section>
+  </div>
+  {{$rows := .Turn.DebugRows}}
+  {{if $rows}}
+  <div class="trace-toolbar">
+    <div role="group" aria-label="Вид разбора">
+      <button type="button" class="trace-button" data-trace-filter="main" aria-pressed="true">Цепочка</button>
+      <button type="button" class="trace-button" data-trace-filter="model" aria-pressed="false">Вызовы LLM <span data-trace-model-count></span></button>
+      <button type="button" class="trace-button" data-trace-filter="parameters" aria-pressed="false">История параметров</button>
+    </div>
+    <label class="trace-technical-control"><input type="checkbox" data-trace-technical> Служебные шаги</label>
+  </div>
+  <div class="trace-layout">
+    <nav class="trace-navigation" aria-label="Шаги обработки">
+      <ol>
+      {{range $rows}}
+        {{$step := .Outcome}}
+        <li data-trace-item data-index="{{$step.Index}}" data-step="{{$step.StepID}}" data-parent="{{$step.ParentStepID}}" {{if $step.Technical}}data-technical hidden{{end}}>
+          <button type="button" class="trace-step" data-trace-select="{{$step.Index}}">
+            <span class="trace-step-meta"><span>{{$step.ActorLabel}}</span>
+              {{if $step.DurationMS}}<span>{{$step.DurationMS}} мс</span>{{end}}
+            </span>
+            <strong>{{$step.OperationLabel}}</strong>
+            <span class="trace-step-result" {{if eq $step.Result "error"}}data-error{{end}}>{{$step.Explanation}}</span>
+          </button>
+        </li>
+      {{end}}
+      </ol>
+      <p class="trace-notice" data-trace-empty hidden>В этой цепочке нет вызовов LLM.</p>
+    </nav>
+    <div class="trace-main">
+      {{range $rows}}
+        {{$step := .Outcome}}
+        <section class="trace-pane" data-trace-pane="{{$step.Index}}" hidden>
+          <div class="trace-pane-heading">
+            <p class="trace-subtitle">{{$step.ActorLabel}}</p>
+            <h3>{{$step.OperationLabel}}</h3>
+            {{if $step.Why}}<p><strong>Зачем</strong> {{$step.Why}}</p>{{end}}
+            <p><strong>Результат</strong> {{$step.Explanation}}</p>
+            {{if $step.Detail}}<p>{{$step.Detail}}</p>{{end}}
+          </div>
+          <div class="trace-links" data-trace-links hidden></div>
+          {{range .Entries}}
+            {{if or .Attempt (eq .Component "YCLIENTS")}}
+            <details class="trace-call" data-trace-call{{if .Model}} data-trace-model{{end}} data-step="{{.StepID}}">
+              <summary>
+                <span>{{if .Attempt}}Попытка {{.Attempt}} · {{end}}{{if .Model}}{{.Model}}{{else}}{{.ActorLabel}} · {{.Reason}}{{end}}</span>
+                <span class="trace-call-status" {{if or (eq .Result "error") (ge .HTTPStatus 400)}}data-error{{end}}>
+                  {{.Explanation}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}{{if .DurationMS}} · {{.DurationMS}} мс{{end}}
+                </span>
+              </summary>
+              {{with .Tokens}}<p class="trace-subtitle">{{.InputTokens}} токенов на входе · {{.OutputTokens}} на выходе{{with .Cost}} · {{.}} ₽{{end}}</p>{{end}}
+              {{if .HasPayload}}{{template "trace-payload" .}}{{else if .Model}}<p class="trace-notice">Запрос и ответ не сохранились.</p>{{end}}
+            </details>
+            {{else if .HasPayload}}{{template "trace-payload" .}}{{end}}
+          {{end}}
+          <details class="trace-raw-meta"><summary>Коды событий</summary>
+            <ul>{{range .Entries}}<li><code>{{.Component}} · {{.Result}} · {{.Reason}}</code></li>{{end}}</ul>
+          </details>
+        </section>
+      {{end}}
+      <section class="trace-pane" data-trace-parameters hidden>
+        <h3>История параметров</h3>
+        <p data-trace-history-status class="trace-notice" role="status"></p>
+        <div data-trace-history></div>
+      </section>
+    </div>
+  </div>
+  {{else}}<p class="trace-notice">Шаги обработки не записаны.</p>{{end}}
+  <details class="trace-metadata">
+    <summary>Сведения о запуске</summary>
+    <dl><dt>Trace ID</dt><dd><code>{{.Turn.TraceID}}</code></dd>
+        <dt>Пакет спеков</dt><dd>{{.Turn.State.SpecsVersion}}</dd>
+        <dt>Режим</dt><dd>{{.Turn.State.Mode}}</dd>
+        {{with .Turn.State.Step}}<dt>Следующий этап диалога</dt><dd>{{.}}</dd>{{end}}
+    </dl>
+    {{with .Turn.Usage}}{{if or .InputTokens .OutputTokens .Cost}}<p>Всего {{.InputTokens}} токенов на входе, {{.OutputTokens}} на выходе{{with .Cost}} · {{.}} ₽{{end}}</p>{{end}}{{end}}
+  </details>
+</div>
 {{end}}
 
-{{define "debug-inline-payload"}}
-{{if or .Request .Response}}
-<p><strong>Запрос</strong></p><pre class="pilot-payload">{{.Request}}</pre>
-<p><strong>Ответ</strong></p><pre class="pilot-payload">{{.Response}}</pre>
+{{define "trace-payload"}}
+<div class="trace-payload" data-trace-payload="{{.Index}}"{{if .HasChanges}} data-trace-has-changes{{end}}{{if or .Payload.Input .Payload.Output .Payload.Rule .Payload.Changes .Payload.Request .Payload.Response .Payload.ProviderResponse}} data-inline{{end}}>
+  <p class="trace-notice" data-trace-load-status role="status" hidden></p>
+  {{if or .Payload.Input .Payload.Output .Payload.Rule .Payload.Changes .Payload.Request .Payload.Response .Payload.ProviderResponse}}
+  <template data-trace-source>
+    {{with .Payload.Input}}<span data-field="Input">{{.}}</span>{{end}}
+    {{with .Payload.Output}}<span data-field="Output">{{.}}</span>{{end}}
+    {{with .Payload.Changes}}<span data-field="Changes">{{.}}</span>{{end}}
+    {{with .Payload.Rule}}<span data-field="Rule">{{.}}</span>{{end}}
+    {{with .Payload.Request}}<span data-field="Request">{{.}}</span>{{end}}
+    {{with .Payload.Response}}<span data-field="Response">{{.}}</span>{{end}}
+    {{with .Payload.ProviderResponse}}<span data-field="ProviderResponse">{{.}}</span>{{end}}
+  </template>
+  {{end}}
+</div>
 {{end}}
+
+{{define "trace-data-template"}}
+<template id="trace-data-template">
+<div class="trace-data" data-trace-data hidden>
+  <section class="trace-data-block" data-trace-field="Input" hidden><h4>Данные на входе</h4><pre></pre></section>
+  <section class="trace-data-block" data-trace-field="Output" hidden><h4>Данные на выходе</h4><pre></pre></section>
+  <section class="trace-data-block" data-trace-field="Changes" hidden><h4>Что изменилось с прошлого шага</h4><div data-trace-changes></div><pre></pre></section>
+  <section class="trace-data-block" data-trace-field="Rule" hidden><h4>Проверка правил YAML</h4><div data-trace-rule></div>
+    <details><summary>JSON проверки</summary><pre></pre></details>
+  </section>
+  <details class="trace-exchange" data-trace-field="Request" hidden>
+    <summary>Запрос к LLM</summary>
+    <div data-trace-request-messages></div>
+    <details><summary>JSON запроса</summary>
+      <button class="trace-button" data-trace-copy type="button">Копировать JSON</button>
+      <pre></pre>
+    </details>
+  </details>
+  <section class="trace-data-block" data-trace-field="Response" hidden><h4>Ответ модели</h4>
+    <button class="trace-button" data-trace-copy type="button">Копировать ответ</button><pre></pre>
+  </section>
+  <details class="trace-exchange" data-trace-field="ProviderResponse" hidden>
+    <summary>Ответ провайдера целиком</summary>
+    <button class="trace-button" data-trace-copy type="button">Копировать JSON</button><pre></pre>
+  </details>
+</div>
+</template>
 {{end}}

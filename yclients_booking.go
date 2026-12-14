@@ -59,6 +59,15 @@ func (b yclientsBooking) request(ctx context.Context, operation, path string, q 
 				Component: "YCLIENTS", Reason: operation, Result: result, HTTPStatus: status, LogID: rateLimitLogID,
 				DurationMS: time.Since(started).Milliseconds(),
 			}, "", "")
+			if journal.debug {
+				input := map[string]any{"Операция": operation}
+				for _, key := range []string{"staff_id", "service_ids[]", "start_date", "end_date", "page", "count"} {
+					if values := q[key]; len(values) > 0 { input[key] = values }
+				}
+				output := map[string]any{"HTTP": status, "Результат": result}
+				if total > 0 { output["Всего по данным сервиса"] = total }
+				journal.data(input, output)
+			}
 		} else if err != nil && status != http.StatusTooManyRequests && b.store.db != nil {
 			recordAlert(b.store.db, b.tenantID, "YCLIENTS", operation+" · "+err.Error())
 		}
