@@ -202,6 +202,22 @@ nav .settings { margin-top: auto; }
   border-radius: 4px 12px 12px;
   overflow-wrap: anywhere;
 }
+.chat-history[data-replay] .chat-bubble:not(.outgoing) { position: relative; max-width: min(560px, calc(100% - 36px)); }
+.dialog-replay {
+  position: absolute;
+  left: calc(100% + 4px);
+  top: 2px;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #345376;
+  font-size: 19px;
+  cursor: pointer;
+}
+.dialog-replay:hover, .dialog-replay:focus-visible { background: #dceaff; }
+.chat-history .replay-selected { border-color: #537cac; }
 .chat-bubble p { margin: 0; white-space: pre-wrap; }
 .chat-bubble time { display: block; margin-top: 2px; color: #677386; text-align: right; font-size: 11px; }
 .chat-attachment { font-size: 13px; color: #596679; }

@@ -150,7 +150,7 @@
         </header>
         <div class="chat-messages">
           <button type="button" class="older" hidden>Показать предыдущие сообщения</button>
-          <div class="chat-history">
+          <div class="chat-history"{{if $.DialogReplay}} data-replay{{end}}>
             {{range $.Messages}}
             {{if .Day}}<div class="chat-day">{{.Day}}</div>{{end}}
             <article data-local="{{.Local}}" class="chat-bubble{{if .Outgoing}} outgoing{{end}}">
@@ -158,12 +158,13 @@
               {{if .Text}}<p>{{.Text}}</p>{{end}}
               {{if .HasAttachments}}<p class="chat-attachment">Вложение в Umnico</p>{{end}}
               <time datetime="{{.Timestamp}}">{{.Time}}</time>
+              {{if and $.DialogReplay (not .Outgoing) .Text .Local}}<button type="button" class="dialog-replay" value="{{.Local}}" title="Проверить ответ бота до этого сообщения" aria-label="Проверить ответ бота до этого сообщения"><span aria-hidden="true">▷</span></button>{{end}}
             </article>
             {{end}}
           </div>
         </div>
-        {{if $.ShowDialogPreview}}<div class="chat-preview-dock"><div class="preview-resize" role="separator" aria-label="Высота панели бота" aria-orientation="horizontal" tabindex="0"></div><div id="preview-loading" class="preview-loading" role="status" aria-label="Генерация ответа"><span aria-hidden="true"></span></div>
-        <iframe onload="document.getElementById('preview-loading').hidden = true" title="Пример ответа" src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1" class="chat-example"></iframe></div>
+        {{if or $.ShowDialogPreview $.DialogReplay}}<div class="chat-preview-dock"{{if not $.ShowDialogPreview}} hidden{{end}}><div class="preview-resize" role="separator" aria-label="Высота панели бота" aria-orientation="horizontal" tabindex="0"></div><div id="preview-loading" class="preview-loading"{{if not $.ShowDialogPreview}} hidden{{end}} role="status" aria-label="Генерация ответа"><span aria-hidden="true"></span></div>
+        <iframe onload="document.getElementById('preview-loading').hidden = true" title="Пример ответа"{{if $.ShowDialogPreview}} src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1"{{end}} class="chat-example"></iframe></div>
         <script>
           (() => {
             const handle = document.querySelector(".preview-resize");
@@ -258,8 +259,8 @@
     {{if and .Debug .Turn.TraceID}}
     <button id="open-preview-debug" class="preview-debug-button" type="button" aria-label="Открыть разбор предпросмотра" title="Разбор предпросмотра" aria-haspopup="dialog"><span aria-hidden="true">☷</span></button>
     {{end}}
-    <a class="preview-debug-button preview-refresh" href="?preview=1" onclick="const status = window.parent.document.getElementById('preview-loading'); if (status) { if (!status.hidden) return false; status.hidden = false; }" aria-label="Сформировать ответ заново" title="Сформировать ответ заново"><span aria-hidden="true">↻</span></a>
-    <span style="margin-left:auto">Ручной режим</span>
+    <a class="preview-debug-button preview-refresh" href="?preview=1{{if .Through}}&amp;through={{.Through}}{{end}}" onclick="const status = window.parent.document.getElementById('preview-loading'); if (status) { if (!status.hidden) return false; status.hidden = false; }" aria-label="Сформировать ответ заново" title="Сформировать ответ заново"><span aria-hidden="true">↻</span></a>
+    <span style="margin-left:auto">{{if .Through}}Тест по выбранному сообщению{{else}}Ручной режим{{end}}</span>
   </div>
   {{if .Turn.State.Handoff}}
   <p><em>Передаю оператору</em></p>

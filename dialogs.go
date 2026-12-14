@@ -94,6 +94,13 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 				return
 			}
 			labelDialogSenders(page.Messages, current.Name)
+			if user.Role == "admin" {
+				page.DialogReplay, err = pilotDebugEnabled(r.Context(), db, current.ID)
+				if err != nil {
+					panelError(w, "Настройки Debug недоступны", http.StatusServiceUnavailable, err)
+					return
+				}
+			}
 		}
 		page.ShowDialogPreview = canPreviewDialog(page.Messages)
 		renderPanel(w, "panel.html", http.StatusOK, page)
@@ -167,14 +174,20 @@ func loadDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialo
 }
 
 func loadDialogMessages(ctx context.Context, db *sql.DB, tenantID int64, key dialogKey, before, after int64) ([]dialogMessage, error) {
+	return queryDialogMessages(ctx, db, tenantID, key, before, after, 0)
+}
+
+func queryDialogMessages(ctx context.Context, db *sql.DB, tenantID int64, key dialogKey, before, after, through int64) ([]dialogMessage, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT body, has_attachments, sent_at, outgoing, COALESCE(message_id, webhook_id), channel_id, id::text, sender
 		FROM messages
 		WHERE tenant_id = $1 AND provider = $2 AND account_id = $3 AND conversation_id = $4
 		AND ($5::bigint = 0 OR (sent_at,id) < (SELECT sent_at,id FROM messages WHERE id=$5 AND tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4))
 		AND ($6::bigint = 0 OR id > $6)
-		ORDER BY CASE WHEN $6 > 0 THEN id END, sent_at DESC, id DESC LIMIT 20
-	`, tenantID, key.Provider, key.AccountID, key.ConversationID, before, after)
+		AND ($7::bigint = 0 OR (sent_at,id) <= (SELECT sent_at,id FROM messages WHERE id=$7 AND tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4 AND NOT outgoing))
+		ORDER BY CASE WHEN $6 > 0 THEN id END, sent_at DESC, id DESC
+		LIMIT (CASE WHEN $7 = 0 THEN 20 END)
+	`, tenantID, key.Provider, key.AccountID, key.ConversationID, before, after, through)
 	if err != nil {
 		return nil, err
 	}
@@ -393,6 +406,27 @@ func canPreviewDialog(messages []dialogMessage) bool {
 func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, credentials credentialStore, current tenant, user account, key dialogKey) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	var through int64
+	if q := r.URL.Query(); q.Has("through") {
+		if user.Role != "admin" {
+			http.NotFound(w, r)
+			return
+		}
+		enabled, err := pilotDebugEnabled(r.Context(), db, current.ID)
+		if err != nil {
+			panelError(w, "Настройки Debug недоступны", http.StatusServiceUnavailable, err)
+			return
+		}
+		if !enabled {
+			http.NotFound(w, r)
+			return
+		}
+		through, err = strconv.ParseInt(q.Get("through"), 10, 64)
+		if err != nil || through <= 0 {
+			panelError(w, "Некорректное сообщение", http.StatusBadRequest)
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
 	defer cancel()
 	trace := pilotID()
@@ -401,10 +435,11 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	}
 	reported := false
 	page := struct {
-		Error string
-		Turn  pilotTurn
-		Debug bool
-	}{}
+		Error   string
+		Turn    pilotTurn
+		Debug   bool
+		Through int64
+	}{Through: through}
 	defer func() {
 		if r.Context().Err() != nil {
 			return
@@ -414,12 +449,15 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		}
 		renderChecked(w, "dialog-preview", page)
 	}()
-	messages, err := loadDialogMessages(ctx, db, current.ID, key, 0, 0)
+	messages, err := queryDialogMessages(ctx, db, current.ID, key, 0, 0, through)
 	if err != nil {
 		page.Error = "История диалога недоступна."
 		return
 	}
 	if !canPreviewDialog(messages) {
+		if through != 0 {
+			page.Error = "Выбранное сообщение недоступно."
+		}
 		return
 	}
 	last := messages[len(messages)-1]
@@ -438,15 +476,23 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	id := fmt.Sprintf("%x", digest[:16])
 	var version int64
 	var stored []byte
-	err = db.QueryRowContext(ctx, `
+	if through == 0 {
+		err = db.QueryRowContext(ctx, `
 		SELECT version, state FROM pilot_conversations WHERE tenant_id=$1 AND login=$2 AND id=$3
 	`, current.ID, user.Login, id).Scan(&version, &stored)
-	if err != nil && err != sql.ErrNoRows {
-		page.Error = "История примеров недоступна."
-		return
+		if err != nil && err != sql.ErrNoRows {
+			page.Error = "История примеров недоступна."
+			return
+		}
 	}
 
-	state, history := previewBookingContext(stored, version, messages)
+	var state pilotState
+	var history []dialogPreviewLine
+	if through == 0 {
+		state, history = previewBookingContext(stored, version, messages)
+	} else {
+		history = dialogReplayHistory(messages[:len(messages)-1])
+	}
 	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
 	ctx = context.WithValue(ctx, pilotAttachmentContextKey{}, last.HasAttachments)
 	ctx = context.WithValue(ctx, pilotPhoneContextKey{}, singlePilotPhone(last.Text))
@@ -481,6 +527,17 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		}
 		return
 	}
+	if through != 0 {
+		for _, event := range page.Turn.Events {
+			if event.LogID == 0 && (event.Result == "error" || ((event.Model != "" || event.Component == "YCLIENTS" || event.Tokens != nil) && event.Result != "ok")) {
+				writeTraceAlert(db, current.ID, event.Component, event.Result+" · "+event.Reason, caller(0), trace)
+			}
+		}
+		if page.Turn.DraftFailed {
+			page.Error = "Модель не сформировала подходящий черновик."
+		}
+		return
+	}
 	// Once generation has finished, allow the short database transaction to finish
 	// even if the browser navigates away. Never detach model or provider requests.
 	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -492,6 +549,21 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	if page.Turn.DraftFailed {
 		page.Error = "Модель не сформировала подходящий черновик."
 	}
+}
+
+func dialogReplayHistory(messages []dialogMessage) []dialogPreviewLine {
+	var history []dialogPreviewLine
+	for _, message := range messages {
+		if strings.TrimSpace(message.Text) == "" {
+			continue
+		}
+		role := "client"
+		if message.Outgoing {
+			role = "operator"
+		}
+		history = append(history, dialogPreviewLine{role, modelText(message.Text)})
+	}
+	return history
 }
 
 func previewReplyHash(reply string) string {

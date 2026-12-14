@@ -205,4 +205,29 @@ func TestUmnicoWebhookAndHistoryPostgres(t *testing.T) {
 			}
 		}
 	}
+
+	var selectedID, replyID int64
+	if err := db.QueryRowContext(ctx, `SELECT id FROM messages WHERE tenant_id=$1 AND message_id='initial'`, tenantID).Scan(&selectedID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `
+		INSERT INTO messages (tenant_id, provider, account_id, conversation_id, channel_id, message_id, sender, body, has_attachments, sent_at, outgoing)
+		SELECT tenant_id, provider, account_id, conversation_id, channel_id, 'operator-reply', 'operator', 'Ответ оператора', false, sent_at, true
+		FROM messages WHERE id=$1 RETURNING id
+	`, selectedID).Scan(&replyID); err != nil {
+		t.Fatal(err)
+	}
+	replay, err := queryDialogMessages(ctx, db, tenantID, dialog, 0, 0, selectedID)
+	if err != nil || len(replay) != 24 || replay[0].ID != "22" || replay[23].ID != "initial" {
+		t.Fatalf("replay must include the complete prefix up to the selected client message: %+v, %v", replay, err)
+	}
+	for _, test := range []struct {
+		tenantID int64
+		id       int64
+	}{{tenantID + 1, selectedID}, {tenantID, replyID}} {
+		rows, err := queryDialogMessages(ctx, db, test.tenantID, dialog, 0, 0, test.id)
+		if err != nil || len(rows) != 0 {
+			t.Fatalf("invalid replay boundary was accepted: %+v, %v", rows, err)
+		}
+	}
 }

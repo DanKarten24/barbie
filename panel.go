@@ -51,6 +51,7 @@ type panelPage struct {
 	SelectedDialog    *dialogSummary
 	Messages          []dialogMessage
 	ShowDialogPreview bool
+	DialogReplay      bool
 }
 
 func renderPanel(w http.ResponseWriter, name string, status int, page panelPage) {

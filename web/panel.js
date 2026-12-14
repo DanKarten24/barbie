@@ -41,6 +41,23 @@ const older = historyPane?.querySelector(".older");
 const historyList = document.querySelector(".chat-history");
 advanceLatestLocal([...historyList?.querySelectorAll("[data-local]") || []].map(el => ({Local: el.dataset.local})));
 
+let replayThrough = "";
+if (historyList?.hasAttribute("data-replay")) {
+  const dock = document.querySelector(".chat-preview-dock");
+  const frame = dock.querySelector("iframe");
+  const loading = dock.querySelector("#preview-loading");
+  historyList.addEventListener("click", event => {
+    const button = event.target.closest(".dialog-replay");
+    if (!button) return;
+    replayThrough = button.value;
+    historyList.querySelector(".replay-selected")?.classList.remove("replay-selected");
+    button.closest("article").classList.add("replay-selected");
+    dock.hidden = false;
+    loading.hidden = false;
+    frame.src = location.pathname + "?" + new URLSearchParams({preview: "1", through: replayThrough});
+  });
+}
+
 function remember(rows) {
   let changed = false;
   for (const row of rows || []) {
@@ -76,7 +93,10 @@ function sortTimestamp(value) {
 
 function ordered() {
   return [...messages.entries()].sort((a, b) =>
-    sortTimestamp(a[1].Timestamp).localeCompare(sortTimestamp(b[1].Timestamp)) || a[0].localeCompare(b[0]));
+    sortTimestamp(a[1].Timestamp).localeCompare(sortTimestamp(b[1].Timestamp)) ||
+    (a[1].Local && b[1].Local ? a[1].Local.length - b[1].Local.length ||
+      a[1].Local.localeCompare(b[1].Local) : Number(Boolean(b[1].Local)) - Number(Boolean(a[1].Local))) ||
+    a[0].localeCompare(b[0]));
 }
 
 async function advance(stream) {
@@ -134,6 +154,20 @@ function drawHistory() {
     time.dateTime = row.Timestamp;
     time.textContent = row.Time;
     bubble.append(time);
+    if (historyList.hasAttribute("data-replay") && !row.Outgoing && row.Local && row.Text.trim()) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "dialog-replay";
+      button.value = row.Local;
+      button.title = "Проверить ответ бота до этого сообщения";
+      button.setAttribute("aria-label", button.title);
+      const icon = document.createElement("span");
+      icon.setAttribute("aria-hidden", "true");
+      icon.textContent = "▷";
+      button.append(icon);
+      bubble.append(button);
+      bubble.classList.toggle("replay-selected", row.Local === replayThrough);
+    }
     fragment.append(bubble);
   }
   if (messages.size) historyList.replaceChildren(fragment);
