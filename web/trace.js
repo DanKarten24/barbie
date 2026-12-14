@@ -74,13 +74,7 @@ function traceRenderMemory(container, facts) {
     const item = doc.createElement("li");
     const name = doc.createElement("strong");
     name.textContent = label;
-    const source = doc.createElement("p");
-    source.className = "trace-subtitle";
-    const date = new Date(fact.SentAt).toLocaleString("ru-RU", {
-      timeZone: "Europe/Moscow", dateStyle: "short", timeStyle: "short",
-    });
-    source.textContent = "Сообщение клиента №" + fact.Source + " · " + date + " МСК";
-    item.append(name, " ", fact.Value, source);
+    item.append(name, " ", fact.Value);
     list.append(item);
   }
   if (list.childElementCount) container.append(list);
