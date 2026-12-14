@@ -52,6 +52,8 @@ func TestOfferTimeSpread(t *testing.T) {
 		{"evening", []BookingSlot{first, close, evening}, evening},
 		{"morning only", []BookingSlot{first, close, noon}, noon},
 		{"only nearby", []BookingSlot{first, close}, close},
+		{"different master and time", []BookingSlot{first, afternoon, slot(15, 0, 2)}, slot(15, 0, 2)},
+		{"single master", []BookingSlot{first, slot(10, 0, 1), afternoon}, afternoon},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := selectFlexibleOfferSlots(tc.slots, 2, activeSpecBundle.flexibleRanking)
@@ -71,6 +73,63 @@ func TestOfferTimeSpread(t *testing.T) {
 	preferred := []alternativeMatch{{Slot: first, Score: 1}, {Slot: close, Score: 1}, {Slot: afternoon}}
 	if got := rankAlternativeMatches(preferred, "balanced", 2); len(got) != 2 || !samePilotSlot(got[1], close) {
 		t.Fatal("lost preferred master", got)
+	}
+}
+
+type variedMasterCatalog struct{ openSlotCatalog }
+
+func (variedMasterCatalog) GetMasters(context.Context, int64, int64) ([]BookingMaster, error) {
+	return []BookingMaster{{ID: 1, Name: "Анна"}, {ID: 2, Name: "Татьяна"}}, nil
+}
+
+func (variedMasterCatalog) SearchAvailableSlots(_ context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
+	day, err := time.Parse(time.DateOnly, q.Date)
+	if err != nil {
+		return nil, err
+	}
+	var slots []BookingSlot
+	for _, option := range []struct{ hour, master int }{{9, 1}, {9, 2}, {14, 1}} {
+		start := day.Add(time.Duration(option.hour) * time.Hour)
+		slots = append(slots, BookingSlot{BranchID: 1, ServiceID: 1, MasterID: int64(option.master), StartAt: start, EndAt: start.Add(time.Hour)})
+	}
+	return slots, nil
+}
+
+type variedMasterModel struct {
+	scriptedPilotModel
+	master int64
+}
+
+func (m variedMasterModel) Extract(ctx context.Context, instruction string, in pilotModelInput) (pilotDecision, pilotUsage, error) {
+	d, usage, err := m.scriptedPilotModel.Extract(ctx, instruction, in)
+	if instruction == pilotTimingInstruction {
+		d.MasterID = m.master
+	}
+	return d, usage, err
+}
+
+func TestOfferMasterChoice(t *testing.T) {
+	catalog := variedMasterCatalog{}
+	ctx := context.Background()
+	now := time.Date(2026, 12, 14, 19, 0, 0, 0, time.UTC)
+	for _, master := range []int64{0, 1} {
+		model := variedMasterModel{scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", BranchIDs: []int64{1}, ServiceID: 1, Date: "2026-12-15"}}, master}
+		turn := pilotRun(ctx, catalog, model, pilotState{}, "Окна на маникюр 15 декабря", pilotID(), now, true)
+		options := turn.State.Options
+		if len(options) != 2 || options[1].MasterID != 1 || options[0].MasterID != 2-master {
+			t.Fatalf("master=%d choices=%v reply=%s", master, options, turn.Reply)
+		}
+		if master == 0 && (!strings.Contains(turn.Reply, "09:00 · Татьяна") || !strings.Contains(turn.Reply, "14:00 · Анна")) {
+			t.Fatal(turn.Reply)
+		}
+	}
+	slots, _ := catalog.SearchAvailableSlots(ctx, BookingSlotQuery{Date: "2026-12-15"})
+	for _, score := range []int{0, 1} {
+		matches := []alternativeMatch{{Slot: slots[0], Score: score}, {Slot: slots[1]}, {Slot: slots[2], Score: score}}
+		got := rankAlternativeMatches(matches, "balanced", 2)
+		if len(got) != 2 || got[0].MasterID != int64(2-score) || got[1].MasterID != 1 {
+			t.Fatalf("unexpected master choice for preference %d: %v", score, got)
+		}
 	}
 }
 

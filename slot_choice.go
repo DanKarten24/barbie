@@ -41,6 +41,7 @@ func normalizeAvailability(in pilotModelInput, d *pilotDecision) {
 }
 
 type slotTimeSpread struct {
+	PreferDistinctMasters bool `yaml:"prefer_distinct_masters"`
 	AfternoonHour       int `yaml:"afternoon_hour"`
 	EveningHour         int `yaml:"evening_hour"`
 	PreferredGapMinutes int `yaml:"preferred_gap_minutes"`
@@ -79,6 +80,24 @@ func (p slotTimeSpread) preference(a, b time.Time) int {
 	}
 }
 
+// Time bands outrank staff diversity. Compare only verified candidates.
+func (p slotTimeSpread) pairPreference(first, other BookingSlot) int {
+	score := 2 * p.preference(first.StartAt, other.StartAt)
+	if p.PreferDistinctMasters && !first.StartAt.Equal(other.StartAt) && first.MasterID > 0 && other.MasterID > 0 && first.MasterID != other.MasterID {
+		score++
+	}
+	return score
+}
+
+// When both offers use the same master, another master may be free at
+// the very same first start. Keep the date, time, branch and service.
+func (p slotTimeSpread) canSwapFirst(pair []BookingSlot, candidate BookingSlot) bool {
+	return p.PreferDistinctMasters && len(pair) == 2 && pair[0].MasterID == pair[1].MasterID &&
+		candidate.MasterID > 0 && candidate.MasterID != pair[1].MasterID &&
+		candidate.BranchID == pair[0].BranchID && candidate.ServiceID == pair[0].ServiceID &&
+		candidate.StartAt.Equal(pair[0].StartAt)
+}
+
 // Keep the earliest start. Rank subsequent choices by time spread, then
 // branch and master diversity. Never repeat an indistinguishable choice.
 func diverseSlots(slots []BookingSlot, limit int) []BookingSlot {
@@ -86,10 +105,10 @@ func diverseSlots(slots []BookingSlot, limit int) []BookingSlot {
 	for len(result) < limit {
 		best, score := -1, -1
 		for i, s := range slots {
-			spread := 3
+			spread := 7
 			value := 7
 			for _, old := range result {
-				spread = min(spread, activeSpecBundle.timeSpread.preference(old.StartAt, s.StartAt))
+				spread = min(spread, activeSpecBundle.timeSpread.pairPreference(old, s))
 				if old.BranchID == s.BranchID {
 					value &^= 4
 				}
@@ -122,5 +141,11 @@ func diverseSlots(slots []BookingSlot, limit int) []BookingSlot {
 		result = append(result, slots[best])
 	}
 	slices.SortStableFunc(result, func(a, b BookingSlot) int { return a.StartAt.Compare(b.StartAt) })
+	for _, candidate := range slots {
+		if activeSpecBundle.timeSpread.canSwapFirst(result, candidate) {
+			result[0] = candidate
+			break
+		}
+	}
 	return result
 }

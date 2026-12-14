@@ -1688,6 +1688,15 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	draft.Times = times
 	ask("slot", "offer_slots")
+	if len(state.Options) == 2 && state.Options[0].MasterID != state.Options[1].MasterID &&
+		!draft.DiscussPrice && !draft.PreviousSlotUnavailable {
+		turn.Reply = (pilotFlexibleInput{}).optionsText(pilotPrompt("flexible_offer_heading"), state.Options,
+			[]pilotFlexibleBranch{{Branch: state.Branch, Masters: masters}})
+		addEvent("conversation-ux", "ok", draft.Action, time.Now())
+		if detailed {
+			traceLog.data(state.Options, turn.Reply)
+		}
+	}
 	return turn
 }
 

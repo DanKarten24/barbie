@@ -232,7 +232,7 @@ func rankAlternativeMatches(matches []alternativeMatch, strategy string, limit i
 	if strategy == "balanced" && limit > 1 && len(matches) > 2 {
 		// Preserve the first choice, explicit preferences and the passes
 		// for distinct dates and variants. Break ties by time of day.
-		first := matches[0].Slot.StartAt
+		first := matches[0].Slot
 		spread := activeSpecBundle.timeSpread
 		for i := 1; i < len(matches); {
 			base := matches[i]
@@ -243,7 +243,7 @@ func rankAlternativeMatches(matches []alternativeMatch, strategy string, limit i
 				end++
 			}
 			slices.SortStableFunc(matches[i:end], func(a, b alternativeMatch) int {
-				return spread.preference(first, b.Slot.StartAt) - spread.preference(first, a.Slot.StartAt)
+				return spread.pairPreference(first, b.Slot) - spread.pairPreference(first, a.Slot)
 			})
 			i = end
 		}
@@ -255,10 +255,11 @@ func rankAlternativeMatches(matches []alternativeMatch, strategy string, limit i
 	if strategy == "balanced" {
 		start = 0
 	}
+passes:
 	for pass := start; pass <= 2; pass++ {
 		for _, m := range matches {
 			if len(result) >= limit {
-				return result
+				break passes
 			}
 			date := m.Slot.StartAt.Format(time.DateOnly)
 			if pass == 0 && seenDates[date] || pass == 1 && seenVariants[m.Variant] {
@@ -269,6 +270,16 @@ func rankAlternativeMatches(matches []alternativeMatch, strategy string, limit i
 			}
 			result = append(result, m.Slot)
 			seenDates[date], seenVariants[m.Variant] = true, true
+		}
+	}
+	if strategy == "balanced" && len(result) == 2 {
+		first := matches[0]
+		for _, m := range matches {
+			if m.Priority == first.Priority && m.Score == first.Score && m.Variant == first.Variant &&
+				activeSpecBundle.timeSpread.canSwapFirst(result, m.Slot) {
+				result[0] = m.Slot
+				break
+			}
 		}
 	}
 	return result
