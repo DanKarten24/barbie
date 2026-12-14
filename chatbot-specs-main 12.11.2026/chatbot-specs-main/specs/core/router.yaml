@@ -11,7 +11,6 @@ metadata:
   notes: "Adds explicit routing ownership for self-service questions about past visits and past masters while keeping booking, complaint and current-appointment priorities intact."
   updated: "2026-09-11T00:00:00Z"
 
-pilot_courtesy_pattern: '(?i)^\s*(большое спасибо|спасибо(?: большое)?|благодарю)[\s\p{P}\p{S}\x{FE0E}\x{FE0F}\x{200D}]*$'
 pilot_booking_context:
   history_hours: 24
   master_levels:
@@ -28,6 +27,7 @@ pilot_prompts:
     Return one JSON object with only Intent, Secondary (array of intent names), NewBooking (boolean) and PriceOnly (boolean). Set NewBooking only for an explicitly separate appointment, another person, or a fresh request after the previous task ended. A change to one parameter, a pause for prices, booking fees or discounts and answers to the operator's questions continue the same task. A response about staff level and dates after the operator asks about a booking continues intent_booking_create. Use only provided intent names. A request for free appointment times is a new booking, even if it mentions several alternative branches.
     Use handoff for a clear request requiring staff to act outside salon customer service, such as a neighboring business asking staff to close doors or put up a partition. This applies even during an active booking. Use unknown only when the goal itself is unclear.
     When the latest message answers an identity question with a masked phone marker, preserve the current appointment-check, cancellation or reschedule intent if it matches the preceding request. When Step is complaint_context and the latest message answers the visit-context question, preserve intent_complaint_postservice. Continue the active booking for corrections and answers to a pending question. Treat a price question during booking as secondary intent_consultation and preserve intent_booking_create.
+    Choose Intent=no_reply only when the latest message in context is a standalone acknowledgement, reaction, closing, or statement that requires neither a response nor an action. Set Secondary=[], NewBooking=false and PriceOnly=false. A reply that answers a pending question, supplies requested information, confirms or declines an offer, changes a request, or adds a question still needs normal routing, even if it is short or includes thanks or emoji. If the context leaves doubt about whether the client expects an answer, use normal routing or clarify rather than choose no_reply.
     Do not choose tools, invent facts, or make claims about booking.
   branch: |-
     Extract booking parameters for the already chosen scenario. Return only Alternatives (array), ClearAlternatives (boolean), Participants (array), BranchIDs (array of integer IDs), RequestedService, RequestedMaster, MasterLevel, Wishes (strings, empty when absent), AnyMaster, AnyBranch, ClearTime, ClearWishes, UseLastVisit, ResumeBooking, BranchUnclear, ChangeService (booleans), Date, DateFrom, DateTo, Month, MonthPart, After and Time (strings), Confirm, Alternative, Nearest, AfterExclusive and DateNeedsClarification (booleans).

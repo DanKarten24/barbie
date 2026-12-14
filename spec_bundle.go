@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -72,7 +71,6 @@ type pilotModelLimits struct {
 	CorrectionInstruction string `yaml:"correction_instruction"`
 }
 
-const routerCourtesyRuleID = "router.pilot_courtesy_pattern"
 
 const pilotCalendarRuleID = "date-normalization.runtime_contract.pilot_calendar"
 
@@ -98,7 +96,6 @@ type specBundle struct {
 	historyFilters []string
 	flexibleRanking string
 	calendar pilotCalendar
-	courtesyPattern *regexp.Regexp
 	searchPolicy bookingSearchPolicy
 	readLimits pilotReadLimits
 	modelLimits pilotModelLimits
@@ -158,7 +155,6 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	}
 	var err error
 	var router struct {
-		CourtesyPattern string `yaml:"pilot_courtesy_pattern"`
 		RuntimeContract struct {
 			Validation struct {
 				OutboundContext struct {
@@ -173,13 +169,6 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	}
 	if err := yaml.Unmarshal([]byte(bundle.Sources["specs/core/router.yaml"]), &router); err != nil {
 		return nil, errors.New("invalid Router spec")
-	}
-	if router.CourtesyPattern == "" {
-		return nil, errors.New("missing " + routerCourtesyRuleID)
-	}
-	bundle.courtesyPattern, err = regexp.Compile(router.CourtesyPattern)
-	if err != nil || bundle.courtesyPattern.MatchString("") {
-		return nil, errors.New("invalid " + routerCourtesyRuleID)
 	}
 	context := router.RuntimeContract.Validation.OutboundContext
 	if len(context.Rules) == 0 || len(context.Precedence) == 0 {
@@ -266,7 +255,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	}
 	for _, module := range transitions.Spec.IntentCatalog.Modules {
 		if module.TargetModuleID == "" || slices.Contains(bundle.intents, module.TargetModuleID) ||
-			module.TargetModuleID == "handoff" || module.TargetModuleID == "unknown" {
+			module.TargetModuleID == "handoff" || module.TargetModuleID == "unknown" || module.TargetModuleID == "no_reply" {
 			return nil, errors.New("invalid or duplicate transition matrix intent")
 		}
 		bundle.intents = append(bundle.intents, module.TargetModuleID)
@@ -274,7 +263,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if len(bundle.intents) == 0 {
 		return nil, errors.New("empty transition matrix intent catalog")
 	}
-	bundle.intents = append(bundle.intents, "handoff", "unknown")
+	bundle.intents = append(bundle.intents, "handoff", "unknown", "no_reply")
 	bundle.intentActions = transitions.Spec.Actions
 	if len(bundle.intentActions) != len(bundle.intents) {
 		return nil, errors.New("incomplete or unknown intents in " + draftIntentActionsRuleID)
@@ -311,7 +300,14 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 			if intent != "intent_branch_hours" {
 				return nil, errors.New("branch information transition incompatible with intent " + intent)
 			}
+		case "no_reply":
+			if intent != "no_reply" {
+				return nil, errors.New("no_reply transition incompatible with intent " + intent)
+			}
 		case "clarify_intent", "handoff":
+			if intent == "no_reply" {
+				return nil, errors.New("invalid transition action for intent " + intent)
+			}
 		default:
 			return nil, errors.New("invalid transition action for intent " + intent)
 		}

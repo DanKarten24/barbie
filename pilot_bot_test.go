@@ -188,22 +188,25 @@ func TestPilotOperationalRequestHandsOffBeforeCatalogOrDraft(t *testing.T) {
 	}
 }
 
-func TestPilotTraceStartsInOrchestratorAndClosesCourtesy(t *testing.T) {
-	previous := pilotState{Intent: "intent_booking_create", Step: "confirmation"}
-	turn := pilotRun(context.Background(), nil, nil, previous, "Спасибо ☺️", pilotID(), time.Now(), true)
-	if !turn.NoReply() || turn.Reply != "" || turn.DraftFailed || turn.State.Step != previous.Step || turn.State.Intent != previous.Intent {
-		t.Fatalf("unexpected courtesy result: %+v", turn)
+func TestPilotNoReplyUsesRouterAndPreservesBooking(t *testing.T) {
+	previous := pilotState{Intent: "intent_booking_create", Step: "confirmation", Pending: []string{"confirmation"}, ExpectedAnswerFor: "confirmation"}
+	model := scriptedPilotModel{decision: pilotDecision{Intent: "no_reply"}, failDraft: true}
+	turn := pilotRun(context.Background(), nil, model, previous, "Принято, хорошего дня!", pilotID(), time.Now(), true)
+	if !turn.NoReply() || turn.Reply != "" || turn.DraftFailed || turn.State.Step != previous.Step ||
+		turn.State.Intent != previous.Intent || turn.State.ExpectedAnswerFor != previous.ExpectedAnswerFor ||
+		!slices.Equal(turn.State.Pending, previous.Pending) || turn.State.Version != previous.Version+1 {
+		t.Fatalf("unexpected no-reply result: %+v", turn)
 	}
-	rows := turn.DebugRows()
-	if len(rows) != 5 || rows[0].Outcome.Reason != "spec_bundle_loaded" || rows[1].Outcome.Component != "orchestrator-start" ||
-		rows[2].Outcome.Component != "orchestrator-dispatch" || rows[3].Heading() != "Router · Благодарность без нового запроса" ||
-		rows[4].Outcome.Reason != "no_reply" {
-		t.Fatalf("unexpected courtesy trace: %+v", rows)
+	if !slices.ContainsFunc(turn.Events, func(event pilotEvent) bool {
+		return event.Component == "router" && event.Result == "ok" && event.Reason == "no_reply"
+	}) {
+		t.Fatalf("no router decision in trace: %+v", turn.Events)
 	}
-	for _, message := range []string{"Спасибо, а сколько стоит?", "Спасибо, давайте в 10:00"} {
-		if activeSpecBundle.courtesyPattern.MatchString(message) {
-			t.Fatalf("actionable message matched courtesy: %q", message)
-		}
+
+	actionable := scriptedPilotModel{decision: pilotDecision{Intent: "unknown"}}
+	next := pilotRun(context.Background(), nil, actionable, previous, "Спасибо, а можно уточнить?", pilotID(), time.Now(), false)
+	if next.NoReply() || next.Reply == "" {
+		t.Fatalf("router decision was bypassed: %+v", next)
 	}
 }
 

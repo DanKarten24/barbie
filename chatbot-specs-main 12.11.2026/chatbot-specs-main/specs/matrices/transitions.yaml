@@ -310,6 +310,7 @@ spec:
     intent_branch_hours: read_branch_information
     intent_complaint_postservice: triage_complaint
     unknown: clarify_intent
+    no_reply: no_reply
     handoff: handoff
   purpose:
     description: Transition Matrix v2 — сводный артефакт маршрутизации, который фиксирует

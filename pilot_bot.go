@@ -392,6 +392,12 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		decision := addEvent("orchestrator", state.Mode, draft.Action, started)
 		decision.Why = pilotActionReasons[draft.Action]
+		if draft.Action == "no_reply" {
+			version := state.Version
+			*state = original
+			state.Version = version
+			return
+		}
 		if bundle := activeSpecBundle; bundle != nil {
 			if step, exists := bundle.bookingSteps[draft.Action]; exists {
 				state.Step = step
@@ -439,12 +445,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			pilotStepForDebug(previous.Step), len(history))
 	}
 	dispatch("Вызываю Router", "Определить цель последнего сообщения")
-	if activeSpecBundle.courtesyPattern.MatchString(strings.TrimSpace(message)) {
-		turn.Intent = "no_reply"
-		addEvent("router", "ok", "courtesy_only", time.Now()).Detail = routerCourtesyRuleID
-		draft.Action = "no_reply"
-		return turn
-	}
 	decide := func(checkpoint string, facts map[string]bool) string {
 		rule := selectBookingDecision(activeSpecBundle.bookingDecisions[checkpoint], facts)
 		event := addEvent("orchestrator-route", "ok", rule.Action, time.Now())
@@ -1008,6 +1008,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			draft.Action = "answer_branch_information"
 			turn.Reply = strings.Join(lines, "\n")
 		}
+		return turn
+	case "no_reply":
+		draft.Action = "no_reply"
 		return turn
 	case "start_booking":
 		state.Intents = append([]string{d.Intent}, secondary...)
@@ -1801,8 +1804,11 @@ func pilotValidate(in pilotModelInput, d pilotDecision) error {
 			}
 		}
 	}
+	if d.Intent == "no_reply" && (len(d.Secondary) > 0 || d.NewBooking || d.PriceOnly) {
+		return errors.New("conflicting_no_reply")
+	}
 	for i, intent := range d.Secondary {
-		if intent == d.Intent || slices.Contains(d.Secondary[:i], intent) || !slices.Contains(pilotAllowedIntents(), intent) {
+		if intent == "no_reply" || intent == d.Intent || slices.Contains(d.Secondary[:i], intent) || !slices.Contains(pilotAllowedIntents(), intent) {
 			return errors.New("invalid_secondary_intent")
 		}
 	}
@@ -1867,7 +1873,7 @@ var pilotActionReasons = map[string]string{
 	"ask_date_month":         "Из запроса и истории неясно, о каком месяце речь",
 	"ask_date_days":          "Месяц известен, но подходящий диапазон не определён",
 	"no_slots_in_range":      "В проверенном диапазоне свободных окон нет",
-	"no_reply":               "Благодарность без нового запроса",
+	"no_reply":               "Роутер определил, что сообщение не требует ответа",
 	"clarify_intent":         "Роутер не определил цель обращения",
 	"clarify_slot":           "Выбранное время неоднозначно",
 	"ask_branch":             "Филиал не определён",
@@ -1933,6 +1939,7 @@ var debugReasons = map[string]string{
 	"handoff_already_active":                       "Диалог уже ожидает оператора",
 	"start_booking":                                "Запускаем сценарий записи",
 	"courtesy_only":                                "Благодарность без нового запроса",
+	"no_reply":                                     "Ответ не требуется",
 	"branch_parameters_checked":                    "Проверили упоминание филиала",
 	"service_parameters_checked":                   "Проверили упоминание услуги",
 	"master_parameters_checked":                    "Проверили параметры записи и мастера",
