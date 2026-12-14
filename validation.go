@@ -30,7 +30,7 @@ func validateRuntimeSources(sources map[string]string) error {
 	for key := range matrix.Spec {
 		if strings.HasPrefix(key, "draft_only_") {
 			switch key {
-			case "draft_only_offer_ttl_minutes", "draft_only_read_limits", "draft_only_failure_actions",
+			case "draft_only_offer_ttl_minutes", "draft_only_read_limits", "draft_only_search_policy", "draft_only_failure_actions",
 				"draft_only_booking_decisions", "draft_only_booking_steps", "draft_only_intent_actions":
 			default:
 				return fmt.Errorf("%s: unknown field spec.%s", transitionSpecPath, key)
@@ -45,6 +45,22 @@ func validateRuntimeSources(sources map[string]string) error {
 		return err
 	}
 	if err := decodeRuntimeBlock(matrix.Spec["draft_only_read_limits"], transitionSpecPath, "spec.draft_only_read_limits", &pilotReadLimits{}); err != nil {
+		return err
+	}
+
+	search := matrix.Spec["draft_only_search_policy"]
+	var policy bookingSearchPolicy
+	if err := decodeRuntimeBlock(search, transitionSpecPath, "spec.draft_only_search_policy", &policy); err != nil {
+		return err
+	}
+	// yaml.v3 can silently convert a fractional limit into an integer.
+	for i := 0; i < len(search.Content); i += 2 {
+		field := search.Content[i].Value
+		if field != "strategy" && search.Content[i+1].ShortTag() != "!!int" {
+			return fmt.Errorf("%s: spec.draft_only_search_policy.%s requires an integer", transitionSpecPath, field)
+		}
+	}
+	if err := policy.checkLimits(); err != nil {
 		return err
 	}
 

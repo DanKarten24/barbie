@@ -99,6 +99,7 @@ type specBundle struct {
 	flexibleRanking string
 	calendar pilotCalendar
 	courtesyPattern *regexp.Regexp
+	searchPolicy bookingSearchPolicy
 	readLimits pilotReadLimits
 	modelLimits pilotModelLimits
 	failureActions map[string]string
@@ -254,6 +255,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 				} `yaml:"modules"`
 			} `yaml:"intent_catalog"`
 			OfferTTLMinutes int `yaml:"draft_only_offer_ttl_minutes"`
+			SearchPolicy bookingSearchPolicy `yaml:"draft_only_search_policy"`
 			ReadLimits pilotReadLimits `yaml:"draft_only_read_limits"`
 			Steps map[string]string `yaml:"draft_only_booking_steps"`
 			Actions map[string]string `yaml:"draft_only_intent_actions"`
@@ -314,6 +316,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 			return nil, errors.New("invalid transition action for intent " + intent)
 		}
 	}
+	bundle.searchPolicy = transitions.Spec.SearchPolicy
 	bundle.readLimits = transitions.Spec.ReadLimits
 	read := bundle.readLimits
 	if read.NearestDays < 1 || read.NearestDays > read.ExplicitRangeDays || read.ExplicitRangeDays > 31 ||
@@ -410,7 +413,7 @@ func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
 		{routerSpecPath, []string{pilotRouterInstruction, pilotBranchInstruction, pilotServiceInstruction, pilotTimingInstruction, "correction", "ambiguous_relation"}},
 		{"specs/core/orchestrator.yaml", []string{"clarify"}},
 		{uxSpecPath, []string{"ux"}},
-		{transitionSpecPath, []string{"recovery_clarify_intent", "recovery_ask_branch", "recovery_ask_service", "recovery_ask_master", "recovery_ask_date"}},
+		{transitionSpecPath, []string{"alternative_expired", "recovery_clarify_intent", "recovery_ask_branch", "recovery_ask_service", "recovery_ask_master", "recovery_ask_date"}},
 		{slotOfferSpecPath, []string{"flexible_offer_heading", "flexible_clarify_heading", "flexible_offer_question", "flexible_empty_range"}},
 		{branchInformationSpecPath, []string{pilotBranchInformationInstruction}},
 		{consultationSpecPath, []string{pilotServiceInformationInstruction}},

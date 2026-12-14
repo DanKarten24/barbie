@@ -362,7 +362,7 @@ func TestAppointmentPolicyChecksScopeBeforeLookup(t *testing.T) {
 func fullContractReply(t *testing.T, instruction, reply string) string {
 	t.Helper()
 	_, example, ok := strings.Cut(instruction, examplePrefix)
-	fields := map[string]any{}
+	fields := map[string]json.RawMessage{}
 	if !ok || json.Unmarshal([]byte(example), &fields) != nil || json.Unmarshal([]byte(reply), &fields) != nil {
 		t.Error("missing or malformed stage example or fixture")
 		return reply
@@ -524,5 +524,97 @@ func TestPolzaSchemaEachStage(t *testing.T) {
 	}
 	if calls != len(stages)+3 {
 		t.Fatalf("expected exactly one call per valid stage, got %d", calls)
+	}
+}
+
+func TestNestedPilotContract(t *testing.T) {
+	type record struct {
+		Variant      struct{ Dates []BookingDateRange }
+		Alternatives []BookingAlternative
+	}
+	var output record
+	c := makePilotContract(&output)
+	valid := `{"Variant":{"Dates":[{"From":"2026-12-17","To":"2026-12-17"}]},"Alternatives":[]}`
+	if issue := c.decode(valid, &output); issue != nil || len(output.Variant.Dates) != 1 {
+		t.Fatal(issue)
+	}
+	for _, test := range []struct{ fragment, replacement, path string }{
+		{`"From":"2026-12-17"`, `"From":"2026-12-17","From":""`, "Variant.Dates[0].From"},
+		{`"To":"2026-12-17"`, `"To":"2026-02-29"`, "Variant.Dates[0].To"},
+		{`,"To":"2026-12-17"`, "", "Variant.Dates[0].To"},
+		{`"To":"2026-12-17"`, `"To":null`, "Variant.Dates[0].To"},
+		{`"To":"2026-12-17"`, `"To":"", "private@example.org":true`, "Variant.Dates[0]"},
+		{`"Alternatives":[]`, `"Alternatives":[null]`, "Alternatives[0]"},
+		{`"Alternatives":[]`, `"Alternatives":[{"TimeWindows":[{"From":"9:00"}]}]`, "Alternatives[0].TimeWindows[0].From"},
+		{`"Alternatives":[]`, `"Alternatives":[{"ExcludedDates":["2026-13-01"]}]`, "Alternatives[0].ExcludedDates[0]"},
+	} {
+		body := strings.Replace(valid, test.fragment, test.replacement, 1)
+		output.Variant.Dates[0].From = "untouched"
+		issue := c.decode(body, &output)
+		if issue == nil || !strings.Contains(issue.reason, test.path) || strings.Contains(issue.reason+issue.correction+strings.Join(issue.extra, ""), "private") || output.Variant.Dates[0].From != "untouched" {
+			t.Fatalf("bad nested validation for %s: %+v", test.path, issue)
+		}
+	}
+	schema := c.property()
+	var inspect func(map[string]any)
+	inspect = func(obj map[string]any) {
+		switch obj["type"] {
+		case "array":
+			inspect(obj["items"].(map[string]any))
+		case "object":
+			fields := obj["properties"].(map[string]any)
+			if obj["additionalProperties"] != false || len(fields) != len(obj["required"].([]string)) {
+				t.Fatal("schema permits unknown/missing nested fields")
+			}
+			for k, v := range fields {
+				if strings.HasSuffix(k, "MasterIDs") {
+					t.Fatal("branch contract must not accept private IDs")
+				}
+				inspect(v.(map[string]any))
+			}
+		}
+	}
+	inspect(schema)
+}
+
+func TestPilotAlternativeScopeAndTransfer(t *testing.T) {
+	in := pilotModelInput{State: pilotState{Alternatives: []BookingAlternative{{
+		BranchIDs: []int64{7}, MasterIDs: []int64{999}, MasterNames: []string{"Анна"},
+		DateRanges:  []BookingDateRange{{From: "2026-12-15", To: "2026-12-15"}, {From: "2026-12-17", To: "2026-12-17"}},
+		TimeWindows: []BookingTimeWindow{{From: "14:00", FromExclusive: true}},
+	}}}}
+	ctx := context.Background()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Messages []struct{ Content string } }
+		if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Messages) != 2 {
+			w.WriteHeader(400)
+			return
+		}
+		instruction, payload := req.Messages[0].Content, req.Messages[1].Content
+		var input map[string]json.RawMessage
+		if json.Unmarshal([]byte(payload), &input) != nil {
+			t.Error("bad input")
+		}
+		reply := "{}"
+		if strings.HasPrefix(instruction, pilotPrompt(pilotBranchInstruction)) {
+			saved := string(input["Alternatives"])
+			if !strings.Contains(saved, "Анна") || strings.Contains(saved, "MasterIDs") || strings.Contains(saved, "null") || !strings.Contains(saved, `"PreferredBranchIDs":[]`) {
+				t.Error("invalid serialized alternatives")
+			}
+			reply = `{"Alternatives":` + saved + `}`
+		} else if input["Alternatives"] != nil || strings.Contains(instruction, "ClearAlternatives") {
+			t.Error("branch constraints leaked into another scope")
+		}
+		reply = fullContractReply(t, instruction, reply)
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": reply}}}})
+	}))
+	defer server.Close()
+	m := polzaModel{config: pilotModelConfig{Extraction: "test"}, client: server.Client(), endpoint: server.URL}
+	d, _, err := m.Extract(ctx, pilotBranchInstruction, in)
+	if err != nil || len(d.Alternatives) != 1 || len(d.Alternatives[0].DateRanges) != 2 || len(d.Alternatives[0].MasterIDs) != 0 || !d.Alternatives[0].TimeWindows[0].FromExclusive {
+		t.Fatalf("lost alternatives: %+v %v", d, err)
+	}
+	if _, _, err = m.Extract(ctx, pilotTimingInstruction, in); err != nil {
+		t.Fatal(err)
 	}
 }

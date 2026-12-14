@@ -41,3 +41,7 @@
 !prompt_bindings.go
 !booking_questions.go
 !booking_context.go
+
+!booking_alternatives.go
+!pilot_policy.go
+!pilot_search.go

@@ -37,6 +37,7 @@ metadata:
 # Safe replies when a model output cannot be used. No extra generation or
 # booking operation is needed to ask for a single missing parameter.
 pilot_prompts:
+  alternative_expired: Выбранное время больше недоступно. Проверить другие варианты?
   recovery_clarify_intent: Подскажите, пожалуйста, чем я могу вам помочь?
   recovery_ask_branch: В каком филиале вам было бы удобно записаться?
   recovery_ask_service: Подскажите, пожалуйста, на какую именно услугу вас записать?
@@ -45,6 +46,15 @@ pilot_prompts:
 spec:
   matrix_id: transition_matrix_v2
   draft_only_offer_ttl_minutes: 30
+  # Totals across one alternative search. A request is one slot query.
+  draft_only_search_policy:
+    strategy: balanced
+    max_alternatives: 5
+    max_date_ranges: 10
+    max_search_days: 31
+    max_requests: 31
+    max_time_windows: 10
+    max_master_ids: 10
   draft_only_read_limits:
     nearest_days: 7
     explicit_range_days: 31

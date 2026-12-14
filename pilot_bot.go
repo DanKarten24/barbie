@@ -15,6 +15,9 @@ import (
 const pilotSpecsVersion = "snapshot-12.11.2026/router-1.7.0/booking-1.10.0"
 
 type pilotState struct {
+	Participants []BookingParticipant `json:",omitempty"`
+	Intents []string `json:",omitempty"`
+	Alternatives []BookingAlternative `json:",omitempty"`
 	bookingPreferences
 	PreviewBase *pilotState `json:",omitempty"`
 	PreviewSource string `json:",omitempty"`
@@ -89,6 +92,9 @@ type pilotComplaint struct {
 }
 
 type pilotDecision struct {
+	Participants []BookingParticipant
+	Alternatives []BookingAlternative
+	ClearAlternatives bool
 	ServiceAmbiguous bool `json:"-"`
 	NewBooking, ResumeBooking, ChangeService bool
 	AnyBranch, BranchUnclear, UseLastVisit bool
@@ -993,6 +999,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		return turn
 	case "start_booking":
+		state.Intents = append([]string{d.Intent}, secondary...)
 		state.Intent = d.Intent
 		addEvent("orchestrator-route", "ok", "start_booking", time.Now()).Why = "Роутер определил запрос на новую запись"
 	case "clarify_intent":
@@ -1038,6 +1045,37 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	dispatch("Вызываю нормализацию филиала", "Найти филиал из сообщения в каталоге сети")
 	d, err = route(in, pilotBranchInstruction, "booking-extraction", "branch_parameters_checked")
 	if err != nil {
+		return turn
+	}
+	if len(d.Participants)>0 {
+		state.Participants=d.Participants
+		if len(d.Participants)>1||len(d.Participants[0].Services)>1 {
+			state.clearOffer()
+			handoff("compound_booking")
+			return turn
+		}
+		d.RequestedService=d.Participants[0].Services[0]
+	} else if d.ChangeService || d.RequestedService!="" {
+		state.Participants=nil
+	}
+	// Date and branch can disambiguate a reply to an existing offer.
+	// Keep the full constraints for revalidation, narrow only the offered set.
+	if len(state.Alternatives)>0 && state.Step=="slot" && state.OfferID!="" && d.Time!="" &&
+		(d.Date!="" || len(d.BranchIDs)>0) && !d.Alternative && !d.ChangeService && !d.ClearAlternatives &&
+		len(d.Alternatives)==0 && !d.AnyBranch && !d.BranchUnclear && !d.Nearest && d.After=="" {
+		matching:=slices.DeleteFunc(slices.Clone(previous.Options),func(slot BookingSlot)bool {
+			return slot.StartAt.Format("15:04")!=d.Time || (d.Date!="" && slot.StartAt.Format(time.DateOnly)!=d.Date) ||
+				(len(d.BranchIDs)>0 && !slices.Contains(d.BranchIDs,slot.BranchID))
+		})
+		if len(matching)>0 {
+			previous.Options=matching
+			d.Date,d.BranchIDs,d.BranchID="",nil,0
+		}
+	}
+	if err := updateAlternatives(state, &d, branches); err != nil {
+		reason := pilotFailureReason("booking-extraction", "branch_parameters_checked", err.Error())
+		addEvent("alternative-plan", "error", reason, time.Now()).Detail = err.Error()
+		fail(reason)
 		return turn
 	}
 	if d.AnyBranch {
@@ -1179,7 +1217,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	if decide("branch_scope_source", map[string]bool{"explicit_branch_scope": len(d.BranchIDs) > 0}) == "use_explicit_scope" {
 		choiceIDs = d.BranchIDs
 	}
-	if len(choiceIDs) == 0 && (d.Nearest || state.Nearest || state.DateFrom != "" || state.DateTo != "") {
+	if len(choiceIDs) == 0 && (len(state.Alternatives)>0 || d.Nearest || state.Nearest || state.DateFrom != "" || state.DateTo != "") {
 		if state.Branch.ID != 0 {
 			choiceIDs = []int64{state.Branch.ID}
 		} else if len(branches) == 1 {
@@ -1197,13 +1235,23 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			}
 		}
 	}
-	if decide("booking_path", map[string]bool{
+	if len(state.Alternatives)>0 && len(choiceIDs)==0 {
+		draft.Action = "ask_branch"
+		return turn
+	}
+	path:=decide("booking_path", map[string]bool{
 		"several_branches": len(choiceIDs) > 1,
 		"branch_available": len(choiceIDs) > 0,
 		"wants_nearest": d.Nearest,
-		"has_date_range": state.DateFrom != "" || state.DateTo != "" || previous.DateFrom != "" || previous.DateTo != "",
+		"has_date_range": len(state.Alternatives)>0 || state.DateFrom != "" || state.DateTo != "" || previous.DateFrom != "" || previous.DateTo != "",
 		"previously_flexible": previous.Nearest || len(previous.BranchChoices) > 1,
-	}) == "use_flexible_search" {
+	})
+	if len(state.Alternatives)>0 && path!="use_flexible_search" {
+		// Never pass linked constraints to a handler that cannot enforce them.
+		fail("timing_output_invalid")
+		return turn
+	}
+	if path == "use_flexible_search" {
 		runFlexible(choiceIDs, branchChoice)
 		return turn
 	}
@@ -1638,6 +1686,8 @@ func pilotFailureReason(component, stage, code string) string {
 		switch code {
 		case "invalid_calendar_period", "invalid_or_conflicting_date_fields", "invalid_time_format", "conflicting_time_preferences":
 			return "timing_output_invalid"
+		case "invalid_service_group":
+			return "service_output_invalid"
 		case "unknown_master_level", "master_outside_catalog", "conflicting_master_preferences":
 			return "master_output_invalid"
 		}
@@ -1668,6 +1718,7 @@ func pilotModelFailureCode(err error) string {
 }
 
 func pilotValidate(in pilotModelInput, d pilotDecision) error {
+	if err:=validateParticipants(d.Participants);err!=nil{return err}
 	explicitBranch := d.BranchID != 0 || len(d.BranchIDs) > 0
 	if (d.AnyBranch && (d.BranchUnclear || d.UseLastVisit || explicitBranch)) ||
 		(d.BranchUnclear && (d.UseLastVisit || explicitBranch)) ||
@@ -1687,7 +1738,7 @@ func pilotValidate(in pilotModelInput, d pilotDecision) error {
 	if d.ClearWishes && d.Wishes != "" {
 		return errors.New("conflicting_wishes")
 	}
-	if d.Confirm && (d.Alternative || d.ChangeService || d.ClearTime || d.ClearWishes) {
+	if d.Confirm && (len(d.Alternatives)>0 || d.ClearAlternatives || len(d.Participants)>0 || d.Alternative || d.ChangeService || d.ClearTime || d.ClearWishes) {
 		return errors.New("conflicting_confirmation")
 	}
 	for i, id := range d.BranchIDs {
@@ -1829,6 +1880,12 @@ var debugStages = map[string]string{
 }
 
 var debugReasons = map[string]string{
+	"compound_booking": "Для нескольких клиентов или услуг нужно проверить совместимость записи с оператором",
+	"alternative_plan_ready": "Определили, какие филиалы и дни проверить",
+	"alternative_day_checked": "Проверили расписание по условиям варианта",
+	"alternative_offer_ranked": "Отобрали окна с учётом предпочтений",
+	"alternative_limit_exceeded": "Превышен лимит поиска, нужно сузить запрос",
+	"alternative_master_unresolved": "Не удалось однозначно определить мастера",
 	"base_service_selected": "В каталоге есть ровно одна базовая услуга по правилу YAML",
 	"base_service_ambiguous": "Нет однозначного совпадения с базовой услугой из YAML",
 	"router_output_invalid":                       "Ответ о цели обращения не прошёл проверку",
@@ -2039,7 +2096,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		"master_missing": len(candidates) == 0 && masterNotFound,
 		"branch_missing": len(candidates) == 0 && len(state.BranchChoices) == 0,
 		"service_missing": len(candidates) == 0,
-		"date_missing": state.Date == "" && state.DateFrom == "" && state.DateTo == "" && !state.Nearest,
+		"date_missing": !alternativeDates(state.Alternatives) && state.Date == "" && state.DateFrom == "" && state.DateTo == "" && !state.Nearest,
 	}); action != "search_slots" {
 		clearOffer()
 		if action == "handoff" {
@@ -2049,6 +2106,25 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		ask(activeSpecBundle.bookingSteps[action], action)
 		return
 	}
+	searchState, resolveErr := resolvedSearchState(*state, candidates)
+	planned := len(state.Alternatives)>0
+	handleSearchError := func(err error, fallback string) {
+		clearOffer()
+		switch {
+		case errors.Is(err, errSearchMaster):
+			f.Fail("master_output_invalid")
+		case errors.Is(err, errSearchLimit):
+			f.Fail("timing_output_invalid")
+		default:
+			f.Fail(fallback)
+		}
+	}
+	if resolveErr != nil {
+		f.Event("alternative-plan","error","alternative_master_unresolved",time.Now())
+		handleSearchError(resolveErr,"slot_query_failed")
+		return
+	}
+	rechecks := 0
 	offerAge := f.Now.Sub(f.Previous.OfferAt)
 	if f.Decide("flexible_before_recheck", map[string]bool{
 		"time_requested": f.Decision.Time != "",
@@ -2072,9 +2148,21 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 				}
 				check := *state
 				check.Date = offered.StartAt.Format(time.DateOnly)
-				slots, err := f.search(candidate, check)
+				var slots []BookingSlot
+				var err error
+				if planned {
+					rechecks++
+					if rechecks > activeSpecBundle.searchPolicy.MaxRequests {
+						f.Event("alternative-plan","error","alternative_limit_exceeded",time.Now())
+						handleSearchError(errSearchLimit,"slot_recheck_failed")
+						return
+					}
+					slots,err=f.searchAlternatives(candidates,searchState,&offered)
+				} else {
+					slots,err=f.search(candidate,check)
+				}
 				if err != nil {
-					f.Fail("slot_recheck_failed")
+					handleSearchError(err,"slot_recheck_failed")
 					return
 				}
 				if slices.ContainsFunc(slots, func(slot BookingSlot) bool { return samePilotSlot(offered, slot) }) {
@@ -2100,8 +2188,10 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 				state.Branch, state.Service, state.Master = candidate.Branch, candidate.Service, candidate.Master
 				state.Date, state.DateFrom, state.DateTo = selected.StartAt.Format(time.DateOnly), "", ""
 				state.BranchChoices, state.FlexibleBooking, state.Nearest = nil, nil, false
+				state.Alternatives = nil
 				state.Selected, state.OfferID, state.OfferAt = &selected, f.Trace, f.Now
 				if index := slices.IndexFunc(candidate.Masters, func(master BookingMaster) bool { return master.ID == selected.MasterID }); index >= 0 {
+					if planned { state.Master = candidate.Masters[index] }
 					draft.Master = candidate.Masters[index].Name
 				}
 				draft.Times = []string{selected.StartAt.Format("15:04")}
@@ -2128,15 +2218,31 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		f.Dispatch("Ищу окна с "+from+" по "+state.DateTo, why)
 	}
 	var slots []BookingSlot
-	for _, candidate := range candidates {
-		found, err := f.search(candidate, *state)
-		if err != nil {
-			f.Fail("slot_query_failed")
+	if planned {
+		if rechecks>0 {
+			// A stale selection must never trigger an unbounded second plan.
+			clearOffer()
+			ask("slot","clarify_slot")
+			turn.Reply=pilotPrompt("alternative_expired")
 			return
 		}
-		slots = append(slots, found...)
+		var err error
+		slots,err=f.searchAlternatives(candidates,searchState,nil)
+		if err!=nil {
+			handleSearchError(err,"slot_query_failed")
+			return
+		}
+	} else {
+		for _, candidate := range candidates {
+			found, err := f.search(candidate, *state)
+			if err != nil {
+				f.Fail("slot_query_failed")
+				return
+			}
+			slots = append(slots, found...)
+		}
+		slices.SortStableFunc(slots, func(a, b BookingSlot) int { return a.StartAt.Compare(b.StartAt) })
 	}
-	slices.SortStableFunc(slots, func(a, b BookingSlot) int { return a.StartAt.Compare(b.StartAt) })
 	if action := f.Decide("flexible_after_search", map[string]bool{
 		"no_slots_in_range": len(slots) == 0 && state.DateTo != "",
 		"no_slots": len(slots) == 0,
@@ -2155,9 +2261,15 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 
 	clearOffer()
 	ranking := activeSpecBundle.flexibleRanking
-	state.Options = selectFlexibleOfferSlots(slots, pilotSlotOfferLimit(), ranking)
+	if !planned {
+		state.Options = selectFlexibleOfferSlots(slots, pilotSlotOfferLimit(), ranking)
+	}
 	event := f.Event("orchestrator-route", "ok", "offer_slots", time.Now())
 	event.Detail = flexibleRankingRuleID + " = " + ranking
+	if planned {
+		state.Options = slots
+		event.Detail = "transitions.spec.draft_only_search_policy.strategy = " + activeSpecBundle.searchPolicy.Strategy
+	}
 	state.OfferID, state.OfferAt = f.Trace, f.Now
 	ask("slot", "offer_slots")
 	turn.Reply = f.optionsText(pilotPrompt("flexible_offer_heading"), state.Options, candidates)
@@ -2274,6 +2386,10 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 		return candidate, true, true
 	}
 	in.State.Service, in.Masters = candidate.Service, candidate.Masters
+	if slices.ContainsFunc(in.State.Alternatives, alternativeMasters) {
+		// The planner resolves correlated names against this catalog.
+		return candidate, false, true
+	}
 	f.Dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера в филиале "+branch.Name)
 	d, err := f.Normalize(in, pilotTimingInstruction, "booking-extraction", "master_parameters_checked")
 	if err != nil {

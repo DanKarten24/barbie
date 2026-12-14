@@ -52,6 +52,12 @@ func (e pilotEvent) ActorLabel() string {
 }
 
 func (e pilotEvent) OperationLabel() string {
+	switch e.Component {
+	case "alternative-plan":
+		return "Составить план поиска"
+	case "alternative-search":
+		return "Проверить варианты записи"
+	}
 	if e.Checkpoint != "" {
 		if title := traceCheckpoints[e.Checkpoint]; title != "" {
 			return title
@@ -347,7 +353,7 @@ func (t *pilotTrace) outcome() *pilotEvent {
 
 func traceParameters(s pilotState) map[string]any {
 	m := map[string]any{
-		"Сценарий": s.Intent, "Этап": s.Step, "Ожидаемый ответ": s.ExpectedAnswerFor,
+		"Варианты записи": s.Alternatives, "Намерения": s.Intents, "Клиенты и услуги": s.Participants, "Сценарий": s.Intent, "Этап": s.Step, "Ожидаемый ответ": s.ExpectedAnswerFor,
 		"Филиал": s.Branch.Name, "ID филиала": s.Branch.ID, "Филиалы": slices.Clone(s.BranchChoices),
 		"Запрошенная услуга": s.RequestedService, "Услуга": s.Service.Name, "ID услуги": s.Service.ID,
 		"Мастер": s.Master.Name, "ID мастера": s.Master.ID, "Категория мастера": s.MasterLevel,
