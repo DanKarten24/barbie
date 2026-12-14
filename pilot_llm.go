@@ -382,6 +382,15 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		usage, err := call(&result)
 		return pilotDecision{ServiceID: result.ServiceID}, usage, err
 	case pilotTimingInstruction:
+		if in.MasterOnly {
+			var result struct {
+				MasterID  int64
+				AnyMaster bool
+			}
+			instruction = "master_only"
+			usage, err := call(&result)
+			return pilotDecision{MasterID: result.MasterID, AnyMaster: result.AnyMaster}, usage, err
+		}
 		var result struct {
 			MasterID                                                                         int64
 			Date, DateFrom, DateTo, Month, MonthPart, After, Time                            string

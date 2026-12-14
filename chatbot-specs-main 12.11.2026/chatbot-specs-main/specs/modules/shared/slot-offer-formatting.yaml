@@ -13,16 +13,18 @@ metadata:
   author: prompt-engineer
 pilot_prompts:
   flexible_offer_heading: |-
-    Ближайшие доступные окна:
+    Свободные окна:
   flexible_clarify_heading: |-
-    Уточните, пожалуйста, какой вариант вам подходит:
+    Есть несколько вариантов:
   flexible_offer_question: |-
-    Какой вариант вам подходит?
+    Какой вариант подойдёт?
+  flexible_single_question: |-
+    Подойдёт?
   flexible_empty_range: |-
     В проверенном диапазоне подходящих окон нет. Посмотреть другие даты?
 runtime_contract:
-  max_offer_options: 3
-  pilot_flexible_ranking: earliest_per_branch
+  max_offer_options: 2
+  pilot_flexible_ranking: diverse
   module_id: shared.slot_offer_formatting
   module_version: v2
   package_name: booking
@@ -60,7 +62,8 @@ runtime_contract:
   - handoff_required
   - failed
   runtime_flow:
-  - Format between one and max_offer_options slot options.
+  - Offer two distinct verified options when possible, up to max_offer_options. Prefer different branches and masters, then times. A single branch or master can supply more than one time.
+  - Use the short location without the Barbie Studio prefix and a Russian day and month such as 15 декабря. Never invent a second option.
   - Include service, date, time, branch, master and price only if validated.
   - For same-day sequential packages, include the service order and validated start times for each service.
   - For waiting gaps up to 15 minutes, format as immediate sequence such as "сразу после" or "следом" without technical waiting details.

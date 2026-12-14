@@ -250,7 +250,7 @@ func TestPilotOffersNearestSlotsInBothBranchesAndChecksSelectedBranch(t *testing
 	offer := pilotRun(context.Background(), booking, model, pilotState{},
 		"Ближайшие окна на маникюр на Тверской или Арбате", pilotID(), now, true)
 	if offer.State.Handoff != nil || len(offer.State.Options) != 2 || offer.State.Step != "slot" ||
-		!strings.Contains(offer.Reply, "Тверская · 11.12 · 18:30") || !strings.Contains(offer.Reply, "Арбат · 11.12 · 18:30") {
+		!strings.Contains(offer.Reply, "Тверская · 11 декабря · 18:30") || !strings.Contains(offer.Reply, "Арбат · 11 декабря · 18:30") {
 		t.Fatalf("unexpected offer: %+v", offer)
 	}
 	encoded, err := json.Marshal(offer.State)
@@ -263,7 +263,7 @@ func TestPilotOffersNearestSlotsInBothBranchesAndChecksSelectedBranch(t *testing
 	}
 	model.decision = pilotDecision{Intent: "intent_booking_create", Time: "18:30"}
 	ambiguous := pilotRun(context.Background(), booking, model, saved, "В 18:30", pilotID(), now.Add(time.Minute), true)
-	if ambiguous.State.Selected != nil || !strings.Contains(ambiguous.Reply, "какой вариант") ||
+	if ambiguous.State.Selected != nil || !strings.Contains(ambiguous.Reply, pilotPrompt("flexible_offer_question")) ||
 		!strings.Contains(ambiguous.Reply, "Тверская") || !strings.Contains(ambiguous.Reply, "Арбат") {
 		t.Fatalf("did not disambiguate equal times: %+v", ambiguous)
 	}
@@ -889,7 +889,8 @@ func TestPilotSlotOfferUsesYamlRankingOnSameInput(t *testing.T) {
 		for path, document := range original.Sources {
 			sources[path] = document
 		}
-		sources[slotOfferSpecPath] = strings.Replace(sources[slotOfferSpecPath], "pilot_flexible_ranking: earliest_per_branch", "pilot_flexible_ranking: "+test.ranking, 1)
+		sources[slotOfferSpecPath] = strings.Replace(sources[slotOfferSpecPath], "max_offer_options: 2", "max_offer_options: 3", 1)
+		sources[slotOfferSpecPath] = strings.Replace(sources[slotOfferSpecPath], "pilot_flexible_ranking: diverse", "pilot_flexible_ranking: "+test.ranking, 1)
 		bundle, err := compileSpecBundle(specBundle{Sources: sources})
 		if err != nil {
 			t.Fatal(err)

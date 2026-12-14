@@ -210,7 +210,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 		return nil, errors.New("invalid slot offer spec")
 	}
 	bundle.flexibleRanking = offer.RuntimeContract.FlexibleRanking
-	if bundle.flexibleRanking != "earliest_per_branch" && bundle.flexibleRanking != "earliest" {
+	if bundle.flexibleRanking != "diverse" && bundle.flexibleRanking != "earliest_per_branch" && bundle.flexibleRanking != "earliest" {
 		return nil, errors.New("invalid " + flexibleRankingRuleID)
 	}
 	bundle.maxOfferOptions = offer.RuntimeContract.MaxOfferOptions
@@ -406,11 +406,11 @@ func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
 		path string
 		keys []string
 	}{
-		{routerSpecPath, []string{pilotRouterInstruction, pilotBranchInstruction, pilotServiceInstruction, pilotTimingInstruction, "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
+		{routerSpecPath, []string{pilotRouterInstruction, pilotBranchInstruction, pilotServiceInstruction, pilotTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
 		{"specs/core/orchestrator.yaml", []string{"clarify"}},
 		{uxSpecPath, []string{"ux"}},
 		{transitionSpecPath, []string{"alternative_expired", "recovery_clarify_intent", "recovery_ask_branch", "recovery_ask_service", "recovery_ask_master", "recovery_ask_date"}},
-		{slotOfferSpecPath, []string{"flexible_offer_heading", "flexible_clarify_heading", "flexible_offer_question", "flexible_empty_range"}},
+		{slotOfferSpecPath, []string{"flexible_offer_heading", "flexible_clarify_heading", "flexible_offer_question", "flexible_single_question", "flexible_empty_range"}},
 		{branchInformationSpecPath, []string{pilotBranchInformationInstruction}},
 		{consultationSpecPath, []string{pilotServiceInformationInstruction}},
 		{complaintSpecPath, []string{pilotComplaintInstruction, "complaint_context_question"}},

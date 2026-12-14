@@ -64,7 +64,10 @@ func TestBookingContextFromActualConversation(t *testing.T) {
 				t.Error("service lost branch or wording")
 			}
 			reply = `{"ServiceID":1}`
-		case strings.HasPrefix(instruction, pilotPrompt("timing")):
+		case strings.HasPrefix(instruction, pilotPrompt("master_only")):
+			if strings.Contains(instruction, "DateNeedsClarification") {
+				t.Error("master selection must not re-extract dates")
+			}
 			if !strings.Contains(payload, `"MasterLevel":"standard"`) || strings.Contains(payload, "Елена") {
 				t.Error("wrong eligible staff")
 			}

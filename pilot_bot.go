@@ -129,6 +129,7 @@ type pilotDecision struct {
 }
 
 type pilotModelInput struct {
+	MasterOnly bool
 	Message  string
 	Now      time.Time
 	State    pilotState
@@ -321,7 +322,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if draft.Action == "master_unavailable" {
 			draft.PreferredTime = ""
 		}
-		draft.Branch, draft.Service, draft.Date = state.Branch.Name, state.Service.Name, state.Date
+		draft.Branch, draft.Service, draft.Date = shortBranchName(state.Branch.Name), state.Service.Name, state.Date
 		if draft.DiscussPrice {
 			draft.PriceMin, draft.PriceMax = state.Service.PriceMin, state.Service.PriceMax
 		}
@@ -523,6 +524,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		dateSource := ""
 		if err == nil && (instruction == pilotBranchInstruction || instruction == pilotTimingInstruction) {
+			if instruction == pilotBranchInstruction {
+				normalizeAvailability(in, &d)
+			}
 			err = expandPilotMonth(&d)
 			if err != nil {
 				failureCode = "invalid_calendar_period"
@@ -849,13 +853,13 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			case "prepare_cancel_handoff":
 				handoff(d.Intent)
 				state.Handoff.Summary = fmt.Sprintf("Запрос на отмену записи в филиале %s на %s. Требуется проверка оператором.",
-					modelText(branch.Name), items[0].StartAt.In(today.Location()).Format("02.01.2006 в 15:04"))
+					modelText(shortBranchName(branch.Name)), items[0].StartAt.In(today.Location()).Format("02.01.2006 в 15:04"))
 			case "check_replacement_slots":
 				item := items[0]
 				target := request.AppointmentRequest.TargetDate
 				handoff(d.Intent)
 				state.Handoff.Summary = fmt.Sprintf("Запрос на перенос записи в филиале %s с %s на %s. Требуется проверка оператором.",
-					modelText(branch.Name), item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04"), target)
+					modelText(shortBranchName(branch.Name)), item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04"), target)
 				if decide("replacement_search", map[string]bool{
 					"target_in_past": target < today.Format(time.DateOnly),
 					"service_scope_missing": len(item.Services) != 1 || item.Services[0].ID == 0,
@@ -894,7 +898,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			case "master":
 				if len(item.Services) <= 1 { value = modelText(item.MasterName) }
 			case "branch":
-				value = modelText(branch.Name)
+				value = modelText(shortBranchName(branch.Name))
 			case "service":
 				var services []string
 				for _, service := range item.Services {
@@ -1019,7 +1023,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			draft.Action = "ask_service"
 		case "answer_service_information":
 			draft.Action = "answer_service_information"
-			facts := []string{modelText(branch.Name), modelText(service.Name)}
+			facts := []string{modelText(shortBranchName(branch.Name)), modelText(service.Name)}
 			if info.PriceRequested {
 				facts = append(facts, catalogPriceText(service))
 			}
@@ -1064,7 +1068,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			}
 			address, hours := modelText(branch.Address), modelText(branch.Hours)
 			unavailable = unavailable || (info.AddressRequested && address == "") || (info.HoursRequested && hours == "")
-			parts := []string{modelText(branch.Name)}
+			parts := []string{modelText(shortBranchName(branch.Name))}
 			if info.AddressRequested {
 				parts = append(parts, address)
 			}
@@ -1673,7 +1677,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		ask("master", "ask_master")
 		return turn
 	}
-	state.Options = slices.Clone(slots[:min(pilotSlotOfferLimit(), len(slots))])
+	state.Options = selectFlexibleOfferSlots(slots, pilotSlotOfferLimit(), activeSpecBundle.flexibleRanking)
 	state.Selected, state.OfferID, state.ConfirmedOfferID, state.OfferAt = nil, trace, "", now
 	times := []string{}
 	for _, slot := range state.Options {
@@ -2414,6 +2418,9 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 }
 
 func selectFlexibleOfferSlots(slots []BookingSlot, limit int, ranking string) []BookingSlot {
+	if ranking == "diverse" {
+		return diverseSlots(slots, limit)
+	}
 	if ranking == "earliest" {
 		return slices.Clone(slots[:min(limit, len(slots))])
 	}
@@ -2443,7 +2450,7 @@ func (f pilotFlexibleInput) optionsText(prefix string, slots []BookingSlot, cand
 	for _, slot := range slots {
 		for _, candidate := range candidates {
 			if candidate.Branch.ID == slot.BranchID {
-				line := fmt.Sprintf("%s · %s · %s", candidate.Branch.Name, slot.StartAt.Format("02.01"), slot.StartAt.Format("15:04"))
+				line := fmt.Sprintf("%s · %s · %s", shortBranchName(candidate.Branch.Name), offerDay(slot.StartAt), slot.StartAt.Format("15:04"))
 				if index := slices.IndexFunc(candidate.Masters, func(master BookingMaster) bool { return master.ID == slot.MasterID }); index >= 0 {
 					line += " · " + candidate.Masters[index].Name
 				}
@@ -2451,6 +2458,9 @@ func (f pilotFlexibleInput) optionsText(prefix string, slots []BookingSlot, cand
 				break
 			}
 		}
+	}
+	if len(slots) == 1 {
+		return strings.Join(append(lines[1:], pilotPrompt("flexible_single_question")), "\n")
 	}
 	return strings.Join(append(lines, pilotPrompt("flexible_offer_question")), "\n")
 }
@@ -2529,6 +2539,7 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 		return candidate, false, true
 	}
 	f.Dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера в филиале "+branch.Name)
+	in.MasterOnly = true
 	d, err := f.Normalize(in, pilotTimingInstruction, "booking-extraction", "master_parameters_checked")
 	if err != nil {
 		return candidate, false, false
@@ -2569,12 +2580,13 @@ func (f pilotFlexibleInput) search(candidate pilotFlexibleBranch, state pilotSta
 			firstDay = parsed
 		}
 	}
+	var found []BookingSlot
 	for day := 0; day < days; day++ {
 		if state.Date == "" {
 			date = firstDay.AddDate(0, 0, day).Format(time.DateOnly)
 		}
 		if date < candidate.Today.Format(time.DateOnly) || (state.DateTo != "" && date > state.DateTo) {
-			return nil, nil
+			break
 		}
 		started := time.Now()
 		f.Dispatch("Запрашиваю свободное время "+f.CatalogSource, "Проверить окна филиала "+candidate.Branch.Name+" на "+date)
@@ -2598,10 +2610,16 @@ func (f pilotFlexibleInput) search(candidate pilotFlexibleBranch, state pilotSta
 		f.Event("slot-search", "ok", "branch_service_master_date_verified", started)
 		traceSlots(f.Context, candidate.Branch.ID, candidate.Service.ID, candidate.Master.ID, date, state, slots, filtered, rejected)
 		if f.Decide("flexible_search_day", map[string]bool{"matches_found": len(filtered) > 0}) == "return_matches" {
-			return filtered, nil
+			if !state.Nearest || state.Date != "" || state.PreferredTime != "" || activeSpecBundle.flexibleRanking != "diverse" {
+				return filtered, nil
+			}
+			found = append(found, filtered...)
+			if len(diverseSlots(found, pilotSlotOfferLimit())) >= min(2, pilotSlotOfferLimit()) {
+				break
+			}
 		}
 	}
-	return nil, nil
+	return found, nil
 }
 
 func pilotFilterSlots(slots []BookingSlot, branchID, serviceID, masterID int64, masters []BookingMaster, date, after string, afterExclusive bool, now time.Time) ([]BookingSlot, map[string]int) {

@@ -115,7 +115,7 @@ func TestSakkoHaircutTrace(t *testing.T) {
 					} else {
 						reply = `{"ServiceID":8009810,"BranchID":1,"MasterID":0,"Date":"","DateFrom":"2026-12-14","DateTo":"2026-12-15","Month":"","After":"14:00","Time":"","Nearest":false,"AfterExclusive":false}`
 					}
-				case strings.HasPrefix(instruction, pilotPrompt("timing")):
+				case strings.HasPrefix(instruction, pilotPrompt("master_only")):
 					reply = fullContractReply(t, instruction, `{}`)
 				default:
 					t.Error("unexpected model stage")
