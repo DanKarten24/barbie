@@ -494,6 +494,11 @@ func (b yclientsBooking) appointments(ctx context.Context, q BookingClientQuery,
 	if err != nil {
 		return nil, err
 	}
+	if journal, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace); journal != nil && journal.debug {
+		journal.turn.Events = append(journal.turn.Events, pilotEvent{Component: "client-identification", Result: "ok", Reason: "Поиск клиента в YCLIENTS"})
+		journal.outcome()
+		journal.data(map[string]int64{"Филиал": branch.ID}, map[string]int{"Точных совпадений": len(clients)})
+	}
 	result := []BookingAppointment{}
 	if len(clients) == 0 {
 		return result, nil
@@ -502,6 +507,9 @@ func (b yclientsBooking) appointments(ctx context.Context, q BookingClientQuery,
 		return nil, bookingError(BookingAmbiguous)
 	}
 	clientID := clients[0].ID
+	if err := b.checkDialogClient(ctx, branch.CompanyID, clientID, q.Phone); err != nil {
+		return nil, err
+	}
 	query := url.Values{"start_date": {q.DateFrom}, "end_date": {q.DateTo}, "count": {"100"}, "client_id": {strconv.FormatInt(clientID, 10)}}
 	now := time.Now()
 	seen := map[ycID]bool{}

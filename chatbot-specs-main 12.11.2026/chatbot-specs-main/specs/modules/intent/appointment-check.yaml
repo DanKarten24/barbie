@@ -18,6 +18,10 @@ pilot_prompts:
     Date is YYYY-MM-DD or empty. Resolve it using Today only when there is an explicit date filter; do not guess. Fact is time, master, service, branch or general. Return only catalog BranchIDs; use none when the branch is unresolved.
     Return Ordinal as an integer, 0 when not applicable. For a supported ordinal use Mode=last_visit and return 1 for last, 2 for penultimate, or the requested positive number. Preserve every ownership and unsupported-scope restriction.
     For Mode=last_visit, return DateFrom and DateTo (inclusive ISO dates), ServiceFilter, ServiceGroupFilter and MasterFilter (exact client-stated names), all strings. Use either Date or both DateFrom and DateTo, never both forms in the same response. Leave absent filters empty. Do not invent, discard, or widen a requested filter. Use Mode=unsupported if any requested filter cannot be represented, including an unclear category name.
+  appointment_alternate_phone_question: |-
+    По вашему номеру не нашла подходящей записи. Если записывались на другой номер, подскажите его, пожалуйста.
+  appointment_choice_question: |-
+    Нашла несколько записей. Подскажите, пожалуйста, дату или филиал нужной записи.
   appointment_phone_question: |-
     Подскажите, пожалуйста, номер телефона, на который оформлена ваша запись.
 runtime_contract:

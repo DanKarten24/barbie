@@ -495,9 +495,9 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	}
 	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
 	ctx = context.WithValue(ctx, pilotAttachmentContextKey{}, last.HasAttachments)
-	ctx = context.WithValue(ctx, pilotPhoneContextKey{}, singlePilotPhone(last.Text))
+	ctx = withDialogIdentity(ctx, db, credentials, current.ID, key, trace, last.Text, through != 0)
 	ctx = context.WithValue(ctx, bookingTraceKey{}, trace)
-	if previous, phone := previewCancellationContinuation(stored, messages); phone != "" {
+	if previous, phone := previewCancellationContinuation(stored, messages); previous.Step == "cancel_choice" {
 		state = previous
 		ctx = context.WithValue(ctx, pilotCancelPhoneContextKey{}, phone)
 	}
@@ -514,7 +514,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 			page.Turn.State.PreviewReplyHash = previewReplyHash(page.Turn.Reply)
 		}
 	}
-	if page.Turn.State.Step == "cancel_choice" && page.Turn.Reply != "" && singlePilotPhone(last.Text) != "" {
+	if page.Turn.State.Step == "cancel_choice" && page.Turn.Reply != "" {
 		page.Turn.State.CancelQuestionSource = last.Local
 		page.Turn.State.CancelQuestionHash = previewReplyHash(page.Turn.Reply)
 	}

@@ -44,6 +44,10 @@ runtime_contract:
   - handoff_required
   - failed
   runtime_flow:
+  - Prefer a single explicit phone for this request, then the confirmed contact, then Umnico customer.phone.
+  - Resolve the profile within the current tenant, account and conversation. Never pass the profile phone to the model.
+  - Ask for the booking phone on conflict, missing identity or empty automatic lookup. Keep alternate numbers scoped to the request.
+  - Verify a unique exact CRM match per company before using any saved client association.
   - Validate phone if client_id_yclients is missing.
   - Call client-lookup-by-phone when needed.
   - Return verified client context or request phone clarification.

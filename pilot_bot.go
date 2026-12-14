@@ -615,7 +615,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if mutation {
 			instruction = action
 		}
-		phone, _ := ctx.Value(pilotPhoneContextKey{}).(string)
 		catalogStart := time.Now()
 		dispatch("Запрашиваю справочник филиалов", "Ограничить поиск записи филиалом текущей сети")
 		branches, err := booking.GetBranches(ctx)
@@ -647,21 +646,28 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 				break
 			}
 		}
-		if action == "prepare_cancel" && previous.Step == "cancel_choice" && request.AppointmentRequest.MutationSupported &&
-			(request.Date != "" || request.Time != "") {
-			if phone == "" {
-				phone, _ = ctx.Value(pilotCancelPhoneContextKey{}).(string)
-			}
-			if len(request.BranchIDs) == 0 {
-				for _, candidate := range branches {
-					if candidate.ID == previous.Branch.ID {
-						branch = candidate
-						break
-					}
+		continuation := action == "prepare_cancel" && previous.Step == "cancel_choice" && request.AppointmentRequest.MutationSupported &&
+			(request.Date != "" || request.Time != "")
+		phone, phoneSource := resolvePilotPhone(ctx, continuation)
+		automatic := phoneSource == "umnico" || phoneSource == "confirmed"
+		if continuation && len(request.BranchIDs) == 0 {
+			for _, candidate := range branches {
+				if candidate.ID == previous.Branch.ID {
+					branch = candidate
+					break
 				}
 			}
 		}
 		records, readable := booking.(Booking)
+		scope := []BookingBranch{branch}
+		if branch.ID == 0 && len(request.BranchIDs) == 0 && request.BranchID == 0 && len(branches) > 1 && ctx.Value(dialogIdentityKey{}) != nil {
+			scope = branches
+		}
+		askPhone := func() {
+			state.Step, state.Pending = "appointment_identity", []string{"phone"}
+			draft.Action = "ask_appointment_phone"
+			turn.Reply = pilotPrompt("appointment_phone_question")
+		}
 		switch decide("appointment_lookup_scope", map[string]bool{
 			"records_adapter_missing": !readable,
 			"lookup_mode_unsupported": (mode != "current" && mode != "last_visit") || !allowedOrdinal ||
@@ -671,87 +677,115 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			"target_date_invalid": action == "prepare_reschedule" &&
 				!validBookingRange(request.AppointmentRequest.TargetDate, request.AppointmentRequest.TargetDate, 0),
 			"identity_missing": phone == "",
-			"branch_unresolved": branch.ID == 0,
+			"branch_unresolved": scope[0].ID == 0,
 		}) {
 		case "handoff":
 			handoff(d.Intent)
 			return turn
 		case "ask_appointment_phone":
-			state.Step, state.Pending = "appointment_identity", []string{"phone"}
-			draft.Action = "ask_appointment_phone"
-			turn.Reply = pilotPrompt("appointment_phone_question")
+			askPhone()
 			return turn
 		}
-		today := routingNow(branch)
-		from, to := today, today.AddDate(0, 0, activeSpecBundle.readLimits.AppointmentLookaheadDays)
-		if mode == "last_visit" {
-			from, to = today.AddDate(0, 0, -activeSpecBundle.readLimits.AppointmentHistoryDays), today
-		}
-		query := BookingClientQuery{BranchID: branch.ID, Phone: phone, DateFrom: from.Format(time.DateOnly), DateTo: to.Format(time.DateOnly)}
-		if request.Date != "" {
-			query.DateFrom, query.DateTo = request.Date, request.Date
-		} else if request.DateFrom != "" {
-			query.DateFrom, query.DateTo = request.DateFrom, request.DateTo
-		}
-		dispatch("Проверяю запись клиента", "Получить только записи из указанного филиала")
-		readStart := time.Now()
-		var items []BookingAppointment
-		component := "appointment-lookup"
-		if mode == "last_visit" {
-			component = "visit-history-read"
-			items, err = records.GetVisitHistory(ctx, query)
-		} else {
-			items, err = records.GetAppointments(ctx, query)
-		}
-		if err != nil {
-			addEvent(component, "error", "appointment_lookup_failed", readStart)
-			handoff(d.Intent)
-			return turn
-		}
-		addEvent(component, "ok", "appointment_lookup_completed", readStart)
-		if detailed {
-			traceLog.data(map[string]any{"Филиал": branch.ID, "С": query.DateFrom, "По": query.DateTo}, map[string]int{"Записей": len(items)})
-		}
-		items = slices.DeleteFunc(slices.Clone(items), func(item BookingAppointment) bool {
-			return item.BranchID != branch.ID || item.StartAt.IsZero() ||
-				(mode == "current" && !item.StartAt.After(today)) ||
-				(action == "prepare_cancel" &&
-					((request.Date != "" && item.StartAt.In(today.Location()).Format(time.DateOnly) != request.Date) ||
-						(request.Time != "" && item.StartAt.In(today.Location()).Format("15:04") != request.Time))) ||
-				(mode == "last_visit" && (item.Attendance != 1 || !item.StartAt.Before(today) ||
-					!pilotVisitMatchesFilters(item, request.AppointmentRequest)))
-		})
-		if group := request.AppointmentRequest.ServiceGroupFilter; group != "" {
-			catalogStart := time.Now()
-			dispatch("Запрашиваю каталог услуг", "Сопоставить группу услуг с категориями визитов")
-			services, err := booking.GetServices(ctx, branch.ID)
-			if err != nil {
-				addEvent("service-catalog-read", "error", "catalog_unavailable", catalogStart)
-				fail("catalog_unavailable")
-				return turn
+		var matches []BookingAppointment
+		for _, branch := range scope {
+			today := routingNow(branch)
+			from, to := today, today.AddDate(0, 0, activeSpecBundle.readLimits.AppointmentLookaheadDays)
+			if mode == "last_visit" {
+				from, to = today.AddDate(0, 0, -activeSpecBundle.readLimits.AppointmentHistoryDays), today
 			}
-			addEvent("service-catalog-read", "ok", "branch_catalog", catalogStart)
-			traceCatalog(ctx, branch.ID, services)
-			filtered, resolved, complete := pilotHistoryGroupMatches(items, services, group, request.AppointmentRequest.ServiceFilter)
-			if decide("history_group_scope", map[string]bool{
-				"group_unresolved": !resolved,
-				"category_coverage_incomplete": !complete,
-			}) == "handoff" {
+			query := BookingClientQuery{BranchID: branch.ID, Phone: phone, DateFrom: from.Format(time.DateOnly), DateTo: to.Format(time.DateOnly)}
+			if request.Date != "" {
+				query.DateFrom, query.DateTo = request.Date, request.Date
+			} else if request.DateFrom != "" {
+				query.DateFrom, query.DateTo = request.DateFrom, request.DateTo
+			}
+			dispatch("Проверяю запись клиента", "Проверить записи в выбранном филиале")
+			readStart := time.Now()
+			var items []BookingAppointment
+			component := "appointment-lookup"
+			if mode == "last_visit" {
+				component = "visit-history-read"
+				items, err = records.GetVisitHistory(ctx, query)
+			} else {
+				items, err = records.GetAppointments(ctx, query)
+			}
+			if err != nil {
+				addEvent(component, "error", "appointment_lookup_failed", readStart)
+				var lookupErr *BookingError
+				if automatic && errors.As(err, &lookupErr) && lookupErr.Code == BookingAmbiguous {
+					askPhone()
+					return turn
+				}
 				handoff(d.Intent)
 				return turn
 			}
-			items = filtered
+			addEvent(component, "ok", "appointment_lookup_completed", readStart)
+			if detailed {
+				traceLog.data(map[string]any{"Филиал": branch.ID, "С": query.DateFrom, "По": query.DateTo}, map[string]int{"Записей": len(items)})
+			}
+			items = slices.DeleteFunc(slices.Clone(items), func(item BookingAppointment) bool {
+				return item.BranchID != branch.ID || item.StartAt.IsZero() ||
+					(mode == "current" && !item.StartAt.After(today)) ||
+					(action == "prepare_cancel" &&
+						((request.Date != "" && item.StartAt.In(today.Location()).Format(time.DateOnly) != request.Date) ||
+							(request.Time != "" && item.StartAt.In(today.Location()).Format("15:04") != request.Time))) ||
+					(mode == "last_visit" && (item.Attendance != 1 || !item.StartAt.Before(today) ||
+						!pilotVisitMatchesFilters(item, request.AppointmentRequest)))
+			})
+			if group := request.AppointmentRequest.ServiceGroupFilter; group != "" {
+				catalogStart := time.Now()
+				dispatch("Запрашиваю каталог услуг", "Сопоставить группу услуг с категориями визитов")
+				services, err := booking.GetServices(ctx, branch.ID)
+				if err != nil {
+					addEvent("service-catalog-read", "error", "catalog_unavailable", catalogStart)
+					fail("catalog_unavailable")
+					return turn
+				}
+				addEvent("service-catalog-read", "ok", "branch_catalog", catalogStart)
+				traceCatalog(ctx, branch.ID, services)
+				filtered, resolved, complete := pilotHistoryGroupMatches(items, services, group, request.AppointmentRequest.ServiceFilter)
+				if decide("history_group_scope", map[string]bool{
+					"group_unresolved": !resolved,
+					"category_coverage_incomplete": !complete,
+				}) == "handoff" {
+					handoff(d.Intent)
+					return turn
+				}
+				items = filtered
+			}
+			matches = append(matches, items...)
+		}
+		items := matches
+		if len(items) == 0 && automatic {
+			askPhone()
+			turn.Reply = pilotPrompt("appointment_alternate_phone_question")
+			return turn
 		}
 		slices.SortFunc(items, func(a, b BookingAppointment) int { return b.StartAt.Compare(a.StartAt) })
 		if mode == "last_visit" {
 			items = groupPilotVisits(items)
 		}
 		recordIndex, ambiguous := pilotVisitOrdinal(items, ordinal)
+		if recordIndex >= 0 {
+			for _, candidate := range scope {
+				if candidate.ID == items[recordIndex].BranchID {
+					branch = candidate
+					break
+				}
+			}
+		}
+		today := routingNow(branch)
 		unresolved := decide("appointment_record_selection", map[string]bool{
 			"records_missing": recordIndex < 0,
 			"current_record_ambiguous": mode == "current" && len(items) > 1,
 			"latest_visit_ambiguous": mode == "last_visit" && ambiguous,
 		}) == "handoff"
+		if mode == "current" && len(items) > 1 && action != "prepare_cancel" && ctx.Value(dialogIdentityKey{}) != nil {
+			state.Step, state.Pending = "appointment_choice", []string{"date", "branch"}
+			draft.Action = "ask_appointment_choice"
+			turn.Reply = pilotPrompt("appointment_choice_question")
+			return turn
+		}
 		if mutation {
 			if decide("cancellation_disambiguation", map[string]bool{
 				"cancel_requested": action == "prepare_cancel",
@@ -759,6 +793,12 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 				"no_previous_cancel_question": previous.Step != "cancel_choice",
 			}) == "ask_cancel_choice" {
 				state.Branch = branch
+				for _, item := range items {
+					if item.BranchID != branch.ID {
+						state.Branch = BookingBranch{}
+						break
+					}
+				}
 				state.Step, state.Pending = "cancel_choice", []string{"date", "time"}
 				draft.Action = "ask_cancel_choice"
 				return turn
@@ -1105,7 +1145,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	} else if len(d.BranchIDs) == 0 && d.BranchID == 0 {
 		if previous.Branch.ID == 0 && len(previous.BranchChoices) == 0 && len(branches) > 1 {
 			historyID, historyText := branchChoiceFromHistory(ctx, branches)
-			phone, _ := ctx.Value(pilotPhoneContextKey{}).(string)
+			var phone string
+			if d.UseLastVisit && historyID == 0 {
+				phone, _ = resolvePilotPhone(ctx, false)
+			}
 			records, readable := booking.(Booking)
 			branchFacts := map[string]bool{
 				"history_choice": d.ResumeBooking && historyID != 0,
@@ -1597,9 +1640,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 // Group only rows with the same authoritative visit ID. The input is newest first.
 func groupPilotVisits(items []BookingAppointment) []BookingAppointment {
 	visits := make([]BookingAppointment, 0, len(items))
-	indices := make(map[int64]int)
+	indices := make(map[[2]int64]int)
 	for _, item := range items {
-		index, exists := indices[item.VisitID]
+		key := [2]int64{item.BranchID, item.VisitID}
+		index, exists := indices[key]
 		if item.VisitID != 0 && exists {
 			visit := &visits[index]
 			visit.Services = append(slices.Clone(visit.Services), item.Services...)
@@ -1609,7 +1653,7 @@ func groupPilotVisits(items []BookingAppointment) []BookingAppointment {
 			continue
 		}
 		if item.VisitID != 0 {
-			indices[item.VisitID] = len(visits)
+			indices[key] = len(visits)
 		}
 		visits = append(visits, item)
 	}
