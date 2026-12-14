@@ -428,7 +428,7 @@ func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
 	}{
 		{routerSpecPath, []string{pilotRouterInstruction, pilotBranchInstruction, pilotServiceInstruction, pilotTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
 		{"specs/core/orchestrator.yaml", []string{"clarify"}},
-		{uxSpecPath, []string{"ux"}},
+		{uxSpecPath, []string{"ux", "clarify_visit_services"}},
 		{transitionSpecPath, []string{"alternative_expired", "recovery_clarify_intent", "recovery_ask_branch", "recovery_ask_service", "recovery_ask_master", "recovery_ask_date"}},
 		{slotOfferSpecPath, []string{"flexible_offer_heading", "flexible_clarify_heading", "flexible_offer_question", "flexible_single_question", "flexible_empty_range"}},
 		{branchInformationSpecPath, []string{pilotBranchInformationInstruction}},

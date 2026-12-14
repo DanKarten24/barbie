@@ -158,6 +158,14 @@ func (e pilotEvent) TraceResult() string {
 	if e.Result == "error" {
 		_, code, _ := strings.Cut(e.Detail, " · ")
 		switch code {
+		case "draft_time_mismatch":
+			return "Время в черновике не совпало с проверенными окнами"
+		case "draft_empty":
+			return "Модель вернула пустой текст"
+		case "draft_too_long":
+			return "Черновик превысил лимит символов"
+		case "draft_encoding":
+			return "Некорректная кодировка черновика"
 		case "model_output_structure_invalid":
 			return "Ответ модели не прошёл проверку формата"
 		case "model_output_incomplete":

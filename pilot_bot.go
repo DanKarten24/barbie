@@ -238,6 +238,22 @@ func catalogPriceText(service BookingService) string {
 	return fmt.Sprintf("%g–%g ₽", *service.PriceMin, *service.PriceMax)
 }
 
+func draftValidationFailure(reply string, times []string, err error) string {
+	switch {
+	case err != nil:
+		return pilotModelFailureCode(err)
+	case reply == "":
+		return "draft_empty"
+	case !utf8.ValidString(reply):
+		return "draft_encoding"
+	case utf8.RuneCountInString(reply) > activeSpecBundle.modelLimits.DraftMaxCharacters:
+		return "draft_too_long"
+	case !draftTimesMatch(reply, times):
+		return "draft_time_mismatch"
+	}
+	return ""
+}
+
 func draftTimesMatch(reply string, times []string) bool {
 	found := pilotDraftClock.FindAllString(reply, -1)
 	for _, clock := range found {
@@ -323,6 +339,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			draft.PreferredTime = ""
 		}
 		draft.Branch, draft.Service, draft.Date = shortBranchName(state.Branch.Name), state.Service.Name, state.Date
+		if draft.Action == "ask_service" {
+			draft.PreferredTime = ""
+			draft.Service = state.RequestedService
+		}
 		if draft.DiscussPrice {
 			draft.PriceMin, draft.PriceMax = state.Service.PriceMin, state.Service.PriceMax
 		}
@@ -336,9 +356,23 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		reply, usage, err := model.Draft(draftCtx, draft)
 		turn.Usage.add(usage)
 		reply = strings.TrimSpace(reply)
-		if err != nil || reply == "" || !utf8.ValidString(reply) || utf8.RuneCountInString(reply) > activeSpecBundle.modelLimits.DraftMaxCharacters || !draftTimesMatch(reply, draft.Times) {
+		if code := draftValidationFailure(reply, draft.Times, err); code != "" {
+			event := addEvent("conversation-ux", "error", "draft_invalid_or_unavailable", start)
+			event.Detail = draft.Action + " · " + code
+			if draft.Action == "ask_service" && ctx.Err() == nil {
+				prompt := "recovery_ask_service"
+				if state.RequestedService != "" && state.Intent == "intent_booking_create" {
+					prompt = "clarify_visit_services"
+				}
+				state.clearOffer()
+				turn.Reply = pilotPrompt(prompt)
+				addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = prompt
+				if detailed {
+					traceLog.data(draft.Action, turn.Reply)
+				}
+				return
+			}
 			turn.DraftFailed = true
-			addEvent("conversation-ux", "error", "draft_invalid_or_unavailable", start)
 			if failureAction("draft_invalid_or_unavailable") == "restore_state" {
 				version := state.Version
 				*state = original

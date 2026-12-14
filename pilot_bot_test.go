@@ -149,6 +149,33 @@ func TestPilotPriceAndUnavailableMasterInReplay(t *testing.T) {
 	}
 }
 
+type unverifiedTimeDraft struct{ scriptedPilotModel }
+
+func (m unverifiedTimeDraft) Draft(ctx context.Context, in pilotDraftInput) (string, pilotUsage, error) {
+	return "На какую услугу хотите записаться на 17:30?", pilotUsage{}, nil
+}
+
+func TestServiceDraftTimeRecovery(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	model := unverifiedTimeDraft{scriptedPilotModel{decision: pilotDecision{
+		Intent: "intent_booking_create", BranchID: 1, Date: "2026-12-19", Time: "17:30",
+		RequestedService: "Стрижка, выпрямление и окрашивание по фото",
+	}}}
+	for _, debug := range []bool{false, true} {
+		turn := pilotRun(context.Background(), pilotFixture{}, model, pilotState{}, "Вот на эту дату можно на 17:30?", pilotID(), now, debug)
+		if turn.DraftFailed || turn.Reply != pilotPrompt("clarify_visit_services") || turn.Reply == "" ||
+			turn.State.Step != "service" || turn.State.Date != "2026-12-19" || turn.State.PreferredTime != "17:30" ||
+			turn.State.OfferID != "" || strings.Contains(turn.Reply, "17:30") {
+			t.Fatalf("step=%s reply=%q date=%s time=%s", turn.State.Step, turn.Reply, turn.State.Date, turn.State.PreferredTime)
+		}
+		if !slices.ContainsFunc(turn.Events, func(e pilotEvent) bool {
+			return e.Result == "error" && e.Detail == "ask_service · draft_time_mismatch"
+		}) {
+			t.Fatal("missing validation error")
+		}
+	}
+}
+
 func TestPilotDoesNotActivateAnOfferWithoutDraft(t *testing.T) {
 	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	model := scriptedPilotModel{
