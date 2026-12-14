@@ -253,7 +253,25 @@ function positionSelectedDialog(list, align) {
 }
 
 if (dialogList) {
-  window.addEventListener("pageshow", () => requestAnimationFrame(() => positionSelectedDialog(dialogList, true)));
+  // The preview iframe can delay pageshow until the bot has replied.
+  positionSelectedDialog(dialogList, true);
+  function selectDialog(link) {
+    dialogList.querySelector('.dialog-link[aria-current="page"]')?.removeAttribute("aria-current");
+    link?.setAttribute("aria-current", "page");
+    positionSelectedDialog(dialogList, true);
+  }
+  dialogList.addEventListener("click", event => {
+    const link = event.target.closest(".dialog-link");
+    if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey ||
+        event.metaKey || event.shiftKey || event.altKey || link.target) return;
+    selectDialog(link);
+  });
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) {
+      const links = dialogList.querySelectorAll(".dialog-link");
+      selectDialog(Array.from(links).find(link => link.pathname === location.pathname));
+    }
+  });
   new ResizeObserver(() => {
     const offset = selectedDialogOffset(dialogList);
     positionSelectedDialog(dialogList, offset !== null && Math.abs(offset) < 2);
