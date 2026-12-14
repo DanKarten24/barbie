@@ -13,7 +13,7 @@
   {{range .Turn.DebugFindings $rows}}
   <section class="trace-finding"{{if .Recovered}} data-recovered{{end}}>
     <h3>{{.Heading}}</h3>
-    <p>{{.Step.OperationLabel}} · {{.Cause}}</p>
+    <p>{{if ne .Step.OperationLabel .Heading}}{{.Step.OperationLabel}} · {{end}}{{.Cause}}</p>
     {{if .Attempts}}
     <ul>
       {{range .Attempts}}

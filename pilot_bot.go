@@ -2266,10 +2266,17 @@ func (event pilotEvent) Explanation() string {
 		return "Сервис ограничил частоту запросов"
 	case event.HTTPStatus >= 400:
 		return fmt.Sprintf("Сервис вернул ошибку HTTP %d", event.HTTPStatus)
+	case event.Component == "handoff" && event.Reason == "intent_booking_reschedule":
+		return "Бот запросил помощь оператора для переноса записи."
+	case event.Component == "handoff" && event.Reason == "intent_booking_cancel":
+		return "Бот запросил помощь оператора для отмены записи."
 	case event.Component == "handoff" && event.Reason == "intent_consultation":
-		return "В пилоте отдельная консультация пока передаётся оператору. До поиска услуги и цены сценарий не дошёл."
+		return "Для консультации по услуге нужна помощь оператора."
 	case event.Component == "handoff" && strings.HasPrefix(event.Reason, "intent_"):
-		return debugReasons[event.Reason] + ". Для этого сценария пилот выбрал оператора."
+		if label := debugReasons[event.Reason]; label != "" {
+			return label + ". Бот предложил передать вопрос оператору."
+		}
+		return "Бот предложил передать вопрос оператору."
 	case event.Component == "orchestrator" && event.Result == "test_handoff":
 		return "Предложена передача оператору в тестовом режиме"
 	case event.Component == "orchestrator" && event.Result == "draft_only" && pilotActionLabels[event.Reason] != "":
