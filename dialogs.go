@@ -521,6 +521,11 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		page.Turn.State.CancelQuestionSource = last.Local
 		page.Turn.State.CancelQuestionHash = previewReplyHash(page.Turn.Reply)
 	}
+	source := "dialog_preview"
+	if through != 0 {
+		source = "dialog_replay"
+	}
+	defer storeBotDebugTrace(ctx, db, page.Debug && user.Role == "admin", current.ID, source, user.Login, id, through, page.Turn)
 	if ctx.Err() != nil {
 		reported = true
 		logInterruptedTurn(db, current.ID, page.Turn, ctx.Err())

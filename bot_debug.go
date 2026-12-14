@@ -11,8 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
-	"unicode/utf8"
 )
 
 type botTraceContextKey struct{}
@@ -82,22 +80,25 @@ func (t *botTrace) append(event botEvent, request, response string) {
 	t.pending = append(t.pending, index)
 	if t.debug && (request != "" || response != "") {
 		p := t.payload(index)
-		p.Request, p.Response = limitDebugText(request), limitDebugText(response)
+		p.Request, p.Response = request, response
 	}
 }
 
-var debugCredentials = regexp.MustCompile(`(?i)("?(?:api[_-]?key|authorization|access[_-]?token|password|secret|user[_-]?token)"?\s*[:=]\s*"?|bearer\s+)(?:bearer\s+)?[^"\s,}]+`)
-var debugString = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
-
-func redactModelDebug(value, token string) string {
+var debugCredentials = regexp.MustCompile(`(?i)(\b(?:api[_-]?key|authorization|access[_-]?token|password|secret|user[_-]?token|refresh[_-]?token|client[_-]?secret|cookie|set-cookie)\b"?\s*[:=]\s*|\bbearer\s+)(?:"(?:[^"\\]|\\.)*"|(?:bearer\s+)?[^"\s,;}]+)`)
+func redactDebugText(value, token string) string {
 	if token != "" {
 		value = strings.ReplaceAll(value, token, "[redacted]")
 	}
-	value = debugCredentials.ReplaceAllString(value, "${1}[redacted]")
+	return modelText(debugCredentials.ReplaceAllString(value, "${1}[redacted]"))
+}
+
+func redactModelDebug(value, token string) string {
 	if json.Valid([]byte(value)) {
-		return debugString.ReplaceAllStringFunc(value, modelText)
+		if raw, err := redactDebugJSON([]byte(value), token); err == nil {
+			return string(raw)
+		}
 	}
-	return modelText(value)
+	return redactDebugText(value, token)
 }
 
 func showBotPayload(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, account) {
@@ -111,10 +112,20 @@ func showBotPayload(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant,
 		}
 		var raw []byte
 		err := db.QueryRowContext(r.Context(), `
-			SELECT item FROM pilot_turn_debug
+			WITH matching_payloads AS (
+				SELECT debug.payloads
+				FROM pilot_turns AS saved
+				JOIN bot_debug_traces AS debug ON debug.tenant_id=saved.tenant_id AND debug.trace_id=saved.request_id
+					AND debug.login=saved.login AND debug.conversation_id=saved.conversation_id
+				WHERE saved.tenant_id=$1 AND saved.login=$2 AND saved.conversation_id=$3 AND saved.version=$4
+				  AND debug.source='test_panel' AND debug.expires_at>now()
+				UNION ALL
+				SELECT payloads FROM pilot_turn_debug
+				WHERE tenant_id=$1 AND login=$2 AND conversation_id=$3 AND version=$4 AND expires_at>now()
+			)
+			SELECT item FROM matching_payloads
 			CROSS JOIN LATERAL jsonb_array_elements(payloads) AS entries(item)
-			WHERE tenant_id=$1 AND login=$2 AND conversation_id=$3 AND version=$4 AND expires_at>now()
-			  AND item->>'Event'=$5 LIMIT 1
+			WHERE item->>'Event'=$5 LIMIT 1
 		`, current.ID, user.Login, id, version, strconv.Itoa(index)).Scan(&raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
@@ -128,36 +139,6 @@ func showBotPayload(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant,
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(payload)
-	}
-}
-
-func limitDebugText(value string) string {
-	const limit = 128 << 10
-	if len(value) <= limit {
-		return value
-	}
-	end := limit
-	for !utf8.RuneStart(value[end]) {
-		end--
-	}
-	return value[:end] + "\n[сокращено]"
-}
-
-func runBotDebugCleanup(ctx context.Context, db *sql.DB) {
-	ticker := time.NewTicker(time.Hour)
-	defer ticker.Stop()
-	for {
-		queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		_, err := db.ExecContext(queryCtx, "DELETE FROM pilot_turn_debug WHERE expires_at <= now()")
-		cancel()
-		if err != nil && ctx.Err() == nil {
-			recordAlert(db, 0, "Debug", "Не удалось удалить просроченные данные диагностики")
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
 	}
 }
 

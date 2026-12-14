@@ -330,12 +330,12 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in botModel
 		var result struct {
 			BranchIDs                                                         []int64
 			Mode, Date, Time, Fact                                            string
-			DateFrom, DateTo, ServiceFilter, ServiceGroupFilter, MasterFilter string
+			DateFrom, DateTo, ComparisonDate, ServiceFilter, ServiceGroupFilter, MasterFilter string
 			Ordinal                                                           int64
 		}
 		usage, err := m.complete(ctx, "Нормализация", m.config.Extraction, prompt+botModelContextInstruction, payload, &result)
 		return botDecision{BranchIDs: result.BranchIDs, Date: result.Date, Time: result.Time, DateFrom: result.DateFrom, DateTo: result.DateTo,
-			AppointmentRequest: botAppointmentRequest{Mode: result.Mode, Fact: result.Fact, Ordinal: result.Ordinal,
+			AppointmentRequest: botAppointmentRequest{Mode: result.Mode, Fact: result.Fact, Ordinal: result.Ordinal, ComparisonDate: result.ComparisonDate,
 				ServiceFilter: strings.TrimSpace(result.ServiceFilter), ServiceGroupFilter: strings.TrimSpace(result.ServiceGroupFilter), MasterFilter: strings.TrimSpace(result.MasterFilter)}}, usage, err
 	case botComplaintInstruction:
 		var result botComplaint
@@ -542,7 +542,7 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 					p.UnexpectedFields = strings.Join((*issue).extra, ", ")
 				}
 				if providerBody.Len() > 0 {
-					p.ProviderResponse = limitDebugText(redactModelDebug(providerBody.String(), m.token))
+					p.ProviderResponse = redactModelDebug(providerBody.String(), m.token)
 				}
 			}
 		}()
@@ -607,7 +607,7 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 	}
 	if resp.StatusCode != http.StatusOK {
 		if trace != nil && trace.debug {
-			_, _ = io.Copy(io.Discard, io.LimitReader(reader, (128<<10)+1))
+			_, _ = io.Copy(io.Discard, reader)
 		}
 		code := resp.StatusCode
 		*retry = code == 408 || code == 429 || code >= 500

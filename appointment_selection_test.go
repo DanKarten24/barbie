@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,81 @@ func (c *selectionCatalog) GetAppointments(_ context.Context, q BookingClientQue
 		}
 	}
 	return result, nil
+}
+
+type masterComparisonCatalog struct {
+	*selectionCatalog
+	visits []BookingAppointment
+	history []BookingClientQuery
+	historyErr error
+}
+
+func (c *masterComparisonCatalog) GetVisitHistory(_ context.Context, q BookingClientQuery) ([]BookingAppointment, error) {
+	c.history = append(c.history, q)
+	return c.visits, c.historyErr
+}
+
+func TestAssignedMasterQuestion(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	const message = "Подскажите а какой мастер у меня будет?тот который был 11 декабря?"
+	ctx := withDialogIdentity(context.Background(), nil, credentialStore{}, 1, dialogKey{}, "", "79991234567", false)
+	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, []dialogPreviewLine{
+		{"operator", "2890, записала вас на 16:00"}, {"client", "Спасибо"},
+	})
+	current := BookingAppointment{BranchID: 2, MasterID: 6, MasterName: "Валерия", StartAt: now.AddDate(0, 0, 16)}
+	past := BookingAppointment{BranchID: 2, MasterID: 9, MasterName: "Ирина", Attendance: 1, StartAt: now.AddDate(0, 0, -3)}
+	c := &masterComparisonCatalog{selectionCatalog: &selectionCatalog{&appointmentLookupFixture{}, []BookingAppointment{current}}, visits: []BookingAppointment{past}}
+	model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", Secondary: []string{"intent_consultation"},
+		AppointmentRequest: botAppointmentRequest{Mode: "current", Fact: "master"}}}
+	run := func() botTurn { return botRun(ctx, c, model, botState{}, message, botID(), now, true) }
+	turn := run()
+	if turn.Intent != "intent_appointment_check" || !strings.Contains(turn.Reply, "Валерия") ||
+		!strings.Contains(turn.Reply, "11 декабря — Ирина") || len(c.history) != 2 {
+		t.Fatalf("comparison: %s %s %+v", turn.Intent, turn.Reply, c.history)
+	}
+	for _, query := range c.history {
+		if query.DateFrom != "2026-12-11" || query.DateTo != query.DateFrom {
+			t.Fatal("wrong comparison date")
+		}
+	}
+	model.decision.Date = "2026-12-11"
+	c.visits[0].MasterID, c.visits[0].MasterName = 6, "Валерия"
+	if got := run().Reply; !strings.Contains(got, "Да, тот же мастер") {
+		t.Fatal(got)
+	}
+	c.visits = append(c.visits, past)
+	if got := run().Reply; !strings.Contains(got, "Не удалось уточнить") || strings.Contains(got, "Ирина") {
+		t.Fatal(got)
+	}
+	c.historyErr = context.DeadlineExceeded
+	failed := run()
+	if !strings.Contains(failed.Reply, "Валерия") || !slices.ContainsFunc(failed.Events, func(e botEvent) bool {
+		return e.Component == "visit-history-read" && e.Result == "error"
+	}) {
+		t.Fatal("missing current master or history error")
+	}
+	c.history = nil
+	model.decision.AppointmentRequest.Mode = "unsupported"
+	if run().State.Handoff == nil || len(c.history) != 0 {
+		t.Fatal("unsupported lookup must not disclose visit history")
+	}
+	for _, other := range []string{"Запишите к тому мастеру, который был 11 декабря", "Какой мастер будет свободен?", "К кому я записана? Хочу поменять мастера"} {
+		if assignedMasterQuestion(other) {
+			t.Fatal(other)
+		}
+	}
+}
+
+func TestRememberedBranchMustBeUnique(t *testing.T) {
+	ctx := context.WithValue(context.Background(), memoryFactsKey{}, conversationFacts{"Branch": {Value: "Говорова 50/1"}})
+	branches := []BookingBranch{{ID: 1, Name: "Barbie Studio на Говорова, 50/1"}, {ID: 2, Name: "Гоголя 33"}}
+	if id, _ := rememberedBranch(ctx, branches); id != 1 {
+		t.Fatal(id)
+	}
+	branches[1].Address = "Говорова 50/1"
+	if id, _ := rememberedBranch(ctx, branches); id != 0 {
+		t.Fatal("ambiguous address")
+	}
 }
 
 func TestCurrentServiceBeforeNearest(t *testing.T) {

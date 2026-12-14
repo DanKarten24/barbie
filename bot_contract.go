@@ -167,7 +167,7 @@ func knownOutputKey(key string) bool {
 	if _, ok := reflect.TypeOf(botDecision{}).FieldByName(key); ok {
 		return true
 	}
-	return slices.Contains([]string{"Text", "Clarify", "Supported", "TargetDate", "Mode", "Fact", "Ordinal", "ServiceFilter", "ServiceGroupFilter", "MasterFilter", "Severity", "MissingVisitContext", "AllBranches", "AddressRequested", "HoursRequested", "SpecialScheduleOrAccessIssue", "PriceRequested", "DurationRequested", "RequiresHuman"}, key)
+	return slices.Contains([]string{"Text", "Clarify", "Supported", "TargetDate", "ComparisonDate", "Mode", "Fact", "Ordinal", "ServiceFilter", "ServiceGroupFilter", "MasterFilter", "Severity", "MissingVisitContext", "AllBranches", "AddressRequested", "HoursRequested", "SpecialScheduleOrAccessIssue", "PriceRequested", "DurationRequested", "RequiresHuman"}, key)
 }
 
 // Some providers prepend prose or wrap their answer in Markdown. Only

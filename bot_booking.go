@@ -72,6 +72,7 @@ type botPhoneContextKey struct{}
 type botCancelPhoneContextKey struct{}
 
 type botAppointmentRequest struct {
+	ComparisonDate string
 	ServiceFilter string
 	ServiceGroupFilter string
 	MasterFilter string
@@ -730,6 +731,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if err != nil {
 		return turn
 	}
+	if (d.Intent == "intent_booking_create" || d.Intent == "intent_consultation" || d.Intent == "unknown") &&
+		assignedMasterQuestion(message) && !d.PriceOnly {
+		d = botDecision{Intent: "intent_appointment_check"}
+		addEvent("orchestrator-route", "ok", "Вопрос о назначенном мастере", time.Now()).Detail = routerSpecPath + " · intent_appointment_check"
+	}
 	// Only a complete refusal can override a stale booking continuation.
 	if (d.Intent == "intent_booking_create" || d.Intent == "unknown" || d.Intent == "no_reply") &&
 		len(d.Secondary) == 0 && !d.PriceOnly && previous.ConfirmedOfferID == "" &&
@@ -817,6 +823,16 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			return turn
 		}
 		mode, fact := request.AppointmentRequest.Mode, request.AppointmentRequest.Fact
+		comparison := request.AppointmentRequest.ComparisonDate
+		if mode == "current" && fact == "master" && !mutation && assignedMasterQuestion(message) {
+			// A past day in "тот, который был ..." describes the previous visit.
+			if date := explicitPastVisit(message, now.In(dialogTimeZone)); date != "" {
+				comparison = date
+				if request.Date == date {
+					request.Date = ""
+				}
+			}
+		}
 		if mode == "current" && !mutation && request.AppointmentRequest.ServiceFilter == "" {
 			request.AppointmentRequest.ServiceFilter = appointmentServiceHint(message)
 		}
@@ -1069,7 +1085,27 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 					value = strings.ReplaceAll(botPrompt("appointment_active_reply"), "{details}", details)
 				}
 			case "master":
-				if len(item.Services) <= 1 { value = modelText(item.MasterName) }
+				if len(item.Services) <= 1 || item.MasterID > 0 {
+					value = modelText(item.MasterName)
+				}
+				if value != "" && mode == "current" && comparison != "" {
+					day, parseErr := time.Parse(time.DateOnly, comparison)
+					if parseErr == nil && comparison < today.Format(time.DateOnly) &&
+						comparison >= today.AddDate(0, 0, -activeSpecBundle.readLimits.AppointmentHistoryDays).Format(time.DateOnly) {
+						dispatch("Сравниваю мастеров", "Проверить завершённый визит за указанную дату")
+						start := time.Now()
+						past, err := pastMaster(ctx, records, scope, phone, comparison, now)
+						if err != nil {
+							addEvent("visit-history-read", "error", "appointment_lookup_failed", start)
+						} else {
+							addEvent("visit-history-read", "ok", "Проверка мастера прошлого визита", start)
+						}
+						if detailed {
+							traceLog.data(comparison, map[string]string{"Мастер записи": item.MasterName, "Мастер визита": past.MasterName})
+						}
+						value = masterComparison(item, past, day)
+					}
+				}
 			case "branch":
 				value = modelText(shortBranchName(branch.Name))
 			case "service":
@@ -1394,20 +1430,26 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	} else if len(d.BranchIDs) == 0 && d.BranchID == 0 {
 		if previous.Branch.ID == 0 && len(previous.BranchChoices) == 0 && len(branches) > 1 {
 			historyID, historyText := branchChoiceFromHistory(ctx, branches)
+			fromMemory := false
+			if !d.UseLastVisit && len(state.Alternatives) == 0 && (historyID == 0 || !d.ResumeBooking) {
+				if id, address := rememberedBranch(ctx, branches); id != 0 {
+					historyID, historyText, fromMemory = id, address, true
+				}
+			}
 			var phone string
 			if d.UseLastVisit && historyID == 0 {
 				phone, _ = resolveBotPhone(ctx, false)
 			}
 			records, readable := booking.(Booking)
 			branchFacts := map[string]bool{
-				"history_choice": d.ResumeBooking && historyID != 0,
+				"history_choice": (d.ResumeBooking || fromMemory) && historyID != 0,
 				"visit_lookup_allowed": d.UseLastVisit && readable && phone != "" && historyID == 0,
 			}
 			branchAction := decide("booking_branch_default", branchFacts)
 			if detailed {
 				traceLog.payload(len(turn.Events)-1).Input = traceJSON(map[string]any{
 					"Условия": branchFacts, "ResumeBooking": d.ResumeBooking, "ID из истории": historyID,
-					"Ответ клиента на выбор филиала": historyText,
+					"Филиал из памяти": fromMemory, "Выбор филиала": historyText,
 				})
 			}
 			switch branchAction {
@@ -1937,6 +1979,75 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 	}
 	return turn
+}
+
+var assignedMaster = regexp.MustCompile(`(?i)(?:какой (?:будет )?мастер (?:у меня будет|будет у меня|у меня)|какой у меня будет мастер|кто (?:у меня будет мастером|будет (?:моим мастером|меня принимать))|к (?:кому|какому мастеру) (?:я |меня )?записан(?:а|ы)?(?:[^\pL]|$))`)
+var masterChangeRequest = regexp.MustCompile(`(?i)записат|запишите|перезап|поменя|замен|перенес|отмен|свобод|окош|если|хочу|можно ли|стоимост|цен[ауые]|подруг|дочер|сестре|мам[ые]`)
+
+func assignedMasterQuestion(message string) bool {
+	text := serviceKey(message)
+	return assignedMaster.MatchString(text) && !masterChangeRequest.MatchString(text)
+}
+
+var pastMasterReference = regexp.MustCompile(`(?i)(?:был[аи]?|принимал[аи]?|делал[аи]?|ходил[аи]?)\s+(?:у меня\s+)?\d`)
+
+func explicitPastVisit(message string, now time.Time) string {
+	matches := botNamedDay.FindAllStringSubmatch(message, -1)
+	if len(matches) != 1 || !pastMasterReference.MatchString(message) {
+		return ""
+	}
+	m := matches[0]
+	day, _ := strconv.Atoi(m[2])
+	month, year := botMonthNumber(m[3]), now.Year()
+	if m[4] != "" {
+		year, _ = strconv.Atoi(m[4])
+	} else if month > now.Month() || (month == now.Month() && day > now.Day()) {
+		year--
+	}
+	date := time.Date(year, month, day, 0, 0, 0, 0, now.Location())
+	if date.Day() != day || date.Format(time.DateOnly) >= now.Format(time.DateOnly) {
+		return ""
+	}
+	return date.Format(time.DateOnly)
+}
+
+// Only one completed visit on the requested local day is a comparison target.
+func pastMaster(ctx context.Context, records Booking, branches []BookingBranch, phone, date string, now time.Time) (BookingAppointment, error) {
+	var visits []BookingAppointment
+	for _, branch := range branches {
+		zone, err := time.LoadLocation(branch.TimeZone)
+		if err != nil {
+			return BookingAppointment{}, err
+		}
+		rows, err := records.GetVisitHistory(ctx, BookingClientQuery{BranchID: branch.ID, Phone: phone, DateFrom: date, DateTo: date})
+		if err != nil {
+			return BookingAppointment{}, err
+		}
+		for _, row := range rows {
+			if row.BranchID == branch.ID && row.Attendance == 1 && row.StartAt.Before(now) && row.StartAt.In(zone).Format(time.DateOnly) == date {
+				visits = append(visits, row)
+			}
+		}
+	}
+	visits = groupBotVisits(visits)
+	if len(visits) != 1 {
+		return BookingAppointment{}, nil
+	}
+	return visits[0], nil
+}
+
+func masterComparison(current, past BookingAppointment, day time.Time) string {
+	value := "Ваш мастер — " + modelText(current.MasterName) + "."
+	if strings.TrimSpace(past.MasterName) == "" {
+		return value + " Не удалось уточнить мастера за " + offerDay(day) + "."
+	}
+	if current.BranchID == past.BranchID && current.MasterID > 0 && current.MasterID == past.MasterID {
+		return "Да, тот же мастер — " + modelText(current.MasterName) + "."
+	}
+	if current.BranchID == past.BranchID && current.MasterID > 0 && past.MasterID > 0 {
+		value = "Нет, сейчас ваш мастер — " + modelText(current.MasterName) + "."
+	}
+	return value + " " + offerDay(day) + " — " + modelText(past.MasterName) + "."
 }
 
 // Group only rows with the same authoritative visit ID. The input is newest first.

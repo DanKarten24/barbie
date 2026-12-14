@@ -171,6 +171,7 @@ func showBot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, 
 			traceCtx = context.WithValue(traceCtx, botPhoneContextKey{}, singleBotPhone(message))
 			traceCtx = withConversationMemory(traceCtx, memoryRequest{db: db, tenant: current.ID, login: user.Login, botID: id, version: version, last: requestID, message: message})
 			turn := botRun(traceCtx, booking, model, state, message, requestID, time.Now(), debug)
+			defer storeBotDebugTrace(ctx, db, debug, current.ID, "test_panel", user.Login, id, 0, turn)
 			if ctx.Err() != nil {
 				logInterruptedTurn(db, current.ID, turn, ctx.Err())
 				if r.Context().Err() == nil {
@@ -273,19 +274,6 @@ func saveBotTurn(ctx context.Context, db *sql.DB, tenantID int64, login, id, sou
 	`, tenantID, login, id, turn.State.Version, turn.TraceID, raw)
 	if err != nil {
 		return err
-	}
-	if len(turn.Payloads) > 0 {
-		payloads, err := json.Marshal(turn.Payloads)
-		if err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO pilot_turn_debug (tenant_id,login,conversation_id,version,payloads)
-			VALUES ($1,$2,$3,$4,$5)
-		`, tenantID, login, id, turn.State.Version, payloads)
-		if err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }

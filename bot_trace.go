@@ -329,7 +329,7 @@ func traceJSON(v any) string {
 	if err != nil {
 		return "Данные недоступны"
 	}
-	return limitDebugText(redactModelDebug(string(raw), ""))
+	return redactModelDebug(string(raw), "")
 }
 
 func (t *botTrace) data(in, out any) {

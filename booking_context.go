@@ -131,6 +131,27 @@ func previewBookingContext(stored []byte, version int64, messages []dialogMessag
 	return saved, history
 }
 
+// Resolve a remembered address against this tenant's current directory.
+func rememberedBranch(ctx context.Context, branches []BookingBranch) (int64, string) {
+	facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
+	saved := facts["Branch"]
+	if saved.Value == "" || strings.HasPrefix(saved.Source, "staff:") {
+		return 0, ""
+	}
+	key := func(name string) string { return serviceKey(strings.ReplaceAll(shortBranchName(name), ",", " ")) }
+	want := key(saved.Value)
+	var id int64
+	for _, branch := range branches {
+		if want != "" && (want == key(branch.Name) || want == key(branch.Address)) {
+			if id != 0 {
+				return 0, ""
+			}
+			id = branch.ID
+		}
+	}
+	return id, saved.Value
+}
+
 // Only accept a unique, short customer reply to a branch list. An operator's
 // list alone and unconfirmed suggestions cannot establish a preference.
 func branchChoiceFromHistory(ctx context.Context, branches []BookingBranch) (int64, string) {

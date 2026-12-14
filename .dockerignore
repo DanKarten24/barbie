@@ -32,6 +32,7 @@
 !bot_contract.go
 !bot_service.go
 !bot_debug.go
+!bot_debug_archive.go
 !bot_trace.go
 !web/icons/
 !web/icons/*.svg
