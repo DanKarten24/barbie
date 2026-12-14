@@ -321,11 +321,6 @@ function prepareBarbieTrace(root) {
         candidate.calls.some(call => call.dataset.step === parentID)));
       if (parent) links.append(stepLabel(parent, "Вызван из шага «", "»"));
     }
-    const next = rows.slice(rows.indexOf(row) + 1).find(candidate => !candidate.element.hasAttribute("data-technical"));
-    if (next) {
-      const button = stepLabel(next, "Следующий шаг · ");
-      links.append(button);
-    }
     links.hidden = !links.children.length;
   }
 
