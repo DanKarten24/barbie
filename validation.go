@@ -44,7 +44,7 @@ func validateRuntimeSources(sources map[string]string) error {
 	if err := validateInputTypes(steps, bookingActionSteps, transitionSpecPath, "spec.draft_only_booking_steps"); err != nil {
 		return err
 	}
-	if err := decodeRuntimeBlock(matrix.Spec["draft_only_read_limits"], transitionSpecPath, "spec.draft_only_read_limits", &pilotReadLimits{}); err != nil {
+	if err := decodeRuntimeBlock(matrix.Spec["draft_only_read_limits"], transitionSpecPath, "spec.draft_only_read_limits", &botReadLimits{}); err != nil {
 		return err
 	}
 
@@ -75,11 +75,11 @@ func validateRuntimeSources(sources map[string]string) error {
 		return err
 	}
 	const orchestrator = "specs/core/orchestrator.yaml"
-	if err := validateSpecSection(sources[orchestrator], orchestrator, "pilot_model_limits", &pilotModelLimits{}); err != nil {
+	if err := validateSpecSection(sources[orchestrator], orchestrator, "bot_model_limits", &botModelLimits{}); err != nil {
 		return err
 	}
 	const dates = "specs/modules/shared/date-normalization.yaml"
-	if err := validateSpecSection(sources[dates], dates, "runtime_contract.pilot_calendar", &pilotCalendar{}); err != nil {
+	if err := validateSpecSection(sources[dates], dates, "runtime_contract.bot_calendar", &botCalendar{}); err != nil {
 		return err
 	}
 	return validateInputTypes(contract.SourceMapping, map[string]string{

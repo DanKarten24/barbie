@@ -24,8 +24,8 @@ func TestAlertRetries(t *testing.T) {
 				io.WriteString(w, `{"choices":[{"message":{"content":"{}"}}]}`)
 			}))
 			defer server.Close()
-			turn := &pilotTurn{}
-			ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: turn})
+			turn := &botTurn{}
+			ctx := context.WithValue(context.Background(), botTraceContextKey{}, &botTrace{turn: turn})
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			m := polzaModel{client: server.Client(), endpoint: server.URL}
@@ -54,8 +54,8 @@ func TestAlertTimeoutRecovery(t *testing.T) {
 	defer server.Close()
 	client := server.Client()
 	client.Timeout = 150 * time.Millisecond
-	turn := &pilotTurn{}
-	ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: turn})
+	turn := &botTurn{}
+	ctx := context.WithValue(context.Background(), botTraceContextKey{}, &botTrace{turn: turn})
 	m := polzaModel{client: client, endpoint: server.URL}
 	_, err := m.complete(ctx, "Router", "test", "", nil, &struct{}{})
 	if err != nil || len(turn.Events) != 2 || turn.Events[0].Result != "context deadline exceeded" || turn.Events[1].Result != "ok" {
@@ -78,21 +78,21 @@ func TestAlertsPage(t *testing.T) {
 }
 
 type interruptAdvisor struct {
-	scriptedPilotModel
+	scriptedBotModel
 	stop context.CancelFunc
 }
 
 func (m interruptAdvisor) ClarificationEnabled() bool { return true }
 
-func (m interruptAdvisor) Clarify(ctx context.Context, _ pilotDecision, _ string) (bool, pilotUsage, error) {
+func (m interruptAdvisor) Clarify(ctx context.Context, _ botDecision, _ string) (bool, botUsage, error) {
 	m.stop()
-	return false, pilotUsage{}, ctx.Err()
+	return false, botUsage{}, ctx.Err()
 }
 func TestInterruptedAdvisorStopsTurn(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	model := interruptAdvisor{scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", BranchID: 1}}, cancel}
-	turn := pilotRun(ctx, pilotFixture{}, model, pilotState{}, "Запись", pilotID(), time.Now(), false)
+	model := interruptAdvisor{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchID: 1}}, cancel}
+	turn := botRun(ctx, botFixture{}, model, botState{}, "Запись", botID(), time.Now(), false)
 	if ctx.Err() != context.Canceled || turn.State.Handoff != nil || turn.DraftFailed || turn.State.Version != 0 {
 		t.Fatalf("unexpected interrupted turn %+v", turn)
 	}
@@ -114,8 +114,8 @@ func TestTenAttemptsAndMinuteCap(t *testing.T) {
 			calls++
 			return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
 		})}}
-		turn := &pilotTurn{}
-		ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: turn})
+		turn := &botTurn{}
+		ctx := context.WithValue(context.Background(), botTraceContextKey{}, &botTrace{turn: turn})
 		_, err := m.complete(ctx, "Router", "test", "", nil, &struct{}{})
 		if err == nil || calls != 10 || time.Since(start) != 243*time.Second || len(turn.Events) != 10 {
 			t.Fatalf("calls=%d delay=%s err=%v", calls, time.Since(start), err)
@@ -167,7 +167,7 @@ func TestYClientsRetriesRespectRetryAfter(t *testing.T) {
 		})}
 		req, _ := http.NewRequest(http.MethodPost, "https://example.invalid", strings.NewReader("read-only search"))
 		var statuses []int
-		res, err := retryYClients(client, req, func(e pilotEvent) { statuses = append(statuses, e.HTTPStatus) })
+		res, err := retryYClients(client, req, func(e botEvent) { statuses = append(statuses, e.HTTPStatus) })
 		if err != nil || res.StatusCode != 200 || calls != 10 || len(statuses) != 10 || statuses[0] != 429 || time.Since(start) != 246*time.Second {
 			t.Fatalf("calls=%d statuses=%v delay=%s err=%v", calls, statuses, time.Since(start), err)
 		}

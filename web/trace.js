@@ -264,7 +264,7 @@ function prepareBarbieTrace(root) {
             version: root.dataset.version,
             event: group.dataset.tracePayload,
           });
-          const response = await fetch("/pilot/debug?" + params, {cache: "no-store"});
+          const response = await fetch("/bot/debug?" + params, {cache: "no-store"});
           if (!response.ok || response.redirected) throw new Error("payload unavailable");
           return response.json();
         })();

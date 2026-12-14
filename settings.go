@@ -48,7 +48,7 @@ func (s credentialStore) renderSettings(w http.ResponseWriter, r *http.Request, 
 	}
 	model.KeyConfigured = configured[polzaToken]
 	page.LLM = model
-	page.PilotDebug, err = pilotDebugEnabled(r.Context(), s.db, current.ID)
+	page.BotDebug, err = botDebugEnabled(r.Context(), s.db, current.ID)
 	if err != nil {
 		panelError(w, "Настройки Debug недоступны", http.StatusServiceUnavailable)
 		return

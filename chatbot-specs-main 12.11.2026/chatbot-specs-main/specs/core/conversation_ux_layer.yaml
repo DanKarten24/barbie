@@ -11,7 +11,9 @@ metadata:
   notes: "Adds context-driven operator etiquette, politeness, greeting, closing, empathy, name, emoji and variation rules based on real salon chat patterns; runtime contract remains unchanged."
   updated: "2026-08-30T00:00:00Z"
 
-pilot_prompts:
+bot_prompts:
+  ask_branch_addresses: |-
+    Наши адреса — {addresses}. Куда вам удобнее подойти?
   clarify_visit_services: |-
     Подскажите, что из обсуждённого хотите сделать за один визит?
   ux: |-

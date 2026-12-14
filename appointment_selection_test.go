@@ -40,9 +40,9 @@ func TestCurrentServiceBeforeNearest(t *testing.T) {
 		{"На педикюр я записана?", "", "Не нашла запись"},
 		{"Всё в силе?", "", "19.12.2026 в 13:00"},
 	} {
-		model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_appointment_check",
-			AppointmentRequest: pilotAppointmentRequest{Mode: "current", Fact: "general", ServiceFilter: tc.filter}}}
-		turn := pilotRun(ctx, catalog, model, pilotState{}, tc.message, pilotID(), now, true)
+		model := scriptedBotModel{decision: botDecision{Intent: "intent_appointment_check",
+			AppointmentRequest: botAppointmentRequest{Mode: "current", Fact: "general", ServiceFilter: tc.filter}}}
+		turn := botRun(ctx, catalog, model, botState{}, tc.message, botID(), now, true)
 		if !strings.Contains(turn.Reply, tc.want) {
 			t.Fatalf("%s: %q, want %q", tc.message, turn.Reply, tc.want)
 		}
@@ -76,9 +76,9 @@ func TestCurrentAppointmentSelection(t *testing.T) {
 			if tc.tie {
 				catalog.rows[0].StartAt = catalog.rows[3].StartAt
 			}
-			model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_appointment_check", Date: tc.date, Time: tc.clock,
-				AppointmentRequest: pilotAppointmentRequest{Mode: "current", Fact: tc.fact}}}
-			turn := pilotRun(ctx, catalog, model, pilotState{}, "Моя запись?", pilotID(), now, true)
+			model := scriptedBotModel{decision: botDecision{Intent: "intent_appointment_check", Date: tc.date, Time: tc.clock,
+				AppointmentRequest: botAppointmentRequest{Mode: "current", Fact: tc.fact}}}
+			turn := botRun(ctx, catalog, model, botState{}, "Моя запись?", botID(), now, true)
 			if tc.want == "" && turn.State.Step != "appointment_choice" || !strings.Contains(turn.Reply, tc.want) {
 				t.Fatalf("step=%s reply=%q want=%q", turn.State.Step, turn.Reply, tc.want)
 			}

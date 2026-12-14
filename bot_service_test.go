@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-type sakkoCatalog struct{ pilotFixture }
+type sakkoCatalog struct{ botFixture }
 
 func (sakkoCatalog) GetBranches(context.Context) ([]BookingBranch, error) {
 	return []BookingBranch{{ID: 1, Name: "Сакко, 16", TimeZone: "Europe/Moscow"}, {ID: 2, Name: "Гоголя, 33", TimeZone: "Europe/Moscow"}}, nil
@@ -45,14 +45,14 @@ func TestBaseServiceCatalogPolicy(t *testing.T) {
 		{"стрижка", "", 0, true}, {" женскую  СТРИЖКУ ", "", 8009810, true}, {"женская стрижка", "top", 8009811, true},
 		{"женская стрижка", "expert", 0, true}, {"стрижка чёлки", "", 0, false}, {"стрижка по акции", "", 0, false},
 	} {
-		in := pilotModelInput{State: pilotState{RequestedService: tc.q}, Services: services}
+		in := botModelInput{State: botState{RequestedService: tc.q}, Services: services}
 		in.State.MasterLevel = tc.level
 		_, got, handled := activeSpecBundle.baseServices.resolve(in)
 		if got != tc.want || handled != tc.handled {
 			t.Fatalf("%s/%s got %d,%t", tc.q, tc.level, got, handled)
 		}
 	}
-	in := pilotModelInput{State: pilotState{RequestedService: "стрижка"}, Services: append(services, BookingService{ID: 99, Name: "Стрижка"})}
+	in := botModelInput{State: botState{RequestedService: "стрижка"}, Services: append(services, BookingService{ID: 99, Name: "Стрижка"})}
 	if _, id, _ := activeSpecBundle.baseServices.resolve(in); id != 99 {
 		t.Fatal("unique base service not found")
 	}
@@ -95,9 +95,9 @@ func TestSakkoHaircutTrace(t *testing.T) {
 				instruction, payload := req.Messages[0].Content, req.Messages[1].Content
 				var reply string
 				switch {
-				case strings.HasPrefix(instruction, pilotPrompt("router")):
+				case strings.HasPrefix(instruction, botPrompt("router")):
 					reply = `{"Intent":"intent_booking_create","Secondary":[],"NewBooking":false,"PriceOnly":false}`
-				case strings.HasPrefix(instruction, pilotPrompt("branch")):
+				case strings.HasPrefix(instruction, botPrompt("branch")):
 					if strings.Contains(payload, "женскую") {
 						reply = fullContractReply(t, instruction, `{"RequestedService":"женская стрижка","ResumeBooking":true}`)
 					} else {
@@ -106,7 +106,7 @@ func TestSakkoHaircutTrace(t *testing.T) {
 						}
 						reply = fullContractReply(t, instruction, `{"BranchIDs":[1],"RequestedService":"стрижка","ResumeBooking":true,"DateFrom":"2026-12-14","DateTo":"2026-12-15","After":"14:00","AfterExclusive":true}`)
 					}
-				case strings.HasPrefix(instruction, pilotPrompt("service")):
+				case strings.HasPrefix(instruction, botPrompt("service")):
 					if strings.Contains(payload, `"DateFrom"`) || strings.Contains(payload, `"MasterID"`) || strings.Contains(instruction, "DateTo") || !strings.Contains(payload, `"RequestedService":"стрижка"`) {
 						t.Error("service stage has irrelevant fields or missing wording")
 					}
@@ -115,7 +115,7 @@ func TestSakkoHaircutTrace(t *testing.T) {
 					} else {
 						reply = `{"ServiceID":8009810,"BranchID":1,"MasterID":0,"Date":"","DateFrom":"2026-12-14","DateTo":"2026-12-15","Month":"","After":"14:00","Time":"","Nearest":false,"AfterExclusive":false}`
 					}
-				case strings.HasPrefix(instruction, pilotPrompt("master_only")):
+				case strings.HasPrefix(instruction, botPrompt("master_only")):
 					reply = fullContractReply(t, instruction, `{}`)
 				default:
 					t.Error("unexpected model stage")
@@ -125,16 +125,16 @@ func TestSakkoHaircutTrace(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": reply}, "finish_reason": "stop"}}})
 			}))
 			defer server.Close()
-			model := polzaModel{config: pilotModelConfig{Router: "route", Extraction: "extract"}, token: "test-token", endpoint: server.URL, client: server.Client()}
+			model := polzaModel{config: botModelConfig{Router: "route", Extraction: "extract"}, token: "test-token", endpoint: server.URL, client: server.Client()}
 			now := time.Date(2026, 12, 14, 8, 44, 0, 0, time.UTC)
 			ctx := context.WithValue(context.Background(), dialogPreviewContextKey{}, []dialogPreviewLine{{"client", "Добрый день хочу записаться на стрижку сегодня или завтра после 14"}})
-			turn := pilotRun(ctx, sakkoCatalog{}, model, pilotState{}, "в сакко", pilotID(), now, true)
+			turn := botRun(ctx, sakkoCatalog{}, model, botState{}, "в сакко", botID(), now, true)
 			s := turn.State
 			if s.Handoff != nil || s.Step != "service" || !slices.Equal(s.BranchChoices, []int64{1}) || s.DateFrom != "2026-12-14" || s.DateTo != "2026-12-15" || s.After != "14:00" || !s.AfterExclusive || len(s.Options) > 0 || turn.Reply == "" {
 				t.Fatalf("expected only a service question, got %+v %q", s, turn.Reply)
 			}
 			if !policy {
-				if serviceCalls.Load() != 2 || !slices.ContainsFunc(turn.Events, func(e pilotEvent) bool { return e.Reason == "service_output_invalid" && e.Result == "error" }) {
+				if serviceCalls.Load() != 2 || !slices.ContainsFunc(turn.Events, func(e botEvent) bool { return e.Reason == "service_output_invalid" && e.Result == "error" }) {
 					t.Fatal("missing recovery or failure log")
 				}
 				return
@@ -142,7 +142,7 @@ func TestSakkoHaircutTrace(t *testing.T) {
 			if serviceCalls.Load() != 0 || !strings.Contains(turn.Reply, "стрижку") {
 				t.Fatal("expected YAML clarification without guessing a service")
 			}
-			next := pilotRun(context.Background(), sakkoCatalog{}, model, s, "женскую", pilotID(), now.Add(time.Minute), true)
+			next := botRun(context.Background(), sakkoCatalog{}, model, s, "женскую", botID(), now.Add(time.Minute), true)
 			if len(next.State.Options) != 1 || next.State.Options[0].ServiceID != 8009810 || next.State.Options[0].BranchID != 1 || next.State.Options[0].StartAt.Hour() != 15 {
 				t.Fatalf("bad followup: %+v %s", next.State, next.Reply)
 			}

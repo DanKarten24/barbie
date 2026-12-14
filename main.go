@@ -141,7 +141,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go runDialogProfiles(ctx, db, credentials)
-	go runPilotDebugCleanup(ctx, db)
+	go runBotDebugCleanup(ctx, db)
 	result := make(chan error, 1)
 	go func() { result <- server.ListenAndServe() }()
 

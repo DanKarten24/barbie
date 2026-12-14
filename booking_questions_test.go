@@ -24,6 +24,26 @@ func TestQuestionRulesRejectInvalidConfiguration(t *testing.T) {
 	}
 }
 
+type addressCatalog struct{ botFixture }
+
+func (addressCatalog) GetBranches(context.Context) ([]BookingBranch, error) {
+	return []BookingBranch{
+		{ID: 1, Name: "Barbie Studio на Гоголя 33"},
+		{ID: 2, Name: "Сакко", Address: "Сакко 16"},
+		{ID: 3, Name: "Barbie Studio на Говорова 50/1"},
+	}, nil
+}
+
+func TestBranchQuestionAddresses(t *testing.T) {
+	model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", Date: "2026-12-15", RequestedService: "маникюр"}}
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	turn := botRun(context.Background(), addressCatalog{}, model, botState{}, "На маникюр завтра", botID(), now, true)
+	if turn.State.Step != "branch" || turn.State.Date != "2026-12-15" || turn.State.RequestedService != "маникюр" ||
+		!strings.Contains(turn.Reply, "Гоголя 33, Сакко 16, Говорова 50/1") || strings.Contains(turn.Reply, "Barbie") {
+		t.Fatalf("unexpected branch question %q step=%s", turn.Reply, turn.State.Step)
+	}
+}
+
 func TestInitialQuestionActionFromYaml(t *testing.T) {
 	original := activeSpecBundle
 	t.Cleanup(func() { activeSpecBundle = original })
@@ -37,8 +57,8 @@ func TestInitialQuestionActionFromYaml(t *testing.T) {
 			t.Fatal(err)
 		}
 		activeSpecBundle = &bundle
-		model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", Date: "2026-12-14"}}
-		turn := pilotRun(context.Background(), pilotFixture{}, model, pilotState{}, "Хочу записаться завтра", pilotID(), time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC), true)
+		model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", Date: "2026-12-14"}}
+		turn := botRun(context.Background(), botFixture{}, model, botState{}, "Хочу записаться завтра", botID(), time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC), true)
 		if turn.State.Step != step || turn.State.Date != "2026-12-14" {
 			t.Fatalf("want %s and saved date, got %s %s", step, turn.State.Step, turn.State.Date)
 		}
@@ -69,7 +89,7 @@ func TestServiceQuestionCanHandOffFromYAML(t *testing.T) {
 	original := activeSpecBundle
 	t.Cleanup(func() { activeSpecBundle = original })
 	source := original.Sources[transitionSpecPath]
-	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", BranchID: 1}}
+	model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchID: 1}}
 	for _, action := range []string{"ask_service", "handoff"} {
 		changed := strings.Replace(source, "all: [service_missing], action: ask_service", "all: [service_missing], action: "+action, 1)
 		bundle := *original
@@ -79,7 +99,7 @@ func TestServiceQuestionCanHandOffFromYAML(t *testing.T) {
 			t.Fatal(err)
 		}
 		activeSpecBundle = &bundle
-		turn := pilotRun(context.Background(), pilotFixture{}, model, pilotState{}, "Запись на Тверской", pilotID(), time.Now(), true)
+		turn := botRun(context.Background(), botFixture{}, model, botState{}, "Запись на Тверской", botID(), time.Now(), true)
 		if (turn.State.Handoff != nil) != (action == "handoff") || (action == "ask_service" && turn.State.Step != "service") {
 			t.Fatalf("expected %s, got %s", action, turn.State.Step)
 		}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 )
 
 type dialogIdentityKey struct{}
@@ -17,7 +18,7 @@ type dialogIdentity struct {
 }
 
 func withDialogIdentity(ctx context.Context, db *sql.DB, credentials credentialStore, tenantID int64, key dialogKey, trace, message string, replay bool) context.Context {
-	explicit := singlePilotPhone(message)
+	explicit := singleBotPhone(message)
 	identity := &dialogIdentity{
 		key: key, replay: replay,
 		ambiguous: explicit == "" && modelPhone.MatchString(message),
@@ -25,20 +26,20 @@ func withDialogIdentity(ctx context.Context, db *sql.DB, credentials credentialS
 			return resolveUmnicoPhone(ctx, db, credentials, tenantID, key, trace)
 		},
 	}
-	ctx = context.WithValue(ctx, pilotPhoneContextKey{}, explicit)
+	ctx = context.WithValue(ctx, botPhoneContextKey{}, explicit)
 	return context.WithValue(ctx, dialogIdentityKey{}, identity)
 }
 
 // Resolve only when an intent needs CRM data. Never put a profile number in model input.
-func resolvePilotPhone(ctx context.Context, continuation bool) (string, string) {
-	phone, _ := ctx.Value(pilotPhoneContextKey{}).(string)
+func resolveBotPhone(ctx context.Context, continuation bool) (string, string) {
+	phone, _ := ctx.Value(botPhoneContextKey{}).(string)
 	identity, _ := ctx.Value(dialogIdentityKey{}).(*dialogIdentity)
 	source := "message"
 	if identity != nil && identity.ambiguous {
 		return "", "conflict"
 	}
 	if phone == "" && continuation {
-		phone, _ = ctx.Value(pilotCancelPhoneContextKey{}).(string)
+		phone, _ = ctx.Value(botCancelPhoneContextKey{}).(string)
 		source = "continuation"
 	}
 	if phone == "" {
@@ -53,14 +54,17 @@ func resolvePilotPhone(ctx context.Context, continuation bool) (string, string) 
 		}
 		identity.source, identity.phone = source, phone
 	}
-	if journal, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace); journal != nil && journal.debug {
-		masked := ""
-		if len(phone) >= 4 {
-			masked = "••••" + phone[len(phone)-4:]
-		}
-		journal.turn.Events = append(journal.turn.Events, pilotEvent{Component: "client-identification", Result: "ok", Reason: "Определение телефона"})
+	if journal, _ := ctx.Value(botTraceContextKey{}).(*botTrace); journal != nil && journal.debug {
+		journal.turn.Events = append(journal.turn.Events, botEvent{Component: "client-identification", Result: "ok", Reason: "Определение телефона"})
 		journal.outcome()
-		journal.data(map[string]any{"Источник": source}, map[string]any{"Телефон": masked, "Нужно уточнить": phone == ""})
+		// Only the dedicated, expiring identification payload contains the full number.
+		payload := journal.payload(len(journal.turn.Events) - 1)
+		payload.Input = traceJSON(map[string]string{"Источник": source})
+		raw, _ := json.Marshal(struct {
+			Phone string `json:"Телефон"`
+			Ask   bool   `json:"Нужно уточнить"`
+		}{phone, phone == ""})
+		payload.Output = string(raw)
 	}
 	return phone, source
 }

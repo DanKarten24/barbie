@@ -18,7 +18,7 @@ const routerExpectedAnswerRuleID = "router.runtime_contract.validation.message_r
 const uxSpecRuleID = "conversation-ux-layer-spec.prompt_behavior"
 
 const slotOfferSpecPath = "specs/modules/shared/slot-offer-formatting.yaml"
-const flexibleRankingRuleID = "slot-offer-formatting.runtime_contract.pilot_flexible_ranking"
+const flexibleRankingRuleID = "slot-offer-formatting.runtime_contract.bot_flexible_ranking"
 
 const slotOfferLimitRuleID = "slot-offer-formatting.runtime_contract.max_offer_options"
 
@@ -53,14 +53,14 @@ type bookingDecisionRule struct {
 
 const draftFailureActionsRuleID = "transitions.spec.draft_only_failure_actions"
 
-type pilotReadLimits struct {
+type botReadLimits struct {
 	NearestDays              int `yaml:"nearest_days"`
 	ExplicitRangeDays        int `yaml:"explicit_range_days"`
 	AppointmentLookaheadDays int `yaml:"appointment_lookahead_days"`
 	AppointmentHistoryDays   int `yaml:"appointment_history_days"`
 }
 
-type pilotModelLimits struct {
+type botModelLimits struct {
 	MaxAttempts int `yaml:"max_attempts"`
 	AttemptTimeoutSeconds int `yaml:"attempt_timeout_seconds"`
 	RetryDelayCapSeconds int `yaml:"retry_delay_cap_seconds"`
@@ -74,21 +74,21 @@ type pilotModelLimits struct {
 }
 
 
-const pilotCalendarRuleID = "date-normalization.runtime_contract.pilot_calendar"
+const botCalendarRuleID = "date-normalization.runtime_contract.bot_calendar"
 
-type pilotMonthPart struct {
+type botMonthPart struct {
 	FirstDay int `yaml:"first_day"`
 	LastDay int `yaml:"last_day"`
 }
 
-type pilotDayRelation struct {
+type botDayRelation struct {
 	Field string `yaml:"field"`
 	OffsetDays int `yaml:"offset_days"`
 }
 
-type pilotCalendar struct {
-	MonthParts map[string]pilotMonthPart `yaml:"month_parts"`
-	DayRelations map[string]pilotDayRelation `yaml:"day_relations"`
+type botCalendar struct {
+	MonthParts map[string]botMonthPart `yaml:"month_parts"`
+	DayRelations map[string]botDayRelation `yaml:"day_relations"`
 }
 
 type specBundle struct {
@@ -98,10 +98,10 @@ type specBundle struct {
 	historyFilters []string
 	flexibleRanking string
 	timeSpread      slotTimeSpread
-	calendar pilotCalendar
+	calendar botCalendar
 	searchPolicy bookingSearchPolicy
-	readLimits pilotReadLimits
-	modelLimits pilotModelLimits
+	readLimits botReadLimits
+	modelLimits botModelLimits
 	failureActions map[string]string
 	bookingDecisions map[string][]bookingDecisionRule
 	prompts map[string]string
@@ -206,8 +206,8 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	var offer struct {
 		RuntimeContract struct {
 			MaxOfferOptions int `yaml:"max_offer_options"`
-			FlexibleRanking string `yaml:"pilot_flexible_ranking"`
-			TimeSpread *slotTimeSpread `yaml:"pilot_time_spread"`
+			FlexibleRanking string `yaml:"bot_flexible_ranking"`
+			TimeSpread *slotTimeSpread `yaml:"bot_time_spread"`
 		} `yaml:"runtime_contract"`
 	}
 	if err := yaml.Unmarshal([]byte(bundle.Sources[slotOfferSpecPath]), &offer); err != nil {
@@ -216,7 +216,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if spread := offer.RuntimeContract.TimeSpread; spread != nil {
 		if spread.AfternoonHour < 1 || spread.EveningHour <= spread.AfternoonHour || spread.EveningHour > 23 ||
 			spread.PreferredGapMinutes < 1 || spread.PreferredGapMinutes >= 24*60 {
-			return nil, errors.New("invalid slot-offer-formatting.runtime_contract.pilot_time_spread")
+			return nil, errors.New("invalid slot-offer-formatting.runtime_contract.bot_time_spread")
 		}
 		bundle.timeSpread = *spread
 	}
@@ -256,7 +256,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 			} `yaml:"intent_catalog"`
 			OfferTTLMinutes int `yaml:"draft_only_offer_ttl_minutes"`
 			SearchPolicy bookingSearchPolicy `yaml:"draft_only_search_policy"`
-			ReadLimits pilotReadLimits `yaml:"draft_only_read_limits"`
+			ReadLimits botReadLimits `yaml:"draft_only_read_limits"`
 			Steps map[string]string `yaml:"draft_only_booking_steps"`
 			Actions map[string]string `yaml:"draft_only_intent_actions"`
 		} `yaml:"spec"`
@@ -332,10 +332,10 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 		return nil, errors.New("invalid draft_only_read_limits in " + transitionSpecPath)
 	}
 	var orchestrator struct {
-		ModelLimits pilotModelLimits `yaml:"pilot_model_limits"`
+		ModelLimits botModelLimits `yaml:"bot_model_limits"`
 	}
 	if err := yaml.Unmarshal([]byte(bundle.Sources["specs/core/orchestrator.yaml"]), &orchestrator); err != nil {
-		return nil, errors.New("invalid pilot_model_limits in orchestrator spec")
+		return nil, errors.New("invalid bot_model_limits in orchestrator spec")
 	}
 	limits := orchestrator.ModelLimits
 	// Existing bundles use the shared limits until draft overrides are set.
@@ -353,7 +353,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 		limits.NonRouterOutputTokens < 1 || limits.NonRouterOutputTokens > 8192 ||
 		limits.NormalizationOutputTokens == nil || *limits.NormalizationOutputTokens < 0 || *limits.NormalizationOutputTokens > 8192 ||
 		limits.DraftMaxCharacters < 1 || limits.DraftMaxCharacters > 8192 || strings.TrimSpace(limits.CorrectionInstruction) == "" {
-		return nil, errors.New("invalid pilot_model_limits in orchestrator spec")
+		return nil, errors.New("invalid bot_model_limits in orchestrator spec")
 	}
 	bundle.modelLimits = limits
 	bundle.offerTTLMinutes = transitions.Spec.OfferTTLMinutes
@@ -369,7 +369,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	bundle.calendar, err = loadPilotCalendar(bundle.Sources["specs/modules/shared/date-normalization.yaml"])
+	bundle.calendar, err = loadBotCalendar(bundle.Sources["specs/modules/shared/date-normalization.yaml"])
 	if err != nil {
 		return nil, err
 	}
@@ -399,7 +399,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if !slices.Contains(bundle.historyOrdinals, "last") {
 		return nil, errors.New("missing last in appointment history ordinal contract")
 	}
-	bundle.prompts, err = loadPilotPrompts(bundle.Sources)
+	bundle.prompts, err = loadBotPrompts(bundle.Sources)
 	if err != nil {
 		return nil, err
 	}
@@ -416,38 +416,38 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 }
 
 
-func pilotPrompt(key string) string {
+func botPrompt(key string) string {
 	return activeSpecBundle.prompts[key]
 }
 
-func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
+func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 	prompts := make(map[string]string)
 	for _, source := range []struct {
 		path string
 		keys []string
 	}{
-		{routerSpecPath, []string{pilotRouterInstruction, pilotBranchInstruction, pilotServiceInstruction, pilotTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
+		{routerSpecPath, []string{botRouterInstruction, botBranchInstruction, botServiceInstruction, botTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
 		{"specs/core/orchestrator.yaml", []string{"clarify"}},
-		{uxSpecPath, []string{"ux", "clarify_visit_services"}},
+		{uxSpecPath, []string{"ux", "clarify_visit_services", "ask_branch_addresses"}},
 		{transitionSpecPath, []string{"alternative_expired", "recovery_clarify_intent", "recovery_ask_branch", "recovery_ask_service", "recovery_ask_master", "recovery_ask_date"}},
 		{slotOfferSpecPath, []string{"flexible_offer_heading", "flexible_clarify_heading", "flexible_offer_question", "flexible_single_question", "flexible_empty_range"}},
-		{branchInformationSpecPath, []string{pilotBranchInformationInstruction}},
-		{consultationSpecPath, []string{pilotServiceInformationInstruction}},
-		{complaintSpecPath, []string{pilotComplaintInstruction, "complaint_context_question"}},
-		{appointmentSpecPath, []string{pilotAppointmentInstruction, "appointment_phone_question", "appointment_choice_question", "appointment_alternate_phone_question", "appointment_active_reply", "appointment_service_missing"}},
+		{branchInformationSpecPath, []string{botBranchInformationInstruction}},
+		{consultationSpecPath, []string{botServiceInformationInstruction}},
+		{complaintSpecPath, []string{botComplaintInstruction, "complaint_context_question"}},
+		{appointmentSpecPath, []string{botAppointmentInstruction, "appointment_phone_question", "appointment_choice_question", "appointment_alternate_phone_question", "appointment_active_reply", "appointment_service_missing"}},
 		{cancelSpecPath, []string{"prepare_cancel", "ask_cancel_choice", "cancel_reply"}},
-		{promoSpecPath, []string{pilotPromoInstruction, "welcome_explanation"}},
+		{promoSpecPath, []string{botPromoInstruction, "welcome_explanation"}},
 		{rescheduleSpecPath, []string{"prepare_reschedule"}},
 	} {
 		var document struct {
-			Prompts map[string]string `yaml:"pilot_prompts"`
+			Prompts map[string]string `yaml:"bot_prompts"`
 		}
 		if err := yaml.Unmarshal([]byte(sources[source.path]), &document); err != nil {
-			return nil, errors.New("invalid pilot_prompts in " + source.path)
+			return nil, errors.New("invalid bot_prompts in " + source.path)
 		}
 		for _, key := range source.keys {
 			if strings.TrimSpace(document.Prompts[key]) == "" {
-				return nil, errors.New("missing pilot_prompts." + key + " in " + source.path)
+				return nil, errors.New("missing bot_prompts." + key + " in " + source.path)
 			}
 			prompts[key] = document.Prompts[key]
 		}
@@ -518,32 +518,32 @@ func loadFailureActions(source string) (map[string]string, error) {
 	return actions, nil
 }
 
-func loadPilotCalendar(source string) (pilotCalendar, error) {
+func loadBotCalendar(source string) (botCalendar, error) {
 	var spec struct {
 		Runtime struct {
-			Calendar pilotCalendar `yaml:"pilot_calendar"`
+			Calendar botCalendar `yaml:"bot_calendar"`
 		} `yaml:"runtime_contract"`
 	}
 	if err := yaml.Unmarshal([]byte(source), &spec); err != nil {
-		return pilotCalendar{}, err
+		return botCalendar{}, err
 	}
 	rules := spec.Runtime.Calendar
 	if len(rules.MonthParts) != 4 || len(rules.DayRelations) != 4 {
-		return pilotCalendar{}, errors.New("incomplete " + pilotCalendarRuleID)
+		return botCalendar{}, errors.New("incomplete " + botCalendarRuleID)
 	}
 	for _, name := range []string{"whole", "start", "middle", "end"} {
 		part := rules.MonthParts[name]
 		for days := 28; days <= 31; days++ {
 			from, to := calendarDay(part.FirstDay, days), calendarDay(part.LastDay, days)
 			if from < 1 || to > days || from > to {
-				return pilotCalendar{}, errors.New("invalid calendar interval for " + name)
+				return botCalendar{}, errors.New("invalid calendar interval for " + name)
 			}
 		}
 	}
 	for _, word := range []string{"после", "с", "до", "по"} {
 		relation := rules.DayRelations[word]
 		if (relation.Field != "from" && relation.Field != "to") || relation.OffsetDays < -1 || relation.OffsetDays > 1 {
-			return pilotCalendar{}, errors.New("invalid calendar relation for " + word)
+			return botCalendar{}, errors.New("invalid calendar relation for " + word)
 		}
 	}
 	return rules, nil

@@ -53,7 +53,7 @@ func (w *statusWriter) WriteHeader(n int) {
 	w.ResponseWriter.WriteHeader(n)
 }
 func watchTenant(db *sql.DB, id int64, w http.ResponseWriter, r *http.Request, next func(http.ResponseWriter)) {
-	out := &statusWriter{ResponseWriter: w, db: db, tenant: id, trace: pilotID()}
+	out := &statusWriter{ResponseWriter: w, db: db, tenant: id, trace: botID()}
 	defer func() {
 		if v := recover(); v != nil {
 			writeTraceAlert(db, id, r.Pattern, fmt.Sprintf("Внутренняя ошибка приложения (%T)", v), caller(2), out.trace)
@@ -105,7 +105,7 @@ func renderChecked(w http.ResponseWriter, name string, data any) {
 	}
 }
 
-func logProviderFailure(db *sql.DB, tenant int64, trace string, e pilotEvent) int64 {
+func logProviderFailure(db *sql.DB, tenant int64, trace string, e botEvent) int64 {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	location := fmt.Sprintf("%d мс", e.DurationMS)
@@ -187,7 +187,7 @@ func showAlerts(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acc
 			a.Selected = id == a.ID
 			if result != "" {
 				reason := a.Detail
-				a.Detail = (pilotEvent{Component: a.Component, Reason: reason, Result: result}).Explanation()
+				a.Detail = (botEvent{Component: a.Component, Reason: reason, Result: result}).Explanation()
 				switch result {
 				case "context canceled":
 					a.Detail = "Запрос отменён"

@@ -425,7 +425,7 @@ test_cases:
   expected: "blocked"
   expected_error_code: BOT_INITIATED_UPSELL_BLOCKED
 human_notes:
-- "Booking create is the pilot example for other intent KISS refactors."
+- "Booking create is the bot example for other intent KISS refactors."
 - "Welcome gate remains runtime-critical because it changes final_service_id."
 changelog:
 - version: 1.10.0

@@ -409,7 +409,7 @@ human_notes:
   - "Implement package planning and execution in Orchestrator/backend code, not in LLM prompt text."
   - "Prefer constraint-based search with pruning over a naive full Cartesian product, but never stop at the first feasible staff/order combination when doing so can miss a materially better client-valid package."
   - "Do not add automatic compensating cancellations in this patch; partial success is safer as controlled handoff."
-  - "If pilot data later shows a need for multi-day, multi-person or parallel package automation, treat those as separate product changes."
+  - "If bot data later shows a need for multi-day, multi-person or parallel package automation, treat those as separate product changes."
 
 changelog:
   - version: "1.2.0"

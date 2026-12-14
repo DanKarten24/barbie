@@ -11,7 +11,7 @@ metadata:
   updated: '2026-09-11T00:00:00Z'
   author: prompt-engineer
   created: '2026-06-10T00:00:00Z'
-pilot_prompts:
+bot_prompts:
   appointment_information: |-
     Return only BranchIDs (array of IDs from the directory), Mode, Date, Time, Fact, DateFrom, DateTo, ServiceFilter, ServiceGroupFilter, MasterFilter (strings) and Ordinal (integer).
     Mode is current for the client's own active future appointment, last_visit for their own requested completed visit, or unsupported. Use unsupported for anyone else's booking or history, uncertain ownership, multi-visit comparisons, unsupported ordinals, cancellation, rescheduling, attendance or payment questions. A masked phone marker in a reply may answer an earlier explicit phone question for the client's own appointment. History is context, never proof of a record.

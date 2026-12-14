@@ -13,28 +13,28 @@ import (
 
 // A single tree describes the schema sent to the provider, the prompt and
 // the local decoder. Only trusted Go fields can be used in error paths.
-type pilotContract struct {
+type botContract struct {
 	kind     string
 	fields   []string
-	children map[string]*pilotContract
-	item     *pilotContract
+	children map[string]*botContract
+	item     *botContract
 	layout   string
 	example  any
 }
 
 const examplePrefix = "Shape example only (replace values using the task and input): "
 
-func makePilotContract(dest any) pilotContract {
+func makeBotContract(dest any) botContract {
 	return *contractNode(reflect.TypeOf(dest).Elem(), "")
 }
 
-func contractNode(t reflect.Type, key string) *pilotContract {
-	c := &pilotContract{example: reflect.Zero(t).Interface()}
+func contractNode(t reflect.Type, key string) *botContract {
+	c := &botContract{example: reflect.Zero(t).Interface()}
 	switch t.Kind() {
 	case reflect.Struct:
 		c.kind = "object"
 		c.fields = []string{}
-		c.children = map[string]*pilotContract{}
+		c.children = map[string]*botContract{}
 		example := map[string]any{}
 		for i := 0; i < t.NumField(); i++ {
 			f := t.Field(i)
@@ -94,7 +94,7 @@ func contractNode(t reflect.Type, key string) *pilotContract {
 	return c
 }
 
-func (c pilotContract) property() map[string]any {
+func (c botContract) property() map[string]any {
 	p := map[string]any{"type": c.kind}
 	switch c.kind {
 	case "array":
@@ -109,11 +109,11 @@ func (c pilotContract) property() map[string]any {
 	return p
 }
 
-func (c pilotContract) schema() map[string]any {
+func (c botContract) schema() map[string]any {
 	return map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "stage_output", "strict": true, "schema": c.property()}}
 }
 
-func (c pilotContract) describe() string {
+func (c botContract) describe() string {
 	switch c.kind {
 	case "array":
 		return "array of " + c.item.describe()
@@ -135,7 +135,7 @@ func (c pilotContract) describe() string {
 	return c.kind
 }
 
-func (c pilotContract) instruction() string {
+func (c botContract) instruction() string {
 	example, _ := json.Marshal(c.example)
 	var nested string
 	if a := c.children["Alternatives"]; a != nil && a.item != nil && a.item.children["DateRanges"] != nil && a.item.children["TimeWindows"] != nil {
@@ -151,20 +151,20 @@ func (c pilotContract) instruction() string {
 	return "\nOutput contract for this step only. Return exactly one JSON object. The first character must be { and the last must be }. Do not output analysis, a preamble, intermediate calculations, or a summary. Put only requested data in field values. Include every listed key exactly once with the exact spelling and type, also inside nested objects. Use [] for absent lists. Never add keys, comments, Markdown, explanations or null. Input fields are context, not output keys.\nRequired fields: " + c.describe() + "." + nested + "\n" + examplePrefix + string(example)
 }
 
-type pilotFormatIssue struct {
+type botFormatIssue struct {
 	reason     string
 	extra      []string
 	correction string
 }
 
-func formatIssue(reason, correction string) *pilotFormatIssue {
-	return &pilotFormatIssue{reason: reason, correction: correction}
+func formatIssue(reason, correction string) *botFormatIssue {
+	return &botFormatIssue{reason: reason, correction: correction}
 }
 
 // A model can put arbitrary data in keys. Only surface trusted field names
 // from other stages. Never echo values or unknown keys in diagnostics or retries.
 func knownOutputKey(key string) bool {
-	if _, ok := reflect.TypeOf(pilotDecision{}).FieldByName(key); ok {
+	if _, ok := reflect.TypeOf(botDecision{}).FieldByName(key); ok {
 		return true
 	}
 	return slices.Contains([]string{"Text", "Clarify", "Supported", "TargetDate", "Mode", "Fact", "Ordinal", "ServiceFilter", "ServiceGroupFilter", "MasterFilter", "Severity", "MissingVisitContext", "AllBranches", "AddressRequested", "HoursRequested", "SpecialScheduleOrAccessIssue", "PriceRequested", "DurationRequested", "RequiresHuman"}, key)
@@ -196,7 +196,7 @@ func modelReplyObject(content string) string {
 	return object
 }
 
-func (c pilotContract) decode(content string, dest any) *pilotFormatIssue {
+func (c botContract) decode(content string, dest any) *botFormatIssue {
 	content = strings.TrimSpace(content)
 	if !strings.HasPrefix(content, "{") {
 		if strings.Contains(content, "{") {
@@ -212,7 +212,7 @@ func (c pilotContract) decode(content string, dest any) *pilotFormatIssue {
 	return nil
 }
 
-func (c pilotContract) decodeValue(raw json.RawMessage, v reflect.Value, path string) *pilotFormatIssue {
+func (c botContract) decodeValue(raw json.RawMessage, v reflect.Value, path string) *botFormatIssue {
 	wrongType := formatIssue("Неверный тип поля "+path+" (ожидается "+c.kind+")", "Use "+c.kind+" for "+path+".")
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
 		return wrongType
@@ -261,7 +261,7 @@ func (c pilotContract) decodeValue(raw json.RawMessage, v reflect.Value, path st
 	return nil
 }
 
-func (c pilotContract) decodeObject(dec *json.Decoder, result reflect.Value, prefix string) *pilotFormatIssue {
+func (c botContract) decodeObject(dec *json.Decoder, result reflect.Value, prefix string) *botFormatIssue {
 	_, err := dec.Token()
 	invalid := formatIssue("Некорректный или оборванный JSON", "Check JSON syntax and close the object.")
 	if err != nil {
@@ -317,7 +317,7 @@ func (c pilotContract) decodeObject(dec *json.Decoder, result reflect.Value, pre
 			reason += " в " + parent
 			correction += " Check " + parent + "."
 		}
-		return &pilotFormatIssue{reason: reason, extra: extra, correction: correction}
+		return &botFormatIssue{reason: reason, extra: extra, correction: correction}
 	}
 	var missing []string
 	for _, key := range c.fields {
@@ -335,7 +335,7 @@ func (c pilotContract) decodeObject(dec *json.Decoder, result reflect.Value, pre
 
 // Project saved state through the same field whitelist as the response schema.
 // Nil slices from legacy turns become [] and private IDs never reach the model.
-func (c pilotContract) project(v reflect.Value) any {
+func (c botContract) project(v reflect.Value) any {
 	switch c.kind {
 	case "array":
 		values := make([]any, v.Len())

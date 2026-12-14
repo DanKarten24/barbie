@@ -24,11 +24,11 @@ type bookingContextPolicy struct {
 }
 
 func (p *bookingContextPolicy) compile(source string) error {
-	if err := validateSpecSection(source, routerSpecPath, "pilot_booking_context", p); err != nil {
+	if err := validateSpecSection(source, routerSpecPath, "bot_booking_context", p); err != nil {
 		return err
 	}
 	if p.HistoryHours < 1 || p.HistoryHours > 168 || len(p.Levels) == 0 {
-		return fmt.Errorf("%s: invalid pilot_booking_context", routerSpecPath)
+		return fmt.Errorf("%s: invalid bot_booking_context", routerSpecPath)
 	}
 	p.patterns = make(map[string]*regexp.Regexp)
 	for level, pattern := range p.Levels {
@@ -66,20 +66,20 @@ func (p bookingContextPolicy) eligible(masters []BookingMaster, level string) []
 	return matches
 }
 
-func (s *pilotState) clearOffer() {
+func (s *botState) clearOffer() {
 	s.Options, s.Selected, s.OfferID, s.ConfirmedOfferID, s.OfferAt = nil, nil, "", "", time.Time{}
 }
 
-func previewBookingContext(stored []byte, version int64, messages []dialogMessage) (pilotState, []dialogPreviewLine) {
-	fresh := pilotState{Version: version}
+func previewBookingContext(stored []byte, version int64, messages []dialogMessage) (botState, []dialogPreviewLine) {
+	fresh := botState{Version: version}
 	last := messages[len(messages)-1]
 	end, err := time.Parse(time.RFC3339Nano, last.Timestamp)
 	if err != nil {
 		return fresh, nil
 	}
 	cutoff := end.Add(-time.Duration(activeSpecBundle.bookingContext.HistoryHours) * time.Hour)
-	var saved pilotState
-	valid := json.Unmarshal(stored, &saved) == nil && saved.Version == version && saved.SpecsVersion == pilotSpecsVersion && saved.Intent == "intent_booking_create" && saved.Handoff == nil && saved.ConfirmedOfferID == "" && saved.PreviewSource != ""
+	var saved botState
+	valid := json.Unmarshal(stored, &saved) == nil && saved.Version == version && saved.SpecsVersion == botSpecsVersion && saved.Intent == "intent_booking_create" && saved.Handoff == nil && saved.ConfirmedOfferID == "" && saved.PreviewSource != ""
 	history := make([]dialogPreviewLine, 0, len(messages)-1)
 	anchor := -1
 	for i, m := range messages[:len(messages)-1] {
@@ -194,7 +194,7 @@ func lastVisitBranch(ctx context.Context, booking Booking, branches []BookingBra
 	return id, nil
 }
 
-func mergePreferences(s *pilotState, d pilotDecision) {
+func mergePreferences(s *botState, d botDecision) {
 	before := s.bookingPreferences
 	if d.ClearTime || d.After != "" || d.Alternative {
 		s.After, s.AfterExclusive, s.PreferredTime = d.After, d.AfterExclusive, ""
@@ -229,7 +229,7 @@ func mergePreferences(s *pilotState, d pilotDecision) {
 
 // Keep prior dates for comparison but discard invalidated references before
 // looking up saved branch-specific IDs or rechecking a previous suggestion.
-func flexiblePrevious(previous, current pilotState) pilotState {
+func flexiblePrevious(previous, current botState) botState {
 	previous.Service, previous.Master, previous.FlexibleBooking = current.Service, current.Master, current.FlexibleBooking
 	if current.OfferID == "" {
 		previous.clearOffer()
@@ -237,7 +237,7 @@ func flexiblePrevious(previous, current pilotState) pilotState {
 	return previous
 }
 
-func useBookingBranch(query *pilotDecision, previous pilotState, branches []BookingBranch) {
+func useBookingBranch(query *botDecision, previous botState, branches []BookingBranch) {
 	if len(query.BranchIDs) > 0 || previous.Intent != "intent_booking_create" {
 		return
 	}

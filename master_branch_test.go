@@ -8,7 +8,7 @@ import (
 )
 
 type staffCatalog struct {
-	pilotFixture
+	botFixture
 	other []BookingMaster
 	fail  bool
 }
@@ -25,7 +25,7 @@ func (c staffCatalog) branchStaff(_ context.Context, branch BookingBranch) ([]Bo
 
 func TestMasterBranchLookup(t *testing.T) {
 	ctx := context.Background()
-	branches, _ := (pilotFixture{}).GetBranches(ctx)
+	branches, _ := (botFixture{}).GetBranches(ctx)
 	c := staffCatalog{}
 	for _, name := range []string{"Ольга", "Франк О.", "Ольга Франк", "Ольга Ф."} {
 		got, err := findStaffBranch(ctx, c, branches, name, "")
@@ -47,9 +47,9 @@ func TestMasterBranchLookup(t *testing.T) {
 }
 
 func TestMasterBranchBooking(t *testing.T) {
-	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", RequestedMaster: "Ольга"}}
+	model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", RequestedMaster: "Ольга"}}
 	for _, fail := range []bool{false, true} {
-		turn := pilotRun(context.Background(), staffCatalog{fail: fail}, model, pilotState{}, "К Ольге", pilotID(), time.Now(), false)
+		turn := botRun(context.Background(), staffCatalog{fail: fail}, model, botState{}, "К Ольге", botID(), time.Now(), false)
 		if fail {
 			for _, e := range turn.Events {
 				if e.Component == "master-directory-read" && e.Result == "error" && turn.State.Branch.ID == 0 && turn.State.Step == "service" {

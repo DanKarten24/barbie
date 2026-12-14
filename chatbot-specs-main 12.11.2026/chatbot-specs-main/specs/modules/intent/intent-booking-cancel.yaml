@@ -10,7 +10,7 @@ metadata:
   notes: "Clarifies that conditional fallback cancellation stays inside the existing-appointment mutation flow until branch eligibility is proven and separately confirmed."
   author: prompt-engineer
   created: '2026-06-10T00:00:00Z'
-pilot_prompts:
+bot_prompts:
   cancel_reply: |-
     If the latest message answers the pending cancellation question with the existing appointment date or time, preserve intent_booking_cancel. Never interpret that answer as a new booking or as authorization to write.
   ask_cancel_choice: |-

@@ -25,9 +25,9 @@ func offerDay(day time.Time) string {
 }
 
 var openAvailability = regexp.MustCompile(`(?i)(?:^|[^а-яё])(?:окн[аоуе]|окон|окош[а-яё]*|свободн[а-яё]*\s+(?:врем[яе]|мест[ао]|слот[а-яё]*)|когда\s+(?:можно|есть|свобод[а-яё]*)|какие\s+есть\s+слоты)(?:$|[^а-яё])`)
-var calendarHint = regexp.MustCompile(`(?i)\d|сегодня|завтра|недел|выходн|будн|понедель|вторник|сред[ауые]|четверг|пятниц|суббот|воскресен|месяц|(?:^|[^а-яё])(?:пн|вт|ср|чт|пт|сб|вс|` + pilotRussianMonthNames + `)(?:$|[^а-яё])`)
+var calendarHint = regexp.MustCompile(`(?i)\d|сегодня|завтра|недел|выходн|будн|понедель|вторник|сред[ауые]|четверг|пятниц|суббот|воскресен|месяц|(?:^|[^а-яё])(?:пн|вт|ср|чт|пт|сб|вс|` + botRussianMonthNames + `)(?:$|[^а-яё])`)
 
-func normalizeAvailability(in pilotModelInput, d *pilotDecision) {
+func normalizeAvailability(in botModelInput, d *botDecision) {
 	if d.Date != "" || d.DateFrom != "" || d.DateTo != "" || d.Month != "" || d.MonthPart != "" || alternativeDates(d.Alternatives) {
 		// A concrete constraint takes precedence over a redundant nearest flag.
 		d.Nearest = false

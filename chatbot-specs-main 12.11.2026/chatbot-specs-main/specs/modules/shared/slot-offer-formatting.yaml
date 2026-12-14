@@ -11,7 +11,7 @@ metadata:
   notes: Prevents exhaustive/best-slot claims when a bounded multi-request search has only partial coverage.
   created: '2026-06-10T00:00:00Z'
   author: prompt-engineer
-pilot_prompts:
+bot_prompts:
   flexible_offer_heading: |-
     Свободные окна:
   flexible_clarify_heading: |-
@@ -24,8 +24,8 @@ pilot_prompts:
     В проверенном диапазоне подходящих окон нет. Посмотреть другие даты?
 runtime_contract:
   max_offer_options: 2
-  pilot_flexible_ranking: diverse
-  pilot_time_spread:
+  bot_flexible_ranking: diverse
+  bot_time_spread:
     afternoon_hour: 13
     evening_hour: 17
     preferred_gap_minutes: 180

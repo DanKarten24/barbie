@@ -15,13 +15,13 @@ import (
 	_ "time/tzdata"
 )
 
-type pilotFixture struct{}
+type botFixture struct{}
 
-func (pilotFixture) GetBranches(context.Context) ([]BookingBranch, error) {
+func (botFixture) GetBranches(context.Context) ([]BookingBranch, error) {
 	return []BookingBranch{{ID: 1, Name: "Тверская", TimeZone: "Europe/Moscow"}, {ID: 2, Name: "Арбат", TimeZone: "Europe/Moscow"}}, nil
 }
 
-func (pilotFixture) GetServices(_ context.Context, branch int64) ([]BookingService, error) {
+func (botFixture) GetServices(_ context.Context, branch int64) ([]BookingService, error) {
 	if branch < 1 || branch > 2 {
 		return nil, bookingError(BookingNotFound)
 	}
@@ -29,14 +29,14 @@ func (pilotFixture) GetServices(_ context.Context, branch int64) ([]BookingServi
 	return []BookingService{{ID: 1, Name: "Маникюр", PriceMin: &price, PriceMax: &price, DurationSeconds: 3600}}, nil
 }
 
-func (pilotFixture) GetMasters(_ context.Context, branch, service int64) ([]BookingMaster, error) {
+func (botFixture) GetMasters(_ context.Context, branch, service int64) ([]BookingMaster, error) {
 	if branch < 1 || branch > 2 || service != 1 {
 		return nil, bookingError(BookingNotFound)
 	}
 	return []BookingMaster{{ID: 1, Name: "Анна", Specialization: "Мастер маникюра", ServiceIDs: []int64{1}}}, nil
 }
 
-func (pilotFixture) SearchAvailableSlots(_ context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
+func (botFixture) SearchAvailableSlots(_ context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
 	if q.BranchID < 1 || q.BranchID > 2 || q.ServiceID != 1 || q.MasterID < 0 || q.MasterID > 1 || !validBookingRange(q.Date, q.Date, 0) {
 		return nil, bookingError(BookingInvalidInput)
 	}
@@ -55,30 +55,30 @@ func (pilotFixture) SearchAvailableSlots(_ context.Context, q BookingSlotQuery) 
 	return result, nil
 }
 
-type pilotPage struct {
+type botPage struct {
 	ID        string
 	RequestID string
 	Version   int64
 	Source    string
-	Turns     []pilotTurn
+	Turns     []botTurn
 }
 
-func pilotID() string {
+func botID() string {
 	var id [16]byte
 	rand.Read(id[:])
 	return hex.EncodeToString(id[:])
 }
 
-func validPilotID(id string) bool {
+func validBotID(id string) bool {
 	raw, err := hex.DecodeString(id)
 	return err == nil && len(raw) == 16 && id == strings.ToLower(id)
 }
 
-func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, *http.Request, tenant, account) {
+func showBot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, *http.Request, tenant, account) {
 	return func(w http.ResponseWriter, r *http.Request, current tenant, user account) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
 		defer cancel()
-		page := pilotPage{RequestID: pilotID()}
+		page := botPage{RequestID: botID()}
 		id := r.URL.Query().Get("id")
 		if r.Method == http.MethodPost {
 			r.Body = http.MaxBytesReader(w, r.Body, 8192)
@@ -89,16 +89,16 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 			id = r.PostForm.Get("id")
 		}
 		if id == "" && r.Method == http.MethodGet {
-			page.ID, page.Source = pilotID(), "fixture"
-			renderPilot(w, page, http.StatusOK)
+			page.ID, page.Source = botID(), "fixture"
+			renderBot(w, page, http.StatusOK)
 			return
 		}
-		if !validPilotID(id) {
+		if !validBotID(id) {
 			http.NotFound(w, r)
 			return
 		}
 		page.ID = id
-		var state pilotState
+		var state botState
 		var stateJSON []byte
 		err := db.QueryRowContext(ctx, `
 			SELECT version, source, state FROM pilot_conversations WHERE tenant_id=$1 AND login=$2 AND id=$3
@@ -106,7 +106,7 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 		exists := err == nil
 		switch {
 		case exists:
-			if json.Unmarshal(stateJSON, &state) != nil || state.Version != page.Version || state.SpecsVersion != pilotSpecsVersion {
+			if json.Unmarshal(stateJSON, &state) != nil || state.Version != page.Version || state.SpecsVersion != botSpecsVersion {
 				panelError(w, "Версия тестового диалога недоступна", http.StatusConflict)
 				return
 			}
@@ -123,7 +123,7 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 			requestID := r.PostForm.Get("request")
 			message := strings.TrimSpace(r.PostForm.Get("message"))
 			version, versionErr := strconv.ParseInt(r.PostForm.Get("version"), 10, 64)
-			if !validPilotID(requestID) || len(message) == 0 || len(message) > 4000 || versionErr != nil ||
+			if !validBotID(requestID) || len(message) == 0 || len(message) > 4000 || versionErr != nil ||
 				(page.Source != "fixture" && page.Source != "yclients") {
 				panelError(w, "Некорректное тестовое сообщение", 400)
 				return
@@ -137,19 +137,19 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 				return
 			}
 			if already {
-				http.Redirect(w, r, "/pilot?id="+id, http.StatusSeeOther)
+				http.Redirect(w, r, "/bot?id="+id, http.StatusSeeOther)
 				return
 			}
 			if page.Version != version {
 				panelError(w, "Диалог уже обновился. Откройте актуальную версию.", 409)
 				return
 			}
-			var booking BookingCatalog = pilotFixture{}
+			var booking BookingCatalog = botFixture{}
 			if page.Source == "yclients" {
 				booking = credentials.booking(current.ID)
 			}
-			model, err := credentials.pilotModel(ctx, current.ID)
-			if errors.Is(err, errPilotModelNotConfigured) {
+			model, err := credentials.botModel(ctx, current.ID)
+			if errors.Is(err, errBotModelNotConfigured) {
 				panelError(w, "Добавьте API-ключ в разделе «Языковые модели» и укажите модель маршрутизации в разделе «Модели компонентов».", http.StatusServiceUnavailable)
 				return
 			}
@@ -157,7 +157,7 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 				panelError(w, "Проверьте настройки моделей для этой сети", http.StatusServiceUnavailable)
 				return
 			}
-			debug, err := pilotDebugEnabled(ctx, db, current.ID)
+			debug, err := botDebugEnabled(ctx, db, current.ID)
 			if err != nil {
 				panelError(w, "Настройки Debug недоступны", 503)
 				return
@@ -168,9 +168,9 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 			}
 			traceCtx := context.WithValue(ctx, bookingTraceKey{}, requestID)
 			traceCtx = context.WithValue(traceCtx, diagnosticsContextKey{}, detailed)
-			traceCtx = context.WithValue(traceCtx, pilotPhoneContextKey{}, singlePilotPhone(message))
-			traceCtx = withConversationMemory(traceCtx, memoryRequest{db: db, tenant: current.ID, login: user.Login, pilotID: id, version: version, last: requestID, message: message})
-			turn := pilotRun(traceCtx, booking, model, state, message, requestID, time.Now(), debug)
+			traceCtx = context.WithValue(traceCtx, botPhoneContextKey{}, singleBotPhone(message))
+			traceCtx = withConversationMemory(traceCtx, memoryRequest{db: db, tenant: current.ID, login: user.Login, botID: id, version: version, last: requestID, message: message})
+			turn := botRun(traceCtx, booking, model, state, message, requestID, time.Now(), debug)
 			if ctx.Err() != nil {
 				logInterruptedTurn(db, current.ID, turn, ctx.Err())
 				if r.Context().Err() == nil {
@@ -178,8 +178,8 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 				}
 				return
 			}
-			err = savePilotTurn(ctx, db, current.ID, user.Login, id, page.Source, version, turn)
-			if errors.Is(err, errPilotConflict) {
+			err = saveBotTurn(ctx, db, current.ID, user.Login, id, page.Source, version, turn)
+			if errors.Is(err, errBotConflict) {
 				if existsErr := db.QueryRowContext(ctx, `
 					SELECT EXISTS (SELECT 1 FROM pilot_turns WHERE tenant_id=$1 AND login=$2 AND conversation_id=$3 AND request_id=$4)
 				`, current.ID, user.Login, id, requestID).Scan(&already); existsErr != nil || !already {
@@ -190,7 +190,7 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 				panelError(w, "Не удалось сохранить тестовый диалог", 503)
 				return
 			}
-			http.Redirect(w, r, "/pilot?id="+id, http.StatusSeeOther)
+			http.Redirect(w, r, "/bot?id="+id, http.StatusSeeOther)
 			return
 		}
 		rows, err := db.QueryContext(ctx, `
@@ -204,7 +204,7 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 		defer rows.Close()
 		for rows.Next() {
 			var raw []byte
-			var turn pilotTurn
+			var turn botTurn
 			if rows.Scan(&raw) != nil || json.Unmarshal(raw, &turn) != nil {
 				panelError(w, "История тестового диалога недоступна", 503)
 				return
@@ -215,13 +215,13 @@ func showPilot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter
 			panelError(w, "История тестового диалога недоступна", 503)
 			return
 		}
-		renderPilot(w, page, http.StatusOK)
+		renderBot(w, page, http.StatusOK)
 	}
 }
 
-var errPilotConflict = errors.New("pilot state version conflict")
+var errBotConflict = errors.New("bot state version conflict")
 
-func savePilotTurn(ctx context.Context, db *sql.DB, tenantID int64, login, id, source string, expected int64, turn pilotTurn) (failure error) {
+func saveBotTurn(ctx context.Context, db *sql.DB, tenantID int64, login, id, source string, expected int64, turn botTurn) (failure error) {
 	// Preserve diagnostic failures even when a cancelled or conflicting turn cannot be saved.
 	defer func() {
 		if failure == nil {
@@ -266,7 +266,7 @@ func savePilotTurn(ctx context.Context, db *sql.DB, tenantID int64, login, id, s
 		return err
 	}
 	if count != 1 {
-		return errPilotConflict
+		return errBotConflict
 	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO pilot_turns (tenant_id,login,conversation_id,version,request_id,turn) VALUES ($1,$2,$3,$4,$5,$6)
@@ -290,10 +290,10 @@ func savePilotTurn(ctx context.Context, db *sql.DB, tenantID int64, login, id, s
 	return tx.Commit()
 }
 
-func renderPilot(w http.ResponseWriter, page pilotPage, status int) {
+func renderBot(w http.ResponseWriter, page botPage, status int) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	renderChecked(w, "pilot.html", page)
+	renderChecked(w, "bot.html", page)
 }
 
 type bookingCheckPage struct {
@@ -314,7 +314,7 @@ type bookingCheckPage struct {
 
 func showBookingCheck(credentials credentialStore) func(http.ResponseWriter, *http.Request, tenant, account) {
 	return func(w http.ResponseWriter, r *http.Request, current tenant, _ account) {
-		page := bookingCheckPage{Trace: pilotID()}
+		page := bookingCheckPage{Trace: botID()}
 		ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), bookingTraceKey{}, page.Trace), 12*time.Minute)
 		defer cancel()
 		ctx = context.WithValue(ctx, diagnosticsContextKey{}, diagnosticsEnabled(ctx, credentials.db))

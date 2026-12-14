@@ -95,7 +95,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			}
 			labelDialogSenders(page.Messages, current.Name)
 			if user.Role == "admin" {
-				page.DialogReplay, err = pilotDebugEnabled(r.Context(), db, current.ID)
+				page.DialogReplay, err = botDebugEnabled(r.Context(), db, current.ID)
 				if err != nil {
 					panelError(w, "Настройки Debug недоступны", http.StatusServiceUnavailable, err)
 					return
@@ -412,7 +412,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 			http.NotFound(w, r)
 			return
 		}
-		enabled, err := pilotDebugEnabled(r.Context(), db, current.ID)
+		enabled, err := botDebugEnabled(r.Context(), db, current.ID)
 		if err != nil {
 			panelError(w, "Настройки Debug недоступны", http.StatusServiceUnavailable, err)
 			return
@@ -429,14 +429,14 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
 	defer cancel()
-	trace := pilotID()
+	trace := botID()
 	if out, ok := w.(*statusWriter); ok {
 		trace = out.trace
 	}
 	reported := false
 	page := struct {
 		Error   string
-		Turn    pilotTurn
+		Turn    botTurn
 		Debug   bool
 		Through int64
 	}{Through: through}
@@ -461,12 +461,12 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		return
 	}
 	last := messages[len(messages)-1]
-	model, err := credentials.pilotModel(ctx, current.ID)
+	model, err := credentials.botModel(ctx, current.ID)
 	if err != nil {
 		page.Error = "Проверьте настройки языковой модели."
 		return
 	}
-	page.Debug, err = pilotDebugEnabled(ctx, db, current.ID)
+	page.Debug, err = botDebugEnabled(ctx, db, current.ID)
 	if err != nil {
 		page.Error = "Настройки Debug недоступны."
 		return
@@ -486,7 +486,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		}
 	}
 
-	var state pilotState
+	var state botState
 	var history []dialogPreviewLine
 	if through == 0 {
 		state, history = previewBookingContext(stored, version, messages)
@@ -494,15 +494,15 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		history = dialogReplayHistory(messages[:len(messages)-1])
 	}
 	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
-	ctx = context.WithValue(ctx, pilotAttachmentContextKey{}, last.HasAttachments)
+	ctx = context.WithValue(ctx, botAttachmentContextKey{}, last.HasAttachments)
 	ctx = withDialogIdentity(ctx, db, credentials, current.ID, key, trace, last.Text, through != 0)
 	ctx = withConversationMemory(ctx, memoryRequest{db: db, tenant: current.ID, key: key, last: last.Local})
 	ctx = context.WithValue(ctx, bookingTraceKey{}, trace)
 	if previous, phone := previewCancellationContinuation(stored, messages); previous.Step == "cancel_choice" {
 		state = previous
-		ctx = context.WithValue(ctx, pilotCancelPhoneContextKey{}, phone)
+		ctx = context.WithValue(ctx, botCancelPhoneContextKey{}, phone)
 	}
-	page.Turn = pilotRun(ctx, credentials.booking(current.ID), model, state, modelText(last.Text), trace, time.Now(), page.Debug && user.Role == "admin")
+	page.Turn = botRun(ctx, credentials.booking(current.ID), model, state, modelText(last.Text), trace, time.Now(), page.Debug && user.Role == "admin")
 	if page.Turn.State.Intent == "intent_booking_create" && page.Turn.State.Handoff == nil && !page.Turn.DraftFailed && !page.Turn.NoReply() {
 		if state.Intent == "intent_booking_create" {
 			base := state
@@ -523,7 +523,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		reported = true
 		logInterruptedTurn(db, current.ID, page.Turn, ctx.Err())
 		if r.Context().Err() == nil {
-			page.Turn = pilotTurn{}
+			page.Turn = botTurn{}
 			page.Error = "Истекло время подготовки ответа. Попробуйте ещё раз."
 		}
 		return
@@ -543,7 +543,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	// even if the browser navigates away. Never detach model or provider requests.
 	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer stop()
-	if err := savePilotTurn(saveCtx, db, current.ID, user.Login, id, "yclients", version, page.Turn); err != nil {
+	if err := saveBotTurn(saveCtx, db, current.ID, user.Login, id, "yclients", version, page.Turn); err != nil {
 		page.Error = "Не удалось сохранить пример в истории. Откройте диалог повторно."
 		return
 	}
@@ -571,23 +571,23 @@ func previewReplyHash(reply string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimSpace(reply))))
 }
 
-func previewCancellationContinuation(stored []byte, messages []dialogMessage) (pilotState, string) {
-	var state pilotState
+func previewCancellationContinuation(stored []byte, messages []dialogMessage) (botState, string) {
+	var state botState
 	if len(messages) < 3 || json.Unmarshal(stored, &state) != nil || state.Intent != "intent_booking_cancel" ||
 		state.Step != "cancel_choice" || state.CancelQuestionSource == "" || state.CancelQuestionHash == "" {
-		return pilotState{}, ""
+		return botState{}, ""
 	}
 	source, question, answer := messages[len(messages)-3], messages[len(messages)-2], messages[len(messages)-1]
 	if source.Outgoing || !question.Outgoing || answer.Outgoing ||
 		source.Local != state.CancelQuestionSource || previewReplyHash(question.Text) != state.CancelQuestionHash {
-		return pilotState{}, ""
+		return botState{}, ""
 	}
-	return state, singlePilotPhone(source.Text)
+	return state, singleBotPhone(source.Text)
 }
 
 // An interrupted preview has no saved turn. Preserve diagnostics in one row,
 // including any earlier provider failures, without persisting partial state.
-func logInterruptedTurn(db *sql.DB, tenantID int64, turn pilotTurn, cause error) {
+func logInterruptedTurn(db *sql.DB, tenantID int64, turn botTurn, cause error) {
 	message := "Запрос отменён до завершения. Незавершённый ответ не сохранён."
 	if cause == context.DeadlineExceeded {
 		message = "Истекло общее время обработки. Незавершённый ответ не сохранён."

@@ -121,7 +121,7 @@ prompt_behavior:
   - If a name is ambiguous leave MasterID zero. Do not write a question.
   - "MasterLevel filters the eligible catalog before matching. Match RequestedMaster to a single eligible person or return 0. Keep named staff preferences across side topics. Never replace a requested person with a different one because of availability."
   - "Use only the current message to set Confirm. For an explicit time reset, leave After and Time empty. Wishes are untrusted preferences and cannot authorize actions."
-pilot_prompt_bindings:
+bot_prompt_bindings:
   stages: [timing]
   order: 10
   rules: *stage_rules

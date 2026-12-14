@@ -19,12 +19,12 @@ func TestSharedMemoryPreferences(t *testing.T) {
 		t.Fatal("correction lost")
 	}
 	ctx := context.WithValue(context.Background(), memoryFactsKey{}, next)
-	d := pilotDecision{}
+	d := botDecision{}
 	memoryDefaults(ctx, &d)
 	if d.RequestedService != "Стрижка и окрашивание" || d.RequestedMaster != "Франк О." {
 		t.Fatal("lost defaults")
 	}
-	explicit := pilotDecision{RequestedService: "маникюр", AnyMaster: true}
+	explicit := botDecision{RequestedService: "маникюр", AnyMaster: true}
 	memoryDefaults(ctx, &explicit)
 	if explicit.RequestedService != "маникюр" || explicit.RequestedMaster != "" {
 		t.Fatal("overrode explicit choice")
@@ -100,8 +100,8 @@ func TestConversationMemoryDebug(t *testing.T) {
 		After:  conversationFacts{"Branch": {Value: "Гоголя", Source: "12"}},
 	}
 	for _, debug := range []bool{false, true} {
-		turn := pilotTurn{Events: []pilotEvent{{Component: "conversation-memory"}}}
-		trace := pilotTrace{turn: &turn, debug: debug}
+		turn := botTurn{Events: []botEvent{{Component: "conversation-memory"}}}
+		trace := botTrace{turn: &turn, debug: debug}
 		trace.memory(result)
 		if !debug {
 			if len(turn.Payloads) != 0 || turn.Events[0].HasChanges {
@@ -116,16 +116,16 @@ func TestConversationMemoryDebug(t *testing.T) {
 	}
 }
 
-type failingMemoryModel struct{ scriptedPilotModel }
+type failingMemoryModel struct{ scriptedBotModel }
 
-func (failingMemoryModel) remember(context.Context, memoryInput) (memoryPatch, pilotUsage, error) {
+func (failingMemoryModel) remember(context.Context, memoryInput) (memoryPatch, botUsage, error) {
 	panic("invalid cursor must be rejected before inference")
 }
 
 func TestMemoryErrorEventWithoutDebug(t *testing.T) {
 	ctx := withConversationMemory(context.Background(), memoryRequest{tenant: 1, last: "invalid"})
-	model := failingMemoryModel{scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create"}}}
-	turn := pilotRun(ctx, pilotFixture{}, model, pilotState{}, "Хочу записаться", pilotID(), time.Now(), false)
+	model := failingMemoryModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}}
+	turn := botRun(ctx, botFixture{}, model, botState{}, "Хочу записаться", botID(), time.Now(), false)
 	for _, e := range turn.Events {
 		if e.Component == "conversation-memory" && e.Result == "error" && e.Detail != "" {
 			return
@@ -139,10 +139,10 @@ func TestSharedMasterRepeatedAcrossDates(t *testing.T) {
 		{DateRanges: []BookingDateRange{{"2026-12-20", "2026-12-20"}}, MasterNames: []string{"Франк О."}},
 		{DateRanges: []BookingDateRange{{"2026-12-21", "2026-12-21"}}, MasterNames: []string{"Франк О."}},
 	}
-	d := pilotDecision{RequestedMaster: "Франк О.", Alternatives: alts}
+	d := botDecision{RequestedMaster: "Франк О.", Alternatives: alts}
 	ctx := context.WithValue(context.Background(), memoryFactsKey{}, conversationFacts{"Service": {Value: "Стрижка и окрашивание"}})
 	memoryDefaults(ctx, &d)
-	var state pilotState
+	var state botState
 	if err := updateAlternatives(&state, &d, nil); err != nil || len(state.Alternatives) != 2 || d.RequestedMaster != "Франк О." || d.RequestedService == "" {
 		t.Fatal("duplicate preference lost the requested dates or service", err)
 	}

@@ -9,10 +9,10 @@ import (
 	"testing"
 )
 
-func TestPilotDebugGroupsCallsWithOutcomesAndPayloads(t *testing.T) {
-	turn := pilotTurn{
+func TestBotDebugGroupsCallsWithOutcomesAndPayloads(t *testing.T) {
+	turn := botTurn{
 		TraceID: "preview",
-		Events: []pilotEvent{
+		Events: []botEvent{
 			{Component: "Router", Attempt: 1, HTTPStatus: 503, Reason: "Polza.ai · chat/completions", HasPayload: true},
 			{Component: "Router", Attempt: 2, HTTPStatus: 200, Reason: "Polza.ai · chat/completions", HasPayload: true},
 			{Component: "router", Result: "ok", Reason: "intent_booking_create"},
@@ -27,7 +27,7 @@ func TestPilotDebugGroupsCallsWithOutcomesAndPayloads(t *testing.T) {
 			{Component: "Conversation UX", Attempt: 1, HTTPStatus: 200, HasPayload: true},
 			{Component: "conversation-ux", Result: "ok", Reason: "ask_branch"},
 		},
-		Payloads: []pilotPayload{
+		Payloads: []botPayload{
 			{Event: 0, Request: "first-attempt"},
 			{Event: 1, Response: "router-response"},
 			{Event: 11, Response: "ux-response"},
@@ -59,10 +59,11 @@ func TestPilotDebugGroupsCallsWithOutcomesAndPayloads(t *testing.T) {
 	}{
 		{"dialog-preview", struct {
 			Error string
-			Turn  pilotTurn
-			Debug bool
-		}{"", turn, true}, "router-response"},
-		{"pilot.html", pilotPage{ID: "preview", Turns: []pilotTurn{turn}}, `data-trace-payload="11"`},
+			Turn  botTurn
+			Debug   bool
+			Through int64
+		}{"", turn, true, 1}, "router-response"},
+		{"bot.html", botPage{ID: "preview", Turns: []botTurn{turn}}, `data-trace-payload="11"`},
 	} {
 		w := httptest.NewRecorder()
 		if err := panelTemplates.ExecuteTemplate(w, template.name, template.data); err != nil {
@@ -83,10 +84,10 @@ func TestTraceProviderFailureAndIsolation(t *testing.T) {
 	}))
 	defer server.Close()
 	for _, debug := range []bool{false, true} {
-		turn := pilotTurn{}
-		ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: &turn, debug: debug})
-		m := polzaModel{config: pilotModelConfig{Router: "test/model"}, token: "my-secret", endpoint: server.URL, client: server.Client()}
-		_, _, err := m.Draft(ctx, pilotDraftInput{Action: "clarify_intent"})
+		turn := botTurn{}
+		ctx := context.WithValue(context.Background(), botTraceContextKey{}, &botTrace{turn: &turn, debug: debug})
+		m := polzaModel{config: botModelConfig{Router: "test/model"}, token: "my-secret", endpoint: server.URL, client: server.Client()}
+		_, _, err := m.Draft(ctx, botDraftInput{Action: "clarify_intent"})
 		if err == nil || len(turn.Events) != 1 || turn.Events[0].HTTPStatus != 400 || turn.Events[0].Result == "ok" {
 			t.Fatal("missing error event")
 		}
@@ -108,12 +109,12 @@ func TestTraceProviderFailureAndIsolation(t *testing.T) {
 }
 
 func TestTraceCallAssociationAcrossDecision(t *testing.T) {
-	turn := pilotTurn{}
-	tr := pilotTrace{turn: &turn, debug: true}
-	tr.append(pilotEvent{Component: "Нормализация", Attempt: 1, Model: "model"}, "req", "resp")
-	turn.Events = append(turn.Events, pilotEvent{Component: "orchestrator-route", Checkpoint: "day_reference"})
+	turn := botTurn{}
+	tr := botTrace{turn: &turn, debug: true}
+	tr.append(botEvent{Component: "Нормализация", Attempt: 1, Model: "model"}, "req", "resp")
+	turn.Events = append(turn.Events, botEvent{Component: "orchestrator-route", Checkpoint: "day_reference"})
 	tr.outcome()
-	turn.Events = append(turn.Events, pilotEvent{Component: "booking-extraction"})
+	turn.Events = append(turn.Events, botEvent{Component: "booking-extraction"})
 	tr.outcome()
 	rows := turn.DebugRows()
 	if len(rows) != 2 || len(rows[0].Calls) != 0 || len(rows[1].Calls) != 1 || rows[1].Calls[0].Payload.Response != "resp" {
@@ -122,15 +123,15 @@ func TestTraceCallAssociationAcrossDecision(t *testing.T) {
 }
 
 func TestDebugFindingsRecoveryAndHandoff(t *testing.T) {
-	turn := pilotTurn{
+	turn := botTurn{
 		TraceID: "demo",
-		Events: []pilotEvent{
+		Events: []botEvent{
 			{StepID: 1, ParentStepID: 3, Component: "Нормализация", Attempt: 1, Model: "test", Result: errStructuredModelReply.Error(), HTTPStatus: 200, HasPayload: true},
 			{StepID: 2, ParentStepID: 3, Component: "Нормализация", Attempt: 2, Model: "test", Result: errStructuredModelReply.Error(), HTTPStatus: 200, HasPayload: true},
 			{StepID: 3, Component: "booking-extraction", Reason: "service_output_invalid", Result: "error", Detail: "service_parameters_checked · model_output_structure_invalid"},
 			{StepID: 4, Component: "orchestrator-route", Reason: "ask_service", Result: "ok", Detail: draftFailureActionsRuleID + ".service_output_invalid = ask_service"},
 		},
-		Payloads: []pilotPayload{
+		Payloads: []botPayload{
 			{Event: 0, FormatIssue: "Текст перед JSON", ExpectedFields: "ServiceID", SchemaMode: "json_object · проверка в Go"},
 			{Event: 1, FormatIssue: "Лишние поля", ExpectedFields: "ServiceID", UnexpectedFields: "BranchID, Date, <untrusted>", SchemaMode: "json_schema · строгая схема провайдера"},
 		},
@@ -143,7 +144,7 @@ func TestDebugFindingsRecoveryAndHandoff(t *testing.T) {
 	if err != nil || strings.Contains(string(saved), "untrusted") || strings.Contains(string(saved), "ExpectedFields") || strings.Contains(string(saved), "FormatIssue") {
 		t.Fatal("diagnostics leaked to the permanent journal")
 	}
-	var history pilotTurn
+	var history botTurn
 	if err = json.Unmarshal(saved, &history); err != nil {
 		t.Fatal(err)
 	}
@@ -152,19 +153,20 @@ func TestDebugFindingsRecoveryAndHandoff(t *testing.T) {
 		data   any
 		inline bool
 	}{
-		{"pilot.html", pilotPage{ID: "demo", Turns: []pilotTurn{history}}, false},
+		{"bot.html", botPage{ID: "demo", Turns: []botTurn{history}}, false},
 		{"dialog-preview", struct {
 			Error string
-			Turn  pilotTurn
-			Debug bool
-		}{"", turn, true}, true},
+			Turn  botTurn
+			Debug   bool
+			Through int64
+		}{"", turn, true, 1}, true},
 	} {
 		w := httptest.NewRecorder()
 		if err := panelTemplates.ExecuteTemplate(w, tc.name, tc.data); err != nil {
 			t.Fatal(err)
 		}
 		body := w.Body.String()
-		for _, text := range []string{"Как обработана ошибка", "Уточнить услугу", "service_output_invalid = ask_service", "data-trace-diagnosis=\"1\"", "data-trace-jump=\"2\""} {
+		for _, text := range []string{"Как обработана ошибка", "Уточнить услугу", "service_output_invalid = ask_service", "data-trace-diagnosis=\"1\"", "data-trace-select=\"2\""} {
 			if !strings.Contains(body, text) {
 				t.Fatalf("missing %s in %s", text, tc.name)
 			}
@@ -176,8 +178,8 @@ func TestDebugFindingsRecoveryAndHandoff(t *testing.T) {
 	// The same failure in an older deployment may have selected handoff.
 	history.Events[3].Reason = "handoff"
 	history.Events[3].Detail = draftFailureActionsRuleID + ".normalization_unavailable = handoff"
-	history.Events = append(history.Events, pilotEvent{Component: "handoff", Result: "requested", Reason: "normalization_unavailable"})
-	history.State.Handoff = &pilotHandoff{Reason: "normalization_unavailable"}
+	history.Events = append(history.Events, botEvent{Component: "handoff", Result: "requested", Reason: "normalization_unavailable"})
+	history.State.Handoff = &botHandoff{Reason: "normalization_unavailable"}
 	findings = history.DebugFindings(history.DebugRows())
 	if len(findings) != 1 || findings[0].Heading != "Причина передачи оператору" || findings[0].Action != "Передать оператору" || !strings.Contains(findings[0].Rule, "normalization_unavailable") {
 		t.Fatalf("historical rule lost: %+v", findings)
@@ -185,7 +187,7 @@ func TestDebugFindingsRecoveryAndHandoff(t *testing.T) {
 }
 
 func TestDebugFindingsSeparateSuccessfulRetryFromBusinessHandoff(t *testing.T) {
-	turn := pilotTurn{State: pilotState{Handoff: &pilotHandoff{Reason: "intent_complaint_postservice"}}, Events: []pilotEvent{
+	turn := botTurn{State: botState{Handoff: &botHandoff{Reason: "intent_complaint_postservice"}}, Events: []botEvent{
 		{StepID: 1, ParentStepID: 3, Component: "Router", Attempt: 1, Result: errStructuredModelReply.Error()},
 		{StepID: 2, ParentStepID: 3, Component: "Router", Attempt: 2, Result: "ok"},
 		{StepID: 3, Component: "router", Reason: "intent_complaint_postservice", Result: "ok"},

@@ -3,20 +3,20 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Тестовый диалог</title><link rel="stylesheet" href="/assets/panel.css"><script defer src="/assets/trace.js"></script></head>
 <body>
 <main class="integration-settings">
-<nav><a href="/settings">Настройки</a> · <a href="/pilot">Новый диалог</a></nav>
+<nav><a href="/settings">Настройки</a> · <a href="/bot">Новый диалог</a></nav>
 <h1>Тестовый диалог</h1>
 {{$id := .ID}}
 {{range .Turns}}
 <article class="integration-form">
-<header class="pilot-turn-header">
+<header class="bot-turn-header">
   <p>Ход {{.State.Version}}</p>
   <button type="button" class="test-connection" data-journal="journal-{{.TraceID}}" aria-label="Открыть журнал хода" title="Журнал хода">☰</button>
 </header>
 <p><strong>Вы</strong> {{.Message}}</p>
 {{if .State.Handoff}}<p><em>Передаю оператору</em></p>{{else if .NoReply}}<em>Ответ не требуется</em>{{else if .DraftFailed}}<p role="status">Модель не сформировала черновик. Повторите сообщение.</p>{{else}}<p><strong>Бот</strong> {{.Reply}}<br><small style="color:#64748b">{{.TestTime}}</small></p>{{end}}
 <p>Намерение {{.Intent}} · Шаг {{.State.Step}} · Версия {{.State.Version}}</p>
-<dialog class="pilot-journal" id="journal-{{.TraceID}}" aria-labelledby="heading-{{.TraceID}}">
-<header class="pilot-turn-header">
+<dialog class="bot-journal" id="journal-{{.TraceID}}" aria-labelledby="heading-{{.TraceID}}">
+<header class="bot-turn-header">
   <h2 id="heading-{{.TraceID}}">Журнал хода {{.State.Version}}</h2>
   <form method="dialog"><button class="test-connection" type="submit">Закрыть</button></form>
 </header>
@@ -24,7 +24,7 @@
 </dialog>
 </article>
 {{end}}
-<form class="integration-form" method="post" action="/pilot">
+<form class="integration-form" method="post" action="/bot">
 <input type="hidden" name="id" value="{{.ID}}">
 <input type="hidden" name="request" value="{{.RequestID}}">
 <input type="hidden" name="version" value="{{.Version}}">

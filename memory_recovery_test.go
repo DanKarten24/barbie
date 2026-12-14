@@ -27,14 +27,14 @@ func TestMemoryRecoveryScheduleOnly(t *testing.T) {
 		Previous: conversationFacts{"Service": {Value: "сложное окрашивание"}, "Wishes": {Value: "без смывки"}, "Schedule": {Value: "после 17:00"}},
 		New: []memoryLine{{"42", "client", "В сб есть время ? Можно на утро тогда", time.Now()}},
 	}
-	turn := pilotTurn{}
-	ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: &turn, debug: true})
+	turn := botTurn{}
+	ctx := context.WithValue(context.Background(), botTraceContextKey{}, &botTrace{turn: &turn, debug: true})
 	patch, _, err := m.remember(ctx, input)
 	if err != nil || calls != 1 || len(turn.Events) != 1 || !strings.Contains(turn.Events[0].Detail, "JSON") {
 		t.Fatalf("recovery: calls=%d error=%v events=%v", calls, err, turn.Events)
 	}
 	facts, err := applyMemoryPatch(input, patch)
-	var d pilotDecision
+	var d botDecision
 	memoryDefaults(context.WithValue(ctx, memoryFactsKey{}, facts), &d)
 	if err != nil || d.RequestedService != "сложное окрашивание" || d.Wishes != "без смывки" || facts["Schedule"].Value != "суббота 2026-12-19, утро" {
 		t.Fatalf("unexpected memory %v, %v", facts, err)
@@ -45,7 +45,7 @@ func TestMemoryRecoveryRejectsAmbiguousReply(t *testing.T) {
 	obj := `{"Reset":false,"Set":[],"Clear":[]}`
 	for _, text := range []string{obj + "\n" + obj, "[\n" + obj + "]", "comment\n" + obj + " tail", "comment\n{", "comment\n" + `{"Reset":true,"Set":[],"Clear":[],"Extra":1}`} {
 		var patch memoryPatch
-		if makePilotContract(&patch).decode(modelReplyObject(text), &patch) == nil {
+		if makeBotContract(&patch).decode(modelReplyObject(text), &patch) == nil {
 			t.Fatal("accepted ambiguous or invalid reply")
 		}
 	}
@@ -63,7 +63,7 @@ func TestMemoryRecoveryBackgroundOnly(t *testing.T) {
 	ctx := context.WithValue(context.Background(), priorMemoryKey{}, conversationFacts{"Service": {Value: "стрижка"}})
 	m := polzaModel{client: srv.Client(), endpoint: srv.URL}
 	var reply struct{ Text string }
-	var d pilotDecision
+	var d botDecision
 	memoryDefaults(ctx, &d)
 	if _, err := m.complete(ctx, "Router", "test", "test", struct{}{}, &reply); err != nil || d.RequestedService != "" {
 		t.Fatalf("unsafe fallback or failed request: %v", err)

@@ -70,7 +70,7 @@
       </section>
       <form class="integration-form" id="debug" method="post" action="/settings/debug">
         <h2>Диагностика бота</h2>
-        <button class="debug-switch" type="submit" role="switch" aria-checked="{{.PilotDebug}}" name="enabled" value="{{if .PilotDebug}}0{{else}}1{{end}}">
+        <button class="debug-switch" type="submit" role="switch" aria-checked="{{.BotDebug}}" name="enabled" value="{{if .BotDebug}}0{{else}}1{{end}}">
           <span class="debug-switch-track" aria-hidden="true"></span>
           <span>Debug</span>
         </button>
@@ -271,8 +271,8 @@
   </article>
   {{end}}
   {{if and .Debug .Turn.TraceID}}
-  <dialog id="preview-debug" class="pilot-journal" aria-labelledby="preview-debug-title">
-    <header class="pilot-turn-header">
+  <dialog id="preview-debug" class="bot-journal" aria-labelledby="preview-debug-title">
+    <header class="bot-turn-header">
       <h2 id="preview-debug-title">Debug</h2>
       <form method="dialog"><button class="test-connection" aria-label="Закрыть" type="submit">×</button></form>
     </header>

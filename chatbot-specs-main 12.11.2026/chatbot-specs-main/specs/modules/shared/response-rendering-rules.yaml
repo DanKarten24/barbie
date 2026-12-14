@@ -94,7 +94,7 @@ prompt_behavior:
   - Return client-facing material only as validated payload, not as final message.
   - &compact Keep payload compact and operator-like before Conversation UX rendering.
   - For consultation media handoff, acceptable payload meaning is: photo will be passed to administrator or master for accurate guidance.
-pilot_prompt_bindings:
+bot_prompt_bindings:
   stages: [ux]
   order: 10
   rules: [*hide_internal, *compact]

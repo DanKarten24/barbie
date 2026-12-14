@@ -16,7 +16,7 @@ func TestPromptBindingsReachOnlyTargetStage(t *testing.T) {
 	sources := maps.Clone(previous.Sources)
 	const path = "specs/modules/shared/response-rendering-rules.yaml"
 	sources[path] = strings.Replace(sources[path], "Keep payload compact", "Custom formatting rule", 1)
-	sources["specs/modules/shared/extra.yaml"] = "id: extra\npilot_prompt_bindings: {stages: [ux], order: 20, rules: [Custom closing rule]}"
+	sources["specs/modules/shared/extra.yaml"] = "id: extra\nbot_prompt_bindings: {stages: [ux], order: 20, rules: [Custom closing rule]}"
 	bundle, err := compileSpecBundle(specBundle{Sources: sources})
 	if err != nil {
 		t.Fatal(err)
@@ -40,8 +40,8 @@ func TestPromptBindingsReachOnlyTargetStage(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": `{"Text":"Какое время?"}`}, "finish_reason": "stop"}}})
 	}))
 	defer server.Close()
-	model := polzaModel{config: pilotModelConfig{UX: "text/ux"}, token: "test-key", endpoint: server.URL, client: server.Client()}
-	if _, _, err := model.Draft(context.Background(), pilotDraftInput{Action: "ask_cancel_choice"}); err != nil {
+	model := polzaModel{config: botModelConfig{UX: "text/ux"}, token: "test-key", endpoint: server.URL, client: server.Client()}
+	if _, _, err := model.Draft(context.Background(), botDraftInput{Action: "ask_cancel_choice"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -49,7 +49,7 @@ func TestPromptBindingsReachOnlyTargetStage(t *testing.T) {
 func TestPromptBindingsRejectInvalidStageAndFields(t *testing.T) {
 	for _, binding := range []string{"stages: [unknown]", "stages: [ux, ux]", "stages: [ux], typo: true"} {
 		sources := maps.Clone(activeSpecBundle.Sources)
-		sources["extra.yaml"] = "id: extra\npilot_prompt_bindings: {" + binding + ", order: 10, rules: [rule]}"
+		sources["extra.yaml"] = "id: extra\nbot_prompt_bindings: {" + binding + ", order: 10, rules: [rule]}"
 		if err := compilePromptBindings(&specBundle{Sources: sources}); err == nil {
 			t.Fatalf("accepted %s", binding)
 		}

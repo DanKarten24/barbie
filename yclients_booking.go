@@ -50,12 +50,12 @@ func (b yclientsBooking) request(ctx context.Context, operation, path string, q 
 			fields = append(fields, "requires_user_token", privileged, "result_count", total)
 		}
 		slog.InfoContext(ctx, "yclients read", fields...)
-		if journal, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace); journal != nil {
+		if journal, _ := ctx.Value(botTraceContextKey{}).(*botTrace); journal != nil {
 			result := "ok"
 			if err != nil {
 				result = err.Error()
 			}
-			journal.append(pilotEvent{
+			journal.append(botEvent{
 				Component: "YCLIENTS", Reason: operation, Result: result, HTTPStatus: status, LogID: rateLimitLogID,
 				DurationMS: time.Since(started).Milliseconds(),
 			}, "", "")
@@ -108,10 +108,10 @@ func (b yclientsBooking) request(ctx context.Context, operation, path string, q 
 	req.Header.Set("Authorization", auth)
 	trace, _ := ctx.Value(bookingTraceKey{}).(string)
 	if trace == "" {
-		trace = pilotID()
+		trace = botID()
 	}
 	report := yclientsAttemptReporter(b.store.db, b.tenantID, trace, operation)
-	res, err := retryYClients(b.http, req, func(event pilotEvent) { rateLimitLogID = report(event) })
+	res, err := retryYClients(b.http, req, func(event botEvent) { rateLimitLogID = report(event) })
 	if err != nil {
 		var timeout net.Error
 		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
@@ -500,8 +500,8 @@ func (b yclientsBooking) appointments(ctx context.Context, q BookingClientQuery,
 	if err != nil {
 		return nil, err
 	}
-	if journal, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace); journal != nil && journal.debug {
-		journal.turn.Events = append(journal.turn.Events, pilotEvent{Component: "client-identification", Result: "ok", Reason: "Поиск клиента в YCLIENTS"})
+	if journal, _ := ctx.Value(botTraceContextKey{}).(*botTrace); journal != nil && journal.debug {
+		journal.turn.Events = append(journal.turn.Events, botEvent{Component: "client-identification", Result: "ok", Reason: "Поиск клиента в YCLIENTS"})
 		journal.outcome()
 		journal.data(map[string]int64{"Филиал": branch.ID}, map[string]int{"Точных совпадений": len(clients)})
 	}
@@ -563,8 +563,8 @@ func (b yclientsBooking) appointments(ctx context.Context, q BookingClientQuery,
 	return nil, bookingError(BookingUnavailable)
 }
 
-func yclientsAttemptReporter(db *sql.DB, tenant int64, trace, operation string) func(pilotEvent) int64 {
-	return func(event pilotEvent) int64 {
+func yclientsAttemptReporter(db *sql.DB, tenant int64, trace, operation string) func(botEvent) int64 {
+	return func(event botEvent) int64 {
 		if db == nil {
 			return 0
 		}
@@ -581,7 +581,7 @@ func yclientsAttemptReporter(db *sql.DB, tenant int64, trace, operation string) 
 
 // The callers use GET or the read-only client search POST. Recreate its body
 // for every attempt and return the final response for normal validation.
-func retryYClients(client *http.Client, req *http.Request, report func(pilotEvent)) (*http.Response, error) {
+func retryYClients(client *http.Client, req *http.Request, report func(botEvent)) (*http.Response, error) {
 	ctx := req.Context()
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -597,7 +597,7 @@ func retryYClients(client *http.Client, req *http.Request, report func(pilotEven
 		}
 		started := time.Now()
 		res, err := client.Do(current)
-		event := pilotEvent{Component: "YCLIENTS", Attempt: attempt, DurationMS: time.Since(started).Milliseconds(), Result: "ok"}
+		event := botEvent{Component: "YCLIENTS", Attempt: attempt, DurationMS: time.Since(started).Milliseconds(), Result: "ok"}
 		retry := err != nil
 		if err != nil {
 			event.Result = safeCause(err)

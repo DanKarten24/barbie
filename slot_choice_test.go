@@ -8,7 +8,7 @@ import (
 )
 
 type openSlotCatalog struct {
-	pilotFixture
+	botFixture
 	onePerDay bool
 }
 
@@ -17,7 +17,7 @@ func (c openSlotCatalog) GetBranches(context.Context) ([]BookingBranch, error) {
 }
 
 func (c openSlotCatalog) SearchAvailableSlots(ctx context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
-	slots, err := c.pilotFixture.SearchAvailableSlots(ctx, q)
+	slots, err := c.botFixture.SearchAvailableSlots(ctx, q)
 	if c.onePerDay && len(slots) > 1 {
 		slots = slots[:1]
 	}
@@ -28,8 +28,8 @@ func TestOpenSlotChoice(t *testing.T) {
 	now := time.Date(2026, 12, 14, 19, 0, 0, 0, time.UTC)
 	for _, sparse := range []bool{false, true} {
 		catalog := openSlotCatalog{onePerDay: sparse}
-		model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", BranchIDs: []int64{1}, ServiceID: 1, DateNeedsClarification: true}}
-		offer := pilotRun(context.Background(), catalog, model, pilotState{}, "Скажите пожалуйста какие мастера у вас есть и их свободные окошки", pilotID(), now, true)
+		model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchIDs: []int64{1}, ServiceID: 1, DateNeedsClarification: true}}
+		offer := botRun(context.Background(), catalog, model, botState{}, "Скажите пожалуйста какие мастера у вас есть и их свободные окошки", botID(), now, true)
 		if len(offer.State.Options) != 2 || strings.Contains(offer.Reply, "Barbie") || !strings.Contains(offer.Reply, "Гоголя 33 · 15 декабря · 18:30") || strings.Contains(offer.Reply, "16 декабря") != sparse {
 			t.Fatalf("sparse=%v reply=%q step=%s options=%v", sparse, offer.Reply, offer.State.Step, offer.State.Options)
 		}
@@ -57,7 +57,7 @@ func TestOfferTimeSpread(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := selectFlexibleOfferSlots(tc.slots, 2, activeSpecBundle.flexibleRanking)
-			if len(got) != 2 || !samePilotSlot(got[0], first) || !samePilotSlot(got[1], tc.want) {
+			if len(got) != 2 || !sameBotSlot(got[0], first) || !sameBotSlot(got[1], tc.want) {
 				t.Fatal(got)
 			}
 			var matches []alternativeMatch
@@ -65,13 +65,13 @@ func TestOfferTimeSpread(t *testing.T) {
 				matches = append(matches, alternativeMatch{Slot: s, Variant: 1})
 			}
 			got = rankAlternativeMatches(matches, "balanced", 2)
-			if len(got) != 2 || !samePilotSlot(got[0], first) || !samePilotSlot(got[1], tc.want) {
+			if len(got) != 2 || !sameBotSlot(got[0], first) || !sameBotSlot(got[1], tc.want) {
 				t.Fatal(got)
 			}
 		})
 	}
 	preferred := []alternativeMatch{{Slot: first, Score: 1}, {Slot: close, Score: 1}, {Slot: afternoon}}
-	if got := rankAlternativeMatches(preferred, "balanced", 2); len(got) != 2 || !samePilotSlot(got[1], close) {
+	if got := rankAlternativeMatches(preferred, "balanced", 2); len(got) != 2 || !sameBotSlot(got[1], close) {
 		t.Fatal("lost preferred master", got)
 	}
 }
@@ -96,13 +96,13 @@ func (variedMasterCatalog) SearchAvailableSlots(_ context.Context, q BookingSlot
 }
 
 type variedMasterModel struct {
-	scriptedPilotModel
+	scriptedBotModel
 	master int64
 }
 
-func (m variedMasterModel) Extract(ctx context.Context, instruction string, in pilotModelInput) (pilotDecision, pilotUsage, error) {
-	d, usage, err := m.scriptedPilotModel.Extract(ctx, instruction, in)
-	if instruction == pilotTimingInstruction {
+func (m variedMasterModel) Extract(ctx context.Context, instruction string, in botModelInput) (botDecision, botUsage, error) {
+	d, usage, err := m.scriptedBotModel.Extract(ctx, instruction, in)
+	if instruction == botTimingInstruction {
 		d.MasterID = m.master
 	}
 	return d, usage, err
@@ -113,8 +113,8 @@ func TestOfferMasterChoice(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 14, 19, 0, 0, 0, time.UTC)
 	for _, master := range []int64{0, 1} {
-		model := variedMasterModel{scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", BranchIDs: []int64{1}, ServiceID: 1, Date: "2026-12-15"}}, master}
-		turn := pilotRun(ctx, catalog, model, pilotState{}, "Окна на маникюр 15 декабря", pilotID(), now, true)
+		model := variedMasterModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchIDs: []int64{1}, ServiceID: 1, Date: "2026-12-15"}}, master}
+		turn := botRun(ctx, catalog, model, botState{}, "Окна на маникюр 15 декабря", botID(), now, true)
 		options := turn.State.Options
 		if len(options) != 2 || options[1].MasterID != 1 || options[0].MasterID != 2-master {
 			t.Fatalf("master=%d choices=%v reply=%s", master, options, turn.Reply)
@@ -168,7 +168,7 @@ func TestOpenSlotRanking(t *testing.T) {
 			t.Fatal(got)
 		}
 		for i := range got {
-			if !samePilotSlot(got[i], tc.want[i]) {
+			if !sameBotSlot(got[i], tc.want[i]) {
 				t.Fatal(got)
 			}
 		}
@@ -177,14 +177,14 @@ func TestOpenSlotRanking(t *testing.T) {
 
 func TestOpenSlotDateConstraints(t *testing.T) {
 	for _, msg := range []string{"На 20 декабря есть окна?", "Есть окошки в сб?", "Хочу записаться", "Свободные окна на выходных?"} {
-		d := pilotDecision{}
-		normalizeAvailability(pilotModelInput{Message: msg}, &d)
+		d := botDecision{}
+		normalizeAvailability(botModelInput{Message: msg}, &d)
 		if d.Nearest {
 			t.Fatal(msg)
 		}
 	}
-	d := pilotDecision{Nearest: true, Date: "2026-12-20"}
-	normalizeAvailability(pilotModelInput{Message: "окна на 20 декабря"}, &d)
+	d := botDecision{Nearest: true, Date: "2026-12-20"}
+	normalizeAvailability(botModelInput{Message: "окна на 20 декабря"}, &d)
 	if d.Nearest || d.Date != "2026-12-20" {
 		t.Fatal(d)
 	}

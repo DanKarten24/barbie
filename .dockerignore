@@ -25,14 +25,14 @@
 !booking.go
 !booking_cli.go
 !yclients_booking.go
-!pilot_panel.go
-!pilot_bot.go
+!bot_panel.go
+!bot_booking.go
 !diagnostics.go
-!pilot_llm.go
-!pilot_contract.go
-!pilot_service.go
-!pilot_debug.go
-!pilot_trace.go
+!bot_llm.go
+!bot_contract.go
+!bot_service.go
+!bot_debug.go
+!bot_trace.go
 !web/icons/
 !web/icons/*.svg
 !alerts.go
@@ -43,8 +43,8 @@
 !booking_context.go
 
 !booking_alternatives.go
-!pilot_policy.go
-!pilot_search.go
+!bot_policy.go
+!bot_search.go
 !slot_choice.go
 !dialog_identity.go
 !conversation_memory.go

@@ -12,14 +12,14 @@ import (
 	"unicode/utf8"
 )
 
-const pilotSpecsVersion = "snapshot-12.11.2026/router-1.7.0/booking-1.10.0"
+const botSpecsVersion = "snapshot-12.11.2026/router-1.7.0/booking-1.10.0"
 
-type pilotState struct {
+type botState struct {
 	Participants []BookingParticipant `json:",omitempty"`
 	Intents []string `json:",omitempty"`
 	Alternatives []BookingAlternative `json:",omitempty"`
 	bookingPreferences
-	PreviewBase *pilotState `json:",omitempty"`
+	PreviewBase *botState `json:",omitempty"`
 	PreviewSource string `json:",omitempty"`
 	PreviewReplyHash string `json:",omitempty"`
 	Version          int64
@@ -28,7 +28,7 @@ type pilotState struct {
 	Intent           string
 	Step             string
 	BranchChoices    []int64              `json:",omitempty"`
-	FlexibleBooking  []pilotBranchBooking `json:",omitempty"`
+	FlexibleBooking  []botBranchBooking `json:",omitempty"`
 	Nearest          bool                 `json:",omitempty"`
 	Branch           BookingBranch
 	CancelQuestionSource string `json:",omitempty"`
@@ -50,28 +50,28 @@ type pilotState struct {
 	ExpectedAnswerFor string `json:",omitempty"`
 
 	Paused           []string
-	Handoff          *pilotHandoff
+	Handoff          *botHandoff
 }
 
-type pilotHandoff struct {
+type botHandoff struct {
 	Reason  string
 	Summary string
 	Pending []string
 	Severity string `json:",omitempty"`
 }
 
-type pilotBranchInformation struct {
+type botBranchInformation struct {
 	AllBranches bool
 	AddressRequested bool
 	HoursRequested bool
 	SpecialScheduleOrAccessIssue bool
 }
 
-type pilotAttachmentContextKey struct{}
-type pilotPhoneContextKey struct{}
-type pilotCancelPhoneContextKey struct{}
+type botAttachmentContextKey struct{}
+type botPhoneContextKey struct{}
+type botCancelPhoneContextKey struct{}
 
-type pilotAppointmentRequest struct {
+type botAppointmentRequest struct {
 	ServiceFilter string
 	ServiceGroupFilter string
 	MasterFilter string
@@ -82,16 +82,16 @@ type pilotAppointmentRequest struct {
 	Fact string
 }
 
-type pilotConsultation struct {
+type botConsultation struct {
 	PriceRequested, DurationRequested, RequiresHuman bool
 }
 
-type pilotComplaint struct {
+type botComplaint struct {
 	Severity string
 	MissingVisitContext bool
 }
 
-type pilotDecision struct {
+type botDecision struct {
 	Participants []BookingParticipant
 	Alternatives []BookingAlternative
 	ClearAlternatives bool
@@ -102,10 +102,10 @@ type pilotDecision struct {
 	ClearTime, ClearWishes bool
 	RequestedMaster, MasterLevel, Wishes string
 	GeneralWelcomeQuestion bool
-	AppointmentRequest pilotAppointmentRequest
-	Complaint pilotComplaint
-	Consultation pilotConsultation
-	BranchInformation pilotBranchInformation
+	AppointmentRequest botAppointmentRequest
+	Complaint botComplaint
+	Consultation botConsultation
+	BranchInformation botBranchInformation
 	Intent                 string
 	Secondary              []string
 	BranchIDs              []int64
@@ -128,23 +128,23 @@ type pilotDecision struct {
 	Alternative            bool
 }
 
-type pilotModelInput struct {
+type botModelInput struct {
 	MasterOnly bool
 	Message  string
 	Now      time.Time
-	State    pilotState
+	State    botState
 	Branches []BookingBranch
 	Services []BookingService
 	Masters  []BookingMaster
 }
 
-type pilotUsage struct {
+type botUsage struct {
 	InputTokens  int
 	OutputTokens int
 	Cost         *float64
 }
 
-func (usage *pilotUsage) add(other pilotUsage) {
+func (usage *botUsage) add(other botUsage) {
 	usage.InputTokens += other.InputTokens
 	usage.OutputTokens += other.OutputTokens
 	if other.Cost != nil {
@@ -155,13 +155,13 @@ func (usage *pilotUsage) add(other pilotUsage) {
 	}
 }
 
-type pilotModel interface {
-	Route(context.Context, string, pilotModelInput) (pilotDecision, pilotUsage, error)
-	Extract(context.Context, string, pilotModelInput) (pilotDecision, pilotUsage, error)
-	Draft(context.Context, pilotDraftInput) (string, pilotUsage, error)
+type botModel interface {
+	Route(context.Context, string, botModelInput) (botDecision, botUsage, error)
+	Extract(context.Context, string, botModelInput) (botDecision, botUsage, error)
+	Draft(context.Context, botDraftInput) (string, botUsage, error)
 }
 
-type pilotDraftInput struct {
+type botDraftInput struct {
 	bookingPreferences
 	Message                 string
 	Action                  string
@@ -176,24 +176,24 @@ type pilotDraftInput struct {
 	PreviousSlotUnavailable bool
 }
 
-const pilotRouterInstruction = "router"
-const pilotBranchInformationInstruction = "branch_information"
-const pilotServiceInformationInstruction = "service_information"
-const pilotComplaintInstruction = "complaint_triage"
-const pilotAppointmentInstruction = "appointment_information"
-const pilotPromoInstruction = "promo_information"
+const botRouterInstruction = "router"
+const botBranchInformationInstruction = "branch_information"
+const botServiceInformationInstruction = "service_information"
+const botComplaintInstruction = "complaint_triage"
+const botAppointmentInstruction = "appointment_information"
+const botPromoInstruction = "promo_information"
 
-const pilotBranchInstruction = "branch"
-const pilotServiceInstruction = "service"
-const pilotTimingInstruction = "timing"
+const botBranchInstruction = "branch"
+const botServiceInstruction = "service"
+const botTimingInstruction = "timing"
 
 
 
-func pilotAllowedIntents() []string {
+func botAllowedIntents() []string {
 	return activeSpecBundle.intents
 }
 
-type pilotEvent struct {
+type botEvent struct {
 	StepID int `json:",omitempty"`
 	ParentStepID int `json:",omitempty"`
 	HasChanges bool `json:",omitempty"`
@@ -210,23 +210,23 @@ type pilotEvent struct {
 	Model      string      `json:",omitempty"`
 	HTTPStatus int         `json:",omitempty"`
 	HasPayload bool        `json:",omitempty"`
-	Tokens     *pilotUsage `json:",omitempty"`
+	Tokens     *botUsage `json:",omitempty"`
 }
 
-type pilotTurn struct {
+type botTurn struct {
 	TraceID     string
 	Message     string
 	Reply       string
 	DraftFailed bool
 	CreatedAt   time.Time
 	Intent      string
-	State       pilotState
-	Events      []pilotEvent
-	Usage       pilotUsage
-	Payloads    []pilotPayload `json:"-"`
+	State       botState
+	Events      []botEvent
+	Usage       botUsage
+	Payloads    []botPayload `json:"-"`
 }
 
-var pilotDraftClock = regexp.MustCompile(`\b(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\b`)
+var botDraftClock = regexp.MustCompile(`\b(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\b`)
 
 func catalogPriceText(service BookingService) string {
 	if service.PriceMin == nil || service.PriceMax == nil {
@@ -241,7 +241,7 @@ func catalogPriceText(service BookingService) string {
 func draftValidationFailure(reply string, times []string, err error) string {
 	switch {
 	case err != nil:
-		return pilotModelFailureCode(err)
+		return botModelFailureCode(err)
 	case reply == "":
 		return "draft_empty"
 	case !utf8.ValidString(reply):
@@ -255,7 +255,7 @@ func draftValidationFailure(reply string, times []string, err error) string {
 }
 
 func draftTimesMatch(reply string, times []string) bool {
-	found := pilotDraftClock.FindAllString(reply, -1)
+	found := botDraftClock.FindAllString(reply, -1)
 	for _, clock := range found {
 		if !slices.Contains(times, clock) {
 			return false
@@ -269,12 +269,12 @@ func draftTimesMatch(reply string, times []string) bool {
 	return true
 }
 
-func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, previous pilotState, message, trace string, now time.Time, detailed bool) (turn pilotTurn) {
+func botRun(ctx context.Context, booking BookingCatalog, model botModel, previous botState, message, trace string, now time.Time, detailed bool) (turn botTurn) {
 	original := previous
 	started := time.Now()
-	turn = pilotTurn{TraceID: trace, Message: message, State: previous, CreatedAt: now}
-	traceLog := &pilotTrace{turn: &turn, debug: detailed}
-	ctx = context.WithValue(ctx, pilotTraceContextKey{}, traceLog)
+	turn = botTurn{TraceID: trace, Message: message, State: previous, CreatedAt: now}
+	traceLog := &botTrace{turn: &turn, debug: detailed}
+	ctx = context.WithValue(ctx, botTraceContextKey{}, traceLog)
 	state := &turn.State
 	if detailed {
 		traceLog.last = traceParameters(previous)
@@ -285,9 +285,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 	}()
 	state.Version++
-	state.SpecsVersion, state.Mode = pilotSpecsVersion, "draft_only"
-	addEvent := func(component, result, reason string, started time.Time) *pilotEvent {
-		turn.Events = append(turn.Events, pilotEvent{Component: component, DurationMS: time.Since(started).Milliseconds(), Result: result, Reason: reason})
+	state.SpecsVersion, state.Mode = botSpecsVersion, "draft_only"
+	addEvent := func(component, result, reason string, started time.Time) *botEvent {
+		turn.Events = append(turn.Events, botEvent{Component: component, DurationMS: time.Since(started).Milliseconds(), Result: result, Reason: reason})
 		return traceLog.outcome()
 	}
 	if bundle := activeSpecBundle; bundle != nil {
@@ -298,7 +298,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		addEvent("orchestrator-dispatch", "ok", action, time.Now()).Why = why
 		if !strings.HasPrefix(action, "Определяю") { traceLog.purpose = why }
 	}
-	draft := pilotDraftInput{Message: modelText(message)}
+	var in botModelInput
+	draft := botDraftInput{Message: modelText(message)}
 	var serviceQuestion string
 	var recoveryPrompt string
 	failureAction := func(reason string) string {
@@ -314,12 +315,33 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if state.Handoff != nil || turn.Reply != "" || turn.NoReply() || ctx.Err() != nil {
 			return
 		}
+		if draft.Action == "ask_branch" {
+			var addresses []string
+			for _, branch := range in.Branches {
+				address := shortBranchName(branch.Name)
+				if branch.Address != "" && !strings.ContainsAny(address, "0123456789") {
+					address = strings.TrimSpace(branch.Address)
+				}
+				if address != "" && !slices.Contains(addresses, address) {
+					addresses = append(addresses, address)
+				}
+			}
+			if len(addresses) > 1 {
+				turn.Reply = strings.ReplaceAll(botPrompt("ask_branch_addresses"), "{addresses}", strings.Join(addresses, ", "))
+				event := addEvent("conversation-ux", "ok", draft.Action, time.Now())
+				event.Detail = uxSpecPath + " · ask_branch_addresses"
+				if detailed {
+					traceLog.data(addresses, turn.Reply)
+				}
+				return
+			}
+		}
 		// Once the output contract has failed, asking the same provider to
 		// generate a recovery question could lose the validated state again.
 		if recoveryPrompt != "" {
-			turn.Reply = pilotPrompt(recoveryPrompt)
+			turn.Reply = botPrompt(recoveryPrompt)
 			event := addEvent("conversation-ux", "ok", draft.Action, time.Now())
-			event.Detail = "transitions.pilot_prompts." + recoveryPrompt
+			event.Detail = "transitions.bot_prompts." + recoveryPrompt
 			if detailed {
 				traceLog.data(traceParameters(*state), turn.Reply)
 			}
@@ -328,7 +350,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if draft.Action == "ask_service" && serviceQuestion != "" {
 			turn.Reply = serviceQuestion
 			event := addEvent("conversation-ux", "ok", draft.Action, time.Now())
-			event.Detail = servicePolicyPath + " · pilot_base_services.question"
+			event.Detail = servicePolicyPath + " · bot_base_services.question"
 			if detailed {
 				traceLog.data(state.RequestedService, turn.Reply)
 			}
@@ -365,7 +387,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 					prompt = "clarify_visit_services"
 				}
 				state.clearOffer()
-				turn.Reply = pilotPrompt(prompt)
+				turn.Reply = botPrompt(prompt)
 				addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = prompt
 				if detailed {
 					traceLog.data(draft.Action, turn.Reply)
@@ -376,7 +398,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			if failureAction("draft_invalid_or_unavailable") == "restore_state" {
 				version := state.Version
 				*state = original
-				state.Version, state.SpecsVersion = version, pilotSpecsVersion
+				state.Version, state.SpecsVersion = version, botSpecsVersion
 			}
 			return
 		}
@@ -388,7 +410,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}()
 	handoff := func(reason string) {
 		dispatch("Запускаю Handoff", debugReasons[reason])
-		state.Handoff = &pilotHandoff{reason, fmt.Sprintf("Сценарий %s, шаг %s, филиал %s, услуга %s, дата %s", state.Intent, state.Step, state.Branch.Name, state.Service.Name, state.Date), slices.Clone(state.Pending), ""}
+		state.Handoff = &botHandoff{reason, fmt.Sprintf("Сценарий %s, шаг %s, филиал %s, услуга %s, дата %s", state.Intent, state.Step, state.Branch.Name, state.Service.Name, state.Date), slices.Clone(state.Pending), ""}
 		state.Step, state.Mode = "handoff", "test_handoff"
 		draft.Action = "test_handoff"
 		addEvent("handoff", "requested", reason, time.Now())
@@ -412,7 +434,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		case "clarify_intent":
 			version := state.Version
 			*state = original
-			state.Version, state.SpecsVersion, state.Mode = version, pilotSpecsVersion, "draft_only"
+			state.Version, state.SpecsVersion, state.Mode = version, botSpecsVersion, "draft_only"
 			state.clearOffer()
 			state.Step, state.Pending = "", nil
 			draft.Action = "clarify_intent"
@@ -426,7 +448,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			return
 		}
 		decision := addEvent("orchestrator", state.Mode, draft.Action, started)
-		decision.Why = pilotActionReasons[draft.Action]
+		decision.Why = botActionReasons[draft.Action]
 		if draft.Action == "no_reply" {
 			version := state.Version
 			*state = original
@@ -453,7 +475,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			}
 		}
 		if draft.Action == "offer_slots" && activeSpecBundle != nil {
-			decision.Detail += fmt.Sprintf(" · %s = %d", slotOfferLimitRuleID, pilotSlotOfferLimit())
+			decision.Detail += fmt.Sprintf(" · %s = %d", slotOfferLimitRuleID, botSlotOfferLimit())
 		}
 		if detailed {
 			if turn.Reply != "" {
@@ -462,7 +484,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 				traceLog.data(traceParameters(*state), draft.Action)
 			}
 			decision.Detail += fmt.Sprintf(" Шаг: %s → %s · версия %d",
-				pilotStepForDebug(previous.Step), pilotStepForDebug(state.Step), state.Version)
+				botStepForDebug(previous.Step), botStepForDebug(state.Step), state.Version)
 		}
 	}()
 	if previous.Handoff != nil {
@@ -507,7 +529,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
 		traceLog.data(map[string]any{"Сообщение": message, "История": history}, traceParameters(previous))
 		contextEvent.Detail = fmt.Sprintf("Шаг: %s · сообщений из истории: %d",
-			pilotStepForDebug(previous.Step), len(history))
+			botStepForDebug(previous.Step), len(history))
 	}
 	dispatch("Вызываю Router", "Определить цель последнего сообщения")
 	decide := func(checkpoint string, facts map[string]bool) string {
@@ -520,8 +542,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		return rule.Action
 	}
-	route := func(in pilotModelInput, instruction, component, stage string) (pilotDecision, error) {
-		if instruction == pilotServiceInstruction && stage == "service_parameters_checked" {
+	route := func(in botModelInput, instruction, component, stage string) (botDecision, error) {
+		if instruction == botServiceInstruction && stage == "service_parameters_checked" {
 			if rule, id, matched := activeSpecBundle.baseServices.resolve(in); matched {
 				reason := "base_service_selected"
 				if id == 0 {
@@ -529,67 +551,67 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 					serviceQuestion = rule.Question
 				}
 				event := addEvent("booking-extraction", "ok", reason, time.Now())
-				event.Detail = servicePolicyPath + " · pilot_base_services · " + rule.ID
+				event.Detail = servicePolicyPath + " · bot_base_services · " + rule.ID
 				event.Why = "Проверить точное название базовой услуги в каталоге выбранного филиала"
 				if detailed {
 					traceLog.data(map[string]any{"Филиал": in.State.Branch.Name, "Запрос": in.State.RequestedService,
 						"Уровень": in.State.MasterLevel, "Искомое название": rule.target(in.State.MasterLevel)},
 						map[string]any{"ServiceID": id, "Нужно уточнение": id == 0})
 				}
-				return pilotDecision{Intent: state.Intent, ServiceID: id, ServiceAmbiguous: id == 0}, nil
+				return botDecision{Intent: state.Intent, ServiceID: id, ServiceAmbiguous: id == 0}, nil
 			}
 		}
 		modelCtx, cancel := context.WithTimeout(ctx, time.Duration(activeSpecBundle.modelLimits.TurnComponentTimeoutSeconds)*time.Second)
 		defer cancel()
 		start := time.Now()
-		var d pilotDecision
-		var usage pilotUsage
+		var d botDecision
+		var usage botUsage
 		var err error
 		if component == "router" {
 			d, usage, err = model.Route(modelCtx, instruction, in)
 		} else {
 			d, usage, err = model.Extract(modelCtx, instruction, in)
 			d.Intent = state.Intent
-			if in.State.Intent == "intent_consultation" || instruction == pilotBranchInformationInstruction || instruction == pilotComplaintInstruction || instruction == pilotAppointmentInstruction {
+			if in.State.Intent == "intent_consultation" || instruction == botBranchInformationInstruction || instruction == botComplaintInstruction || instruction == botAppointmentInstruction {
 				d.Intent = in.State.Intent
 			}
 		}
 		turn.Usage.add(usage)
 		failureCode := ""
 		if err != nil {
-			failureCode = pilotModelFailureCode(err)
+			failureCode = botModelFailureCode(err)
 		}
 		dateSource := ""
-		if err == nil && (instruction == pilotBranchInstruction || instruction == pilotTimingInstruction) {
-			if instruction == pilotBranchInstruction {
+		if err == nil && (instruction == botBranchInstruction || instruction == botTimingInstruction) {
+			if instruction == botBranchInstruction {
 				normalizeAvailability(in, &d)
 			}
-			err = expandPilotMonth(&d)
+			err = expandBotMonth(&d)
 			if err != nil {
 				failureCode = "invalid_calendar_period"
 			}
 			if err == nil && d.DateNeedsClarification && d.Date == "" && d.DateFrom == "" && d.DateTo == "" && !d.Nearest {
-				dateSource = resolvePilotDay(ctx, in, &d, decide)
+				dateSource = resolveBotDay(ctx, in, &d, decide)
 			}
 		}
 		if err == nil {
-			err = pilotValidate(in, d)
+			err = botValidate(in, d)
 			if err != nil {
 				failureCode = err.Error()
 			}
 		}
 		if err != nil {
-			reason := pilotFailureReason(component, stage, failureCode)
+			reason := botFailureReason(component, stage, failureCode)
 			event := addEvent(component, "error", reason, start)
 			event.Detail = stage + " · " + failureCode
 			if detailed {
 				traceLog.data(traceParameters(in.State), map[string]any{"Отклонено": failureCode})
 			}
 			// Complaint triage has its own mandatory escalation policy.
-			if instruction != pilotComplaintInstruction {
+			if instruction != botComplaintInstruction {
 				fail(reason)
 			}
-			return pilotDecision{}, err
+			return botDecision{}, err
 		}
 		if stage == "" {
 			stage = d.Intent
@@ -607,14 +629,14 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		return d, nil
 	}
-	in := pilotModelInput{Message: message, Now: now, State: previous}
-	instruction := pilotPrompt(pilotRouterInstruction)
+	in = botModelInput{Message: message, Now: now, State: previous}
+	instruction := botPrompt(botRouterInstruction)
 	if previous.Step == "cancel_choice" && previous.Intent == "intent_booking_cancel" {
-		instruction += "\n" + pilotPrompt("cancel_reply")
+		instruction += "\n" + botPrompt("cancel_reply")
 	}
 	if bundle := activeSpecBundle; bundle != nil {
 		instruction += "\n" + strings.Join(bundle.outboundContextRules, "\n") + "\n" + bundle.routerExpectedAnswerRule +
-			" " + pilotPrompt("ambiguous_relation")
+			" " + botPrompt("ambiguous_relation")
 		event := addEvent("orchestrator-route", "ok", "router_spec_rule", time.Now())
 		event.Detail = routerExpectedAnswerRuleID + " · " + routerOutboundContextRuleID
 	}
@@ -624,8 +646,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	turn.Intent = d.Intent
 	if d.Intent == "intent_booking_create" && (d.NewBooking || previous.ConfirmedOfferID != "") {
-		previous = pilotState{Version: original.Version}
-		*state = pilotState{Version: state.Version, SpecsVersion: pilotSpecsVersion, Mode: "draft_only"}
+		previous = botState{Version: original.Version}
+		*state = botState{Version: state.Version, SpecsVersion: botSpecsVersion, Mode: "draft_only"}
 		in.State = previous
 		// Shared preferences survive switching tasks. Old offers and confirmations do not.
 		if !useMemory || ctx.Value(memoryFactsKey{}) != nil {
@@ -661,13 +683,13 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	case "read_promo_information":
 		state.Intent, in.State.Intent = d.Intent, d.Intent
 		dispatch("Уточняю вид запроса об акции", "Отличить общие условия Welcome от персонального предложения")
-		query, err := route(in, pilotPromoInstruction, "booking-extraction", "promo_scope_checked")
+		query, err := route(in, botPromoInstruction, "booking-extraction", "promo_scope_checked")
 		if err != nil {
 			return turn
 		}
 		if decide("promo_information", map[string]bool{"general_welcome_question": query.GeneralWelcomeQuestion}) == "explain_general_welcome" {
 			draft.Action = "explain_general_welcome"
-			turn.Reply = pilotPrompt("welcome_explanation")
+			turn.Reply = botPrompt("welcome_explanation")
 		} else {
 			handoff(d.Intent)
 		}
@@ -682,7 +704,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	case "read_appointment_information", "prepare_cancel", "prepare_reschedule":
 		state.Intent, in.State.Intent = d.Intent, d.Intent
 		mutation := action != "read_appointment_information"
-		instruction := pilotAppointmentInstruction
+		instruction := botAppointmentInstruction
 		if mutation {
 			instruction = action
 		}
@@ -722,7 +744,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		}
 		continuation := action == "prepare_cancel" && previous.Step == "cancel_choice" && request.AppointmentRequest.MutationSupported &&
 			(request.Date != "" || request.Time != "")
-		phone, phoneSource := resolvePilotPhone(ctx, continuation)
+		phone, phoneSource := resolveBotPhone(ctx, continuation)
 		automatic := phoneSource == "umnico" || phoneSource == "confirmed"
 		if continuation && len(request.BranchIDs) == 0 {
 			for _, candidate := range branches {
@@ -740,12 +762,12 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		askPhone := func() {
 			state.Step, state.Pending = "appointment_identity", []string{"phone"}
 			draft.Action = "ask_appointment_phone"
-			turn.Reply = pilotPrompt("appointment_phone_question")
+			turn.Reply = botPrompt("appointment_phone_question")
 		}
 		switch decide("appointment_lookup_scope", map[string]bool{
 			"records_adapter_missing": !readable,
 			"lookup_mode_unsupported": (mode != "current" && mode != "last_visit") || !allowedOrdinal ||
-				!pilotHistoryFiltersAllowed(request),
+				!botHistoryFiltersAllowed(request),
 			"requested_fact_unsupported": !slices.Contains([]string{"time", "master", "service", "branch", "general"}, fact) && !(mode == "current" && fact == "list"),
 			"mutation_scope_unsupported": mutation && !request.AppointmentRequest.MutationSupported,
 			"target_date_invalid": action == "prepare_reschedule" &&
@@ -804,7 +826,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 						((request.Date != "" && item.StartAt.In(today.Location()).Format(time.DateOnly) != request.Date) ||
 							(request.Time != "" && item.StartAt.In(today.Location()).Format("15:04") != request.Time))) ||
 					(mode == "last_visit" && (item.Attendance != 1 || !item.StartAt.Before(today) ||
-						!pilotVisitMatchesFilters(item, request.AppointmentRequest)))
+						!botVisitMatchesFilters(item, request.AppointmentRequest)))
 			})
 			if group := request.AppointmentRequest.ServiceGroupFilter; group != "" {
 				catalogStart := time.Now()
@@ -817,7 +839,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 				}
 				addEvent("service-catalog-read", "ok", "branch_catalog", catalogStart)
 				traceCatalog(ctx, branch.ID, services)
-				filtered, resolved, complete := pilotHistoryGroupMatches(items, services, group, request.AppointmentRequest.ServiceFilter)
+				filtered, resolved, complete := botHistoryGroupMatches(items, services, group, request.AppointmentRequest.ServiceFilter)
 				if decide("history_group_scope", map[string]bool{
 					"group_unresolved": !resolved,
 					"category_coverage_incomplete": !complete,
@@ -843,18 +865,18 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			if total > 0 && len(items) == 0 {
 				state.Step, state.Pending = "appointment_choice", []string{"date"}
 				draft.Action = "ask_appointment_choice"
-				turn.Reply = pilotPrompt("appointment_service_missing")
+				turn.Reply = botPrompt("appointment_service_missing")
 				return turn
 			}
 		}
 		if len(items) == 0 && automatic {
 			askPhone()
-			turn.Reply = pilotPrompt("appointment_alternate_phone_question")
+			turn.Reply = botPrompt("appointment_alternate_phone_question")
 			return turn
 		}
 		if mode == "last_visit" {
 			slices.SortFunc(items, func(a, b BookingAppointment) int { return b.StartAt.Compare(a.StartAt) })
-			items = groupPilotVisits(items)
+			items = groupBotVisits(items)
 		} else if !mutation && fact != "list" && request.Date == "" && request.Time == "" && len(items) > 1 {
 			total := len(items)
 			items = nearestAppointments(items)
@@ -862,7 +884,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			event.Detail = fmt.Sprintf("record-disambiguation · будущих записей %d · на ближайшее время %d", total, len(items))
 			traceLog.data(map[string]int{"Найдено": total}, map[string]any{"Ближайшее время": items[0].StartAt, "Совпадений": len(items)})
 		}
-		recordIndex, ambiguous := pilotVisitOrdinal(items, ordinal)
+		recordIndex, ambiguous := botVisitOrdinal(items, ordinal)
 		if recordIndex >= 0 {
 			for _, candidate := range scope {
 				if candidate.ID == items[recordIndex].BranchID {
@@ -880,7 +902,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if mode == "current" && len(items) > 1 && action != "prepare_cancel" {
 			state.Step, state.Pending = "appointment_choice", []string{"date", "branch"}
 			draft.Action = "ask_appointment_choice"
-			turn.Reply = pilotPrompt("appointment_choice_question")
+			turn.Reply = botPrompt("appointment_choice_question")
 			return turn
 		}
 		if mutation {
@@ -934,9 +956,9 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 					return turn
 				}
 				addEvent("slot-search", "ok", "branch_service_master_date_verified", start)
-				valid, rejected := pilotFilterSlots(slots, branch.ID, item.Services[0].ID, item.MasterID,
+				valid, rejected := botFilterSlots(slots, branch.ID, item.Services[0].ID, item.MasterID,
 					[]BookingMaster{{ID: item.MasterID}}, target, "", false, now)
-				traceSlots(ctx, branch.ID, item.Services[0].ID, item.MasterID, target, pilotState{}, slots, valid, rejected)
+				traceSlots(ctx, branch.ID, item.Services[0].ID, item.MasterID, target, botState{}, slots, valid, rejected)
 				if len(valid) != 0 {
 					state.Handoff.Summary += " Найдены окна для проверки оператором."
 				}
@@ -954,7 +976,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 						local := item.StartAt.In(today.Location())
 						value = offerDay(local) + " в " + local.Format("15:04")
 					}
-					value = strings.ReplaceAll(pilotPrompt("appointment_active_reply"), "{datetime}", value)
+					value = strings.ReplaceAll(botPrompt("appointment_active_reply"), "{datetime}", value)
 				}
 			case "master":
 				if len(item.Services) <= 1 { value = modelText(item.MasterName) }
@@ -981,7 +1003,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	case "triage_complaint":
 		state.Intent, in.State.Intent = d.Intent, d.Intent
 		dispatch("Вызываю классификацию жалобы", "Определить срочность передачи оператору")
-		query, err := route(in, pilotComplaintInstruction, "booking-extraction", "complaint_triage_checked")
+		query, err := route(in, botComplaintInstruction, "booking-extraction", "complaint_triage_checked")
 		severity := query.Complaint.Severity
 		if err != nil || !slices.Contains([]string{"urgent_health", "legal", "payment_or_compensation", "human_requested", "standard"}, severity) {
 			severity = "unclassified"
@@ -996,14 +1018,14 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		case "ask_complaint_context":
 			state.Step, state.Pending = "complaint_context", []string{"date"}
 			draft.Action = "ask_complaint_context"
-			turn.Reply = pilotPrompt("complaint_context_question")
+			turn.Reply = botPrompt("complaint_context_question")
 		case "handoff":
 			handoff(d.Intent)
 			state.Handoff.Severity = severity
 		}
 		return turn
 	case "read_service_information":
-		if attached, _ := ctx.Value(pilotAttachmentContextKey{}).(bool); attached {
+		if attached, _ := ctx.Value(botAttachmentContextKey{}).(bool); attached {
 			handoff("consultation_media_requires_human_assessment_mvp")
 			return turn
 		}
@@ -1023,7 +1045,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		addEvent("branch-directory-read", "ok", "tenant_catalog", catalogStart)
 		traceLog.catalogBranches(branches)
 		in.Branches, in.State.Intent = branches, d.Intent
-		query, err := route(in, pilotServiceInformationInstruction, "booking-extraction", "consultation_scope_checked")
+		query, err := route(in, botServiceInformationInstruction, "booking-extraction", "consultation_scope_checked")
 		if err != nil {
 			return turn
 		}
@@ -1062,7 +1084,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		addEvent("service-catalog-read", "ok", "branch_catalog", catalogStart)
 		traceCatalog(ctx, branch.ID, services)
 		in.State.Branch, in.Services = branch, services
-		match, err := route(in, pilotServiceInstruction, "booking-extraction", "consultation_service_checked")
+		match, err := route(in, botServiceInstruction, "booking-extraction", "consultation_service_checked")
 		if err != nil {
 			return turn
 		}
@@ -1113,7 +1135,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		in.Branches = branches
 		in.State.Intent = d.Intent
 		dispatch("Вызываю нормализацию справочного запроса", "Определить филиал и запрошенные данные")
-		query, err := route(in, pilotBranchInformationInstruction, "booking-extraction", "branch_information_checked")
+		query, err := route(in, botBranchInformationInstruction, "booking-extraction", "branch_information_checked")
 		if err != nil {
 			return turn
 		}
@@ -1176,7 +1198,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return turn
 	}
 	catalogSource := "у YCLIENTS"
-	if _, fixture := booking.(pilotFixture); fixture {
+	if _, fixture := booking.(botFixture); fixture {
 		catalogSource = "из тестового каталога"
 	}
 	start := time.Now()
@@ -1201,7 +1223,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	in.Now, in.Branches = routingNow(initialBranch), branches
 	in.State.Intent = state.Intent
 	dispatch("Вызываю нормализацию филиала", "Найти филиал из сообщения в каталоге сети")
-	d, err = route(in, pilotBranchInstruction, "booking-extraction", "branch_parameters_checked")
+	d, err = route(in, botBranchInstruction, "booking-extraction", "branch_parameters_checked")
 	if err != nil {
 		return turn
 	}
@@ -1242,7 +1264,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		d.Alternatives = prepared
 	}
 	if err := updateAlternatives(state, &d, branches); err != nil {
-		reason := pilotFailureReason("booking-extraction", "branch_parameters_checked", err.Error())
+		reason := botFailureReason("booking-extraction", "branch_parameters_checked", err.Error())
 		addEvent("alternative-plan", "error", reason, time.Now()).Detail = err.Error()
 		fail(reason)
 		return turn
@@ -1262,7 +1284,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			historyID, historyText := branchChoiceFromHistory(ctx, branches)
 			var phone string
 			if d.UseLastVisit && historyID == 0 {
-				phone, _ = resolvePilotPhone(ctx, false)
+				phone, _ = resolveBotPhone(ctx, false)
 			}
 			records, readable := booking.(Booking)
 			branchFacts := map[string]bool{
@@ -1379,7 +1401,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		draft.Action = question
 		return turn
 	}
-	advisor, advisory := model.(pilotOutputAdvisor)
+	advisor, advisory := model.(botOutputAdvisor)
 	if advisory && advisor.ClarificationEnabled() && !d.Confirm {
 		dispatch("Вызываю модель проверки неоднозначности", "Проверить, нужен ли дополнительный вопрос")
 		adviceCtx, cancel := context.WithTimeout(ctx, time.Duration(activeSpecBundle.modelLimits.TurnComponentTimeoutSeconds)*time.Second)
@@ -1426,7 +1448,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		state.Date, state.DateFrom, state.DateTo, state.Nearest = "", "", "", false
 		state.Options, state.Selected, state.OfferID, state.ConfirmedOfferID, state.OfferAt = nil, nil, "", "", time.Time{}
 		state.Step, state.Pending = "date", []string{"date"}
-		draft.Action = pilotDateClarification(ctx, in.Message, d.Month, decide)
+		draft.Action = botDateClarification(ctx, in.Message, d.Month, decide)
 		return turn
 	}
 	choiceIDs := previous.BranchChoices
@@ -1440,8 +1462,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			choiceIDs = []int64{branches[0].ID}
 		}
 	}
-	runFlexible := func(choiceIDs []int64, choice pilotDecision) {
-		flex := pilotFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: choice,
+	runFlexible := func(choiceIDs []int64, choice botDecision) {
+		flex := botFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: choice,
 			Previous: flexiblePrevious(previous, *state), Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: route, Fail: fail, Handoff: handoff, Decide: decide, CatalogSource: catalogSource}
 		flex.run(&turn, &draft)
 		if turn.Reply != "" {
@@ -1504,11 +1526,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		draft.Action = action
 	}
 	resetOffer := state.clearOffer
-	if state.OfferID != "" && (now.Before(state.OfferAt) || now.Sub(state.OfferAt) > pilotOfferTTL()) {
+	if state.OfferID != "" && (now.Before(state.OfferAt) || now.Sub(state.OfferAt) > botOfferTTL()) {
 		resetOffer()
 		event := addEvent("validation", "expired", "offer_timeout", time.Now())
 		if activeSpecBundle != nil {
-			event.Detail = draftOfferTTLRuleID + " = " + pilotOfferTTL().String()
+			event.Detail = draftOfferTTLRuleID + " = " + botOfferTTL().String()
 		}
 	}
 	if decide("after_branch_resolution", map[string]bool{"branch_changed": state.Branch.ID != previous.Branch.ID}) == "reset_branch_dependents" {
@@ -1536,7 +1558,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	in.State = *state
 	in.Now, in.Services = routingNow(state.Branch), services
 	dispatch("Вызываю нормализацию услуги", "Сопоставить услугу из сообщения с каталогом")
-	d, err = route(in, pilotServiceInstruction, "booking-extraction", "service_parameters_checked")
+	d, err = route(in, botServiceInstruction, "booking-extraction", "service_parameters_checked")
 	if err != nil {
 		return turn
 	}
@@ -1599,7 +1621,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	in.Masters = masters
 	dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера и уточнить дату и время")
-	d, err = route(in, pilotTimingInstruction, "booking-extraction", "master_parameters_checked")
+	d, err = route(in, botTimingInstruction, "booking-extraction", "master_parameters_checked")
 	if err != nil {
 		return turn
 	}
@@ -1612,7 +1634,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	case "clarify_date":
 		resetOffer()
 		state.Date, state.DateFrom, state.DateTo = "", "", ""
-		ask("date", pilotDateClarification(ctx, in.Message, d.Month, decide))
+		ask("date", botDateClarification(ctx, in.Message, d.Month, decide))
 		return turn
 	case "use_flexible_search":
 		state.Date, state.DateFrom, state.DateTo = "", d.DateFrom, d.DateTo
@@ -1705,7 +1727,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			addEvent("slot-search", "error", "slot_query_failed", start)
 			return nil, err
 		}
-		filtered, rejected := pilotFilterSlots(slots, state.Branch.ID, state.Service.ID, state.Master.ID, masters, state.Date, state.After, state.AfterExclusive, now)
+		filtered, rejected := botFilterSlots(slots, state.Branch.ID, state.Service.ID, state.Master.ID, masters, state.Date, state.After, state.AfterExclusive, now)
 		addEvent("slot-search", "ok", "branch_service_master_date_verified", start)
 		traceSlots(ctx, state.Branch.ID, state.Service.ID, state.Master.ID, state.Date, *state, slots, filtered, rejected)
 		return filtered, nil
@@ -1722,7 +1744,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		switch decide("after_confirmation_recheck", map[string]bool{
 			"read_failed": err != nil,
 			"selected_slot_available": err == nil && slices.ContainsFunc(slots, func(slot BookingSlot) bool {
-				return samePilotSlot(slot, *state.Selected)
+				return sameBotSlot(slot, *state.Selected)
 			}),
 		}) {
 		case "handoff":
@@ -1748,7 +1770,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		candidates := slots
 		if len(state.Options) > 0 && state.OfferID == previous.OfferID {
 			candidates = slices.DeleteFunc(slices.Clone(slots), func(slot BookingSlot) bool {
-				return !slices.ContainsFunc(state.Options, func(offered BookingSlot) bool { return samePilotSlot(offered, slot) })
+				return !slices.ContainsFunc(state.Options, func(offered BookingSlot) bool { return sameBotSlot(offered, slot) })
 			})
 		}
 		for _, slot := range candidates {
@@ -1782,7 +1804,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		ask("master", "ask_master")
 		return turn
 	}
-	state.Options = selectFlexibleOfferSlots(slots, pilotSlotOfferLimit(), activeSpecBundle.flexibleRanking)
+	state.Options = selectFlexibleOfferSlots(slots, botSlotOfferLimit(), activeSpecBundle.flexibleRanking)
 	state.Selected, state.OfferID, state.ConfirmedOfferID, state.OfferAt = nil, trace, "", now
 	times := []string{}
 	for _, slot := range state.Options {
@@ -1795,8 +1817,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	ask("slot", "offer_slots")
 	if len(state.Options) == 2 && state.Options[0].MasterID != state.Options[1].MasterID &&
 		!draft.DiscussPrice && !draft.PreviousSlotUnavailable {
-		turn.Reply = (pilotFlexibleInput{}).optionsText(pilotPrompt("flexible_offer_heading"), state.Options,
-			[]pilotFlexibleBranch{{Branch: state.Branch, Masters: masters}})
+		turn.Reply = (botFlexibleInput{}).optionsText(botPrompt("flexible_offer_heading"), state.Options,
+			[]botFlexibleBranch{{Branch: state.Branch, Masters: masters}})
 		addEvent("conversation-ux", "ok", draft.Action, time.Now())
 		if detailed {
 			traceLog.data(state.Options, turn.Reply)
@@ -1806,7 +1828,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 }
 
 // Group only rows with the same authoritative visit ID. The input is newest first.
-func groupPilotVisits(items []BookingAppointment) []BookingAppointment {
+func groupBotVisits(items []BookingAppointment) []BookingAppointment {
 	visits := make([]BookingAppointment, 0, len(items))
 	indices := make(map[[2]int64]int)
 	for _, item := range items {
@@ -1828,7 +1850,7 @@ func groupPilotVisits(items []BookingAppointment) []BookingAppointment {
 	return visits
 }
 
-func pilotHistoryFiltersAllowed(request pilotDecision) bool {
+func botHistoryFiltersAllowed(request botDecision) bool {
 	hasRange := request.DateFrom != "" || request.DateTo != ""
 	hasNamedFilter := request.AppointmentRequest.ServiceFilter != "" ||
 		request.AppointmentRequest.ServiceGroupFilter != "" || request.AppointmentRequest.MasterFilter != ""
@@ -1885,7 +1907,7 @@ func appointmentServiceMatches(item BookingAppointment, filter string) bool {
 	})
 }
 
-func pilotVisitMatchesFilters(item BookingAppointment, request pilotAppointmentRequest) bool {
+func botVisitMatchesFilters(item BookingAppointment, request botAppointmentRequest) bool {
 	same := func(a, b string) bool { return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b)) }
 	if request.MasterFilter != "" && !same(item.MasterName, request.MasterFilter) {
 		return false
@@ -1895,7 +1917,7 @@ func pilotVisitMatchesFilters(item BookingAppointment, request pilotAppointmentR
 	})
 }
 
-func pilotHistoryGroupMatches(items []BookingAppointment, catalog []BookingService, group, namedService string) ([]BookingAppointment, bool, bool) {
+func botHistoryGroupMatches(items []BookingAppointment, catalog []BookingService, group, namedService string) ([]BookingAppointment, bool, bool) {
 	var categoryID int64
 	categoryByService := make(map[int64]int64, len(catalog))
 	for _, service := range catalog {
@@ -1950,7 +1972,7 @@ func nearestAppointments(items []BookingAppointment) []BookingAppointment {
 	return items[:end]
 }
 
-func pilotVisitOrdinal(items []BookingAppointment, ordinal int64) (int, bool) {
+func botVisitOrdinal(items []BookingAppointment, ordinal int64) (int, bool) {
 	if ordinal < 1 || ordinal > int64(len(items)) {
 		return -1, false
 	}
@@ -1963,7 +1985,7 @@ func pilotVisitOrdinal(items []BookingAppointment, ordinal int64) (int, bool) {
 // Provider errors and rejected model data have different recovery policies.
 // A structurally invalid reply is never partially trusted, even if it happens
 // to contain a valid-looking catalog ID.
-func pilotFailureReason(component, stage, code string) string {
+func botFailureReason(component, stage, code string) string {
 	switch code {
 	case "model_timeout", "model_cancelled", "model_call_failed":
 		if component == "router" {
@@ -1995,7 +2017,7 @@ func pilotFailureReason(component, stage, code string) string {
 	}
 }
 
-func pilotModelFailureCode(err error) string {
+func botModelFailureCode(err error) string {
 	switch {
 	case errors.Is(err, errStructuredModelReply):
 		return "model_output_structure_invalid"
@@ -2010,7 +2032,7 @@ func pilotModelFailureCode(err error) string {
 	}
 }
 
-func pilotValidate(in pilotModelInput, d pilotDecision) error {
+func botValidate(in botModelInput, d botDecision) error {
 	if err:=validateParticipants(d.Participants);err!=nil{return err}
 	explicitBranch := d.BranchID != 0 || len(d.BranchIDs) > 0
 	if (d.AnyBranch && (d.BranchUnclear || d.UseLastVisit || explicitBranch)) ||
@@ -2042,7 +2064,7 @@ func pilotValidate(in pilotModelInput, d pilotDecision) error {
 			return errors.New("duplicate_branch_id")
 		}
 	}
-	if !slices.Contains(pilotAllowedIntents(), d.Intent) {
+	if !slices.Contains(botAllowedIntents(), d.Intent) {
 		return errors.New("invalid_route_or_catalog_reference")
 	}
 	if d.BranchID != 0 && (d.BranchID < 0 || !slices.ContainsFunc(in.Branches, func(b BookingBranch) bool { return b.ID == d.BranchID })) {
@@ -2074,47 +2096,47 @@ func pilotValidate(in pilotModelInput, d pilotDecision) error {
 		return errors.New("conflicting_no_reply")
 	}
 	for i, intent := range d.Secondary {
-		if intent == "no_reply" || intent == d.Intent || slices.Contains(d.Secondary[:i], intent) || !slices.Contains(pilotAllowedIntents(), intent) {
+		if intent == "no_reply" || intent == d.Intent || slices.Contains(d.Secondary[:i], intent) || !slices.Contains(botAllowedIntents(), intent) {
 			return errors.New("invalid_secondary_intent")
 		}
 	}
 	return nil
 }
 
-func pilotStepForDebug(step string) string {
+func botStepForDebug(step string) string {
 	if step == "" {
 		return "нет активного шага"
 	}
 	return step
 }
 
-func (turn pilotTurn) NoReply() bool {
+func (turn botTurn) NoReply() bool {
 	return turn.Intent == "no_reply"
 }
 
-func (turn pilotTurn) TestTime() string {
+func (turn botTurn) TestTime() string {
 	if turn.CreatedAt.IsZero() {
 		return ""
 	}
 	return turn.CreatedAt.In(dialogTimeZone).Format("02.01.2006 15:04:05 МСК")
 }
 
-func (turn pilotTurn) ReplyActionLabel() string {
+func (turn botTurn) ReplyActionLabel() string {
 	if turn.NoReply() {
-		return pilotActionLabels["no_reply"]
+		return botActionLabels["no_reply"]
 	}
 	if turn.State.Handoff != nil {
 		return "Передать оператору"
 	}
 	for _, event := range turn.Events {
 		if event.Component == "conversation-ux" && event.Result == "ok" {
-			return pilotActionLabels[event.Reason]
+			return botActionLabels[event.Reason]
 		}
 	}
 	return ""
 }
 
-var pilotActionLabels = map[string]string{
+var botActionLabels = map[string]string{
 	"no_reply":               "Ответ не требуется",
 	"clarify_intent":         "Уточнить запрос клиента",
 	"clarify_slot":           "Уточнить выбранное время",
@@ -2135,7 +2157,7 @@ var pilotActionLabels = map[string]string{
 	"awaiting_operator":      "Дождаться оператора",
 }
 
-var pilotActionReasons = map[string]string{
+var botActionReasons = map[string]string{
 	"ask_date_month":         "Из запроса и истории неясно, о каком месяце речь",
 	"ask_date_days":          "Месяц известен, но подходящий диапазон не определён",
 	"no_slots_in_range":      "В проверенном диапазоне свободных окон нет",
@@ -2243,19 +2265,19 @@ var debugReasons = map[string]string{
 	"draft_invalid_or_unavailable":                 "Черновик недоступен или не прошёл проверку",
 }
 
-func (event pilotEvent) StageLabel() string {
+func (event botEvent) StageLabel() string {
 	if label := debugStages[event.Component]; label != "" {
 		return label
 	}
 	return event.Component
 }
 
-func (event pilotEvent) Explanation() string {
+func (event botEvent) Explanation() string {
 	if event.Attempt > 0 && event.Result != "" && event.Result != "ok" && event.HTTPStatus < 400 {
 		return event.Result
 	}
 	if event.Checkpoint != "" {
-		if label := pilotActionLabels[event.Reason]; label != "" { return label }
+		if label := botActionLabels[event.Reason]; label != "" { return label }
 		if label := traceActions[event.Reason]; label != "" { return label }
 		return event.Reason
 	}
@@ -2279,16 +2301,16 @@ func (event pilotEvent) Explanation() string {
 		return "Бот предложил передать вопрос оператору."
 	case event.Component == "orchestrator" && event.Result == "test_handoff":
 		return "Предложена передача оператору в тестовом режиме"
-	case event.Component == "orchestrator" && event.Result == "draft_only" && pilotActionLabels[event.Reason] != "":
-		return pilotActionLabels[event.Reason]
+	case event.Component == "orchestrator" && event.Result == "draft_only" && botActionLabels[event.Reason] != "":
+		return botActionLabels[event.Reason]
 	case event.Component == "orchestrator" && event.Result == "draft_only":
 		return "Выбран следующий шаг для предпросмотра"
 	case event.Result == "error" && debugReasons[event.Reason] == "":
 		return "Ошибка обработки. Раскройте шаг для подробностей"
 	case debugReasons[event.Reason] != "":
 		return debugReasons[event.Reason]
-	case pilotActionLabels[event.Reason] != "":
-		return pilotActionLabels[event.Reason]
+	case botActionLabels[event.Reason] != "":
+		return botActionLabels[event.Reason]
 	case event.HTTPStatus == 200:
 		return "Получен ответ сервиса"
 	default:
@@ -2296,31 +2318,31 @@ func (event pilotEvent) Explanation() string {
 	}
 }
 
-type pilotBranchBooking struct {
+type botBranchBooking struct {
 	BranchID  int64
 	ServiceID int64
 	MasterID  int64
 }
 
-type pilotFlexibleInput struct {
+type botFlexibleInput struct {
 	Context       context.Context
 	Booking       BookingCatalog
-	Input         pilotModelInput
+	Input         botModelInput
 	BranchIDs     []int64
-	Decision      pilotDecision
-	Previous      pilotState
+	Decision      botDecision
+	Previous      botState
 	Now           time.Time
 	Trace         string
 	Dispatch      func(string, string)
-	Event         func(string, string, string, time.Time) *pilotEvent
-	Normalize     func(pilotModelInput, string, string, string) (pilotDecision, error)
+	Event         func(string, string, string, time.Time) *botEvent
+	Normalize     func(botModelInput, string, string, string) (botDecision, error)
 	Fail func(string)
 	Handoff func(string)
 	CatalogSource string
 	Decide bookingDecider
 }
 
-type pilotFlexibleBranch struct {
+type botFlexibleBranch struct {
 	ServiceAmbiguous bool
 	Branch  BookingBranch
 	Service BookingService
@@ -2329,7 +2351,7 @@ type pilotFlexibleBranch struct {
 	Today   time.Time
 }
 
-func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
+func (f botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 	state := &turn.State
 	state.Branch, state.Service, state.Master = BookingBranch{}, BookingService{}, BookingMaster{}
 	state.BranchChoices, state.FlexibleBooking = nil, nil
@@ -2368,7 +2390,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	if f.Decide("flexible_time_source", map[string]bool{"time_constraint_present": f.Decision.After != ""}) == "replace_time_constraint" {
 		state.After, state.AfterExclusive = f.Decision.After, f.Decision.AfterExclusive
 	}
-	var candidates []pilotFlexibleBranch
+	var candidates []botFlexibleBranch
 	masterNotFound := false
 	for _, branch := range branches {
 		candidate, missingMaster, ok := f.resolveBranch(branch)
@@ -2376,7 +2398,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 			// A validated service is still usable after the next model
 			// fails. Never retain a rejected master or a previous offer.
 			if candidate.Service.ID != 0 && (draft.Action == "ask_master" || draft.Action == "ask_date") {
-				state.FlexibleBooking = append(state.FlexibleBooking, pilotBranchBooking{branch.ID, candidate.Service.ID, 0})
+				state.FlexibleBooking = append(state.FlexibleBooking, botBranchBooking{branch.ID, candidate.Service.ID, 0})
 			}
 			return
 		}
@@ -2389,7 +2411,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		masterNotFound = masterNotFound || missingMaster
 		if candidate.Service.ID != 0 && !missingMaster {
 			candidates = append(candidates, candidate)
-			state.FlexibleBooking = append(state.FlexibleBooking, pilotBranchBooking{branch.ID, candidate.Service.ID, candidate.Master.ID})
+			state.FlexibleBooking = append(state.FlexibleBooking, botBranchBooking{branch.ID, candidate.Service.ID, candidate.Master.ID})
 		}
 	}
 	ask := func(step, action string) {
@@ -2434,7 +2456,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		"time_requested": f.Decision.Time != "",
 		"awaiting_selection": f.Previous.Step == "slot",
 		"offer_present": f.Previous.OfferID != "",
-		"offer_fresh": offerAge >= 0 && offerAge <= pilotOfferTTL(),
+		"offer_fresh": offerAge >= 0 && offerAge <= botOfferTTL(),
 		"same_date_constraints": state.Date == f.Previous.Date &&
 			state.DateFrom == f.Previous.DateFrom && state.DateTo == f.Previous.DateTo,
 		"same_time_constraint": state.After == f.Previous.After && state.AfterExclusive == f.Previous.AfterExclusive,
@@ -2469,7 +2491,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 					handleSearchError(err,"slot_recheck_failed")
 					return
 				}
-				if slices.ContainsFunc(slots, func(slot BookingSlot) bool { return samePilotSlot(offered, slot) }) {
+				if slices.ContainsFunc(slots, func(slot BookingSlot) bool { return sameBotSlot(offered, slot) }) {
 					choices = append(choices, offered)
 				}
 			}
@@ -2506,7 +2528,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 			state.Options = choices
 			state.OfferID = f.Trace
 			ask("slot", "clarify_slot")
-			turn.Reply = f.optionsText(pilotPrompt("flexible_clarify_heading"), choices, candidates)
+			turn.Reply = f.optionsText(botPrompt("flexible_clarify_heading"), choices, candidates)
 			return
 		}
 	}
@@ -2527,7 +2549,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 			// A stale selection must never trigger an unbounded second plan.
 			clearOffer()
 			ask("slot","clarify_slot")
-			turn.Reply=pilotPrompt("alternative_expired")
+			turn.Reply=botPrompt("alternative_expired")
 			return
 		}
 		var err error
@@ -2558,7 +2580,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 		}
 		ask(activeSpecBundle.bookingSteps[action], action)
 		if action == "no_slots_in_range" {
-			turn.Reply = pilotPrompt("flexible_empty_range")
+			turn.Reply = botPrompt("flexible_empty_range")
 		}
 		return
 	}
@@ -2566,7 +2588,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	clearOffer()
 	ranking := activeSpecBundle.flexibleRanking
 	if !planned {
-		state.Options = selectFlexibleOfferSlots(slots, pilotSlotOfferLimit(), ranking)
+		state.Options = selectFlexibleOfferSlots(slots, botSlotOfferLimit(), ranking)
 	}
 	event := f.Event("orchestrator-route", "ok", "offer_slots", time.Now())
 	event.Detail = flexibleRankingRuleID + " = " + ranking
@@ -2576,7 +2598,7 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	}
 	state.OfferID, state.OfferAt = f.Trace, f.Now
 	ask("slot", "offer_slots")
-	turn.Reply = f.optionsText(pilotPrompt("flexible_offer_heading"), state.Options, candidates)
+	turn.Reply = f.optionsText(botPrompt("flexible_offer_heading"), state.Options, candidates)
 }
 
 func selectFlexibleOfferSlots(slots []BookingSlot, limit int, ranking string) []BookingSlot {
@@ -2599,15 +2621,15 @@ func selectFlexibleOfferSlots(slots []BookingSlot, limit int, ranking string) []
 	return selected
 }
 
-func pilotOfferTTL() time.Duration {
+func botOfferTTL() time.Duration {
 	return time.Duration(activeSpecBundle.offerTTLMinutes) * time.Minute
 }
 
-func pilotSlotOfferLimit() int {
+func botSlotOfferLimit() int {
 	return activeSpecBundle.maxOfferOptions
 }
 
-func (f pilotFlexibleInput) optionsText(prefix string, slots []BookingSlot, candidates []pilotFlexibleBranch) string {
+func (f botFlexibleInput) optionsText(prefix string, slots []BookingSlot, candidates []botFlexibleBranch) string {
 	lines := []string{prefix}
 	for _, slot := range slots {
 		for _, candidate := range candidates {
@@ -2622,20 +2644,20 @@ func (f pilotFlexibleInput) optionsText(prefix string, slots []BookingSlot, cand
 		}
 	}
 	if len(slots) == 1 {
-		return strings.Join(append(lines[1:], pilotPrompt("flexible_single_question")), "\n")
+		return strings.Join(append(lines[1:], botPrompt("flexible_single_question")), "\n")
 	}
-	return strings.Join(append(lines, pilotPrompt("flexible_offer_question")), "\n")
+	return strings.Join(append(lines, botPrompt("flexible_offer_question")), "\n")
 }
 
-func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBranch, bool, bool) {
-	candidate := pilotFlexibleBranch{Branch: branch, Today: f.Now}
+func (f botFlexibleInput) resolveBranch(branch BookingBranch) (botFlexibleBranch, bool, bool) {
+	candidate := botFlexibleBranch{Branch: branch, Today: f.Now}
 	if zone, err := time.LoadLocation(branch.TimeZone); err == nil {
 		candidate.Today = f.Now.In(zone)
 	}
 	in := f.Input
 	in.Services, in.Masters = nil, nil
 	in.Now, in.State.Branch, in.State.Service, in.State.Master = candidate.Today, branch, BookingService{}, BookingMaster{}
-	index := slices.IndexFunc(f.Previous.FlexibleBooking, func(previous pilotBranchBooking) bool {
+	index := slices.IndexFunc(f.Previous.FlexibleBooking, func(previous botBranchBooking) bool {
 		return previous.BranchID == branch.ID
 	})
 	switch f.Decide("flexible_saved_parameters", map[string]bool{
@@ -2660,7 +2682,7 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 	traceCatalog(f.Context, branch.ID, services)
 	in.Services = services
 	f.Dispatch("Вызываю нормализацию услуги", "Сопоставить услугу с каталогом филиала "+branch.Name)
-	service, err := f.Normalize(in, pilotServiceInstruction, "booking-extraction", "service_parameters_checked")
+	service, err := f.Normalize(in, botServiceInstruction, "booking-extraction", "service_parameters_checked")
 	if err != nil {
 		return candidate, false, false
 	}
@@ -2702,7 +2724,7 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 	}
 	f.Dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера в филиале "+branch.Name)
 	in.MasterOnly = true
-	d, err := f.Normalize(in, pilotTimingInstruction, "booking-extraction", "master_parameters_checked")
+	d, err := f.Normalize(in, botTimingInstruction, "booking-extraction", "master_parameters_checked")
 	if err != nil {
 		return candidate, false, false
 	}
@@ -2726,7 +2748,7 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 	return candidate, false, true
 }
 
-func (f pilotFlexibleInput) search(candidate pilotFlexibleBranch, state pilotState) ([]BookingSlot, error) {
+func (f botFlexibleInput) search(candidate botFlexibleBranch, state botState) ([]BookingSlot, error) {
 	days, date := 1, state.Date
 	firstDay := candidate.Today
 	if date == "" && (state.Nearest || state.DateFrom != "" || state.DateTo != "") {
@@ -2759,7 +2781,7 @@ func (f pilotFlexibleInput) search(candidate pilotFlexibleBranch, state pilotSta
 			f.Event("slot-search", "error", "slot_query_failed", started)
 			return nil, err
 		}
-		filtered, rejected := pilotFilterSlots(slots, candidate.Branch.ID, candidate.Service.ID, candidate.Master.ID, candidate.Masters, date, state.After, state.AfterExclusive, f.Now)
+		filtered, rejected := botFilterSlots(slots, candidate.Branch.ID, candidate.Service.ID, candidate.Master.ID, candidate.Masters, date, state.After, state.AfterExclusive, f.Now)
 		if state.PreferredTime != "" {
 			filtered = slices.DeleteFunc(filtered, func(slot BookingSlot) bool {
 				if slot.StartAt.Format("15:04") != state.PreferredTime {
@@ -2776,7 +2798,7 @@ func (f pilotFlexibleInput) search(candidate pilotFlexibleBranch, state pilotSta
 				return filtered, nil
 			}
 			found = append(found, filtered...)
-			if len(diverseSlots(found, pilotSlotOfferLimit())) >= min(2, pilotSlotOfferLimit()) {
+			if len(diverseSlots(found, botSlotOfferLimit())) >= min(2, botSlotOfferLimit()) {
 				break
 			}
 		}
@@ -2784,7 +2806,7 @@ func (f pilotFlexibleInput) search(candidate pilotFlexibleBranch, state pilotSta
 	return found, nil
 }
 
-func pilotFilterSlots(slots []BookingSlot, branchID, serviceID, masterID int64, masters []BookingMaster, date, after string, afterExclusive bool, now time.Time) ([]BookingSlot, map[string]int) {
+func botFilterSlots(slots []BookingSlot, branchID, serviceID, masterID int64, masters []BookingMaster, date, after string, afterExclusive bool, now time.Time) ([]BookingSlot, map[string]int) {
 	filtered := make([]BookingSlot, 0, len(slots))
 	rejected := make(map[string]int)
 	for _, slot := range slots {
@@ -2812,18 +2834,18 @@ func pilotFilterSlots(slots []BookingSlot, branchID, serviceID, masterID int64, 
 	return filtered, rejected
 }
 
-func samePilotSlot(a, b BookingSlot) bool {
+func sameBotSlot(a, b BookingSlot) bool {
 	return a.BranchID == b.BranchID && a.ServiceID == b.ServiceID && a.MasterID == b.MasterID && a.StartAt.Equal(b.StartAt) && a.EndAt.Equal(b.EndAt)
 }
 
-const pilotRussianMonthNames = `январ[ьяе]|феврал[ьяе]|март[ае]?|апрел[ьяе]|ма[йяе]|июн[ьяе]|июл[ьяе]|август[ае]?|сентябр[ьяе]|октябр[ьяе]|ноябр[ьяе]|декабр[ьяе]`
+const botRussianMonthNames = `январ[ьяе]|феврал[ьяе]|март[ае]?|апрел[ьяе]|ма[йяе]|июн[ьяе]|июл[ьяе]|август[ае]?|сентябр[ьяе]|октябр[ьяе]|ноябр[ьяе]|декабр[ьяе]`
 
-var pilotRussianMonths = regexp.MustCompile(`(?i)(^|[^\p{L}])(` + pilotRussianMonthNames + `)([^\p{L}]|$)`)
-var pilotNamedDay = regexp.MustCompile(`(?i)(^|[^\p{L}\d])([0-9]{1,2})(?:-?(?:ое|е|го|й))?\s+(` + pilotRussianMonthNames + `)(?:\s+([0-9]{4})(?:\s+года)?)?([^\p{L}]|$)`)
-var pilotOrdinalDay = regexp.MustCompile(`(?i)(^|[^\p{L}\d])(?:(после|до|по|с)\s+)?([0-9]{1,2})(?:-?(?:ое|е|го|й)(?:\s+числ[оае])?|\s+числ[оае])([^\p{L}\d]|$)`)
+var botRussianMonths = regexp.MustCompile(`(?i)(^|[^\p{L}])(` + botRussianMonthNames + `)([^\p{L}]|$)`)
+var botNamedDay = regexp.MustCompile(`(?i)(^|[^\p{L}\d])([0-9]{1,2})(?:-?(?:ое|е|го|й))?\s+(` + botRussianMonthNames + `)(?:\s+([0-9]{4})(?:\s+года)?)?([^\p{L}]|$)`)
+var botOrdinalDay = regexp.MustCompile(`(?i)(^|[^\p{L}\d])(?:(после|до|по|с)\s+)?([0-9]{1,2})(?:-?(?:ое|е|го|й)(?:\s+числ[оае])?|\s+числ[оае])([^\p{L}\d]|$)`)
 
-func resolvePilotDay(ctx context.Context, in pilotModelInput, d *pilotDecision, decide bookingDecider) string {
-	days := pilotOrdinalDay.FindAllStringSubmatch(in.Message, -1)
+func resolveBotDay(ctx context.Context, in botModelInput, d *botDecision, decide bookingDecider) string {
+	days := botOrdinalDay.FindAllStringSubmatch(in.Message, -1)
 	day := 0
 	if len(days) == 1 {
 		day, _ = strconv.Atoi(days[0][3])
@@ -2831,11 +2853,11 @@ func resolvePilotDay(ctx context.Context, in pilotModelInput, d *pilotDecision, 
 	var reference time.Time
 	var conflict bool
 	if day != 0 {
-		reference, conflict = pilotHistoricalDay(ctx, in.Now, day)
+		reference, conflict = botHistoricalDay(ctx, in.Now, day)
 	}
 	current := time.Date(in.Now.Year(), in.Now.Month(), day, 0, 0, 0, 0, in.Now.Location())
 	action := decide("day_reference", map[string]bool{
-		"explicit_month_present": d.Month != "" || pilotRussianMonths.MatchString(in.Message),
+		"explicit_month_present": d.Month != "" || botRussianMonths.MatchString(in.Message),
 		"ordinal_day_unresolved": day == 0,
 		"conflicting_history": conflict,
 		"valid_history_date": !reference.IsZero(),
@@ -2865,16 +2887,16 @@ func resolvePilotDay(ctx context.Context, in pilotModelInput, d *pilotDecision, 
 	return source
 }
 
-func pilotHistoricalDay(ctx context.Context, now time.Time, day int) (time.Time, bool) {
+func botHistoricalDay(ctx context.Context, now time.Time, day int) (time.Time, bool) {
 	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
 	var reference time.Time
 	for _, line := range history {
-		for _, match := range pilotNamedDay.FindAllStringSubmatch(line.Text, -1) {
+		for _, match := range botNamedDay.FindAllStringSubmatch(line.Text, -1) {
 			namedDay, _ := strconv.Atoi(match[2])
 			if namedDay != day {
 				continue
 			}
-			month := pilotMonthNumber(match[3])
+			month := botMonthNumber(match[3])
 			year := now.Year()
 			if match[4] != "" {
 				year, _ = strconv.Atoi(match[4])
@@ -2891,7 +2913,7 @@ func pilotHistoricalDay(ctx context.Context, now time.Time, day int) (time.Time,
 	return reference, false
 }
 
-func pilotMonthNumber(name string) time.Month {
+func botMonthNumber(name string) time.Month {
 	name = strings.ToLower(name)
 	for index, prefix := range []string{"январ", "феврал", "март", "апрел", "ма", "июн", "июл", "август", "сентябр", "октябр", "ноябр", "декабр"} {
 		if strings.HasPrefix(name, prefix) {
@@ -2901,25 +2923,25 @@ func pilotMonthNumber(name string) time.Month {
 	return 0
 }
 
-func pilotDateClarification(ctx context.Context, message, month string, decide bookingDecider) string {
+func botDateClarification(ctx context.Context, message, month string, decide bookingDecider) string {
 	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
 	var known time.Month
 	conflict := false
 	for _, line := range history {
-		for _, match := range pilotRussianMonths.FindAllStringSubmatch(line.Text, -1) {
-			month := pilotMonthNumber(match[2])
+		for _, match := range botRussianMonths.FindAllStringSubmatch(line.Text, -1) {
+			month := botMonthNumber(match[2])
 			conflict = conflict || (known != 0 && known != month)
 			known = month
 		}
 	}
 	return decide("date_clarification", map[string]bool{
-		"month_known": month != "" || pilotRussianMonths.MatchString(message),
+		"month_known": month != "" || botRussianMonths.MatchString(message),
 		"history_month_conflict": conflict,
 		"history_month_known": known != 0,
 	})
 }
 
-func expandPilotMonth(d *pilotDecision) error {
+func expandBotMonth(d *botDecision) error {
 	if d.Month == "" && d.MonthPart == "" {
 		return nil
 	}

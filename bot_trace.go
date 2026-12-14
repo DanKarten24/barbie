@@ -9,13 +9,13 @@ import (
 )
 
 type traceView struct {
-	Turn pilotTurn
+	Turn botTurn
 	ID   string
 }
 
-func (turn pilotTurn) DebugView(id string) traceView { return traceView{turn, id} }
+func (turn botTurn) DebugView(id string) traceView { return traceView{turn, id} }
 
-func (e pilotEvent) Technical() bool {
+func (e botEvent) Technical() bool {
 	if e.Result == "error" || e.HasChanges {
 		return false
 	}
@@ -26,11 +26,11 @@ func (e pilotEvent) Technical() bool {
 	return e.Component == "orchestrator-dispatch" && !strings.HasPrefix(e.Reason, "Определяю")
 }
 
-func (e pilotEvent) ActorLabel() string {
+func (e botEvent) ActorLabel() string {
 	if e.Checkpoint != "" || e.isFailureAction() || e.Reason == "base_service_selected" || e.Reason == "base_service_ambiguous" {
 		return "Правила YAML"
 	}
-	if e.Component == "conversation-ux" && (strings.HasPrefix(e.Detail, "transitions.pilot_prompts.recovery_") || strings.HasSuffix(e.Detail, "pilot_base_services.question")) {
+	if e.Component == "conversation-ux" && (strings.HasPrefix(e.Detail, "transitions.bot_prompts.recovery_") || strings.HasSuffix(e.Detail, "bot_base_services.question")) {
 		return "Правила YAML"
 	}
 	switch e.Component {
@@ -53,7 +53,7 @@ func (e pilotEvent) ActorLabel() string {
 	}
 }
 
-func (e pilotEvent) OperationLabel() string {
+func (e botEvent) OperationLabel() string {
 	switch e.Component {
 	case "conversation-memory":
 		return "Память диалога"
@@ -112,17 +112,17 @@ func (e pilotEvent) OperationLabel() string {
 // Keep diagnosis separate from permanent events. Attempt details, including
 // names of unexpected JSON fields, are loaded only from expiring payloads.
 type traceFinding struct {
-	Step                         pilotDebugEntry
+	Step                         botDebugEntry
 	Heading, Cause, Rule, Action string
-	Attempts                     []pilotDebugEntry
+	Attempts                     []botDebugEntry
 	Recovered                    bool
 }
 
-func (e pilotEvent) isFailureAction() bool {
+func (e botEvent) isFailureAction() bool {
 	return e.Component == "orchestrator-route" && strings.HasPrefix(e.Detail, draftFailureActionsRuleID+".")
 }
 
-func (e pilotEvent) TraceResult() string {
+func (e botEvent) TraceResult() string {
 	if e.isFailureAction() {
 		switch e.Reason {
 		case "continue":
@@ -130,7 +130,7 @@ func (e pilotEvent) TraceResult() string {
 		case "restore_state":
 			return "Вернуть прежние параметры"
 		}
-		if label := pilotActionLabels[e.Reason]; label != "" {
+		if label := botActionLabels[e.Reason]; label != "" {
 			return label
 		}
 		if label := traceActions[e.Reason]; label != "" {
@@ -209,7 +209,7 @@ func (e pilotEvent) TraceResult() string {
 	return e.Explanation()
 }
 
-func (turn pilotTurn) DebugFindings(rows []pilotDebugRow) []traceFinding {
+func (turn botTurn) DebugFindings(rows []botDebugRow) []traceFinding {
 	var findings []traceFinding
 	var ruleForHandoff bool
 	for i, row := range rows {
@@ -232,7 +232,7 @@ func (turn pilotTurn) DebugFindings(rows []pilotDebugRow) []traceFinding {
 			findings = append(findings, f)
 			continue
 		}
-		var attempts []pilotDebugEntry
+		var attempts []botDebugEntry
 		failedAttempt := false
 		for _, entry := range row.Entries() {
 			if entry.Attempt == 0 {
@@ -313,13 +313,13 @@ var traceCheckpoints = map[string]string{
 
 // Payloads live only in expiring debug storage. Event metadata is also used
 // by the regular journal, so never put model data or snapshots there.
-func (t *pilotTrace) payload(i int) *pilotPayload {
+func (t *botTrace) payload(i int) *botPayload {
 	ps := t.turn.Payloads
 	if len(ps) > 0 && ps[len(ps)-1].Event == i {
 		return &ps[len(ps)-1]
 	}
 	t.turn.Events[i].HasPayload = true
-	t.turn.Payloads = append(ps, pilotPayload{Event: i})
+	t.turn.Payloads = append(ps, botPayload{Event: i})
 	return &t.turn.Payloads[len(ps)]
 }
 
@@ -331,7 +331,7 @@ func traceJSON(v any) string {
 	return limitDebugText(redactModelDebug(string(raw), ""))
 }
 
-func (t *pilotTrace) data(in, out any) {
+func (t *botTrace) data(in, out any) {
 	if !t.debug {
 		return
 	}
@@ -341,7 +341,7 @@ func (t *pilotTrace) data(in, out any) {
 
 // Bind completed calls to their actual operation even when another YAML
 // decision was evaluated between the provider reply and Go validation.
-func (t *pilotTrace) outcome() *pilotEvent {
+func (t *botTrace) outcome() *botEvent {
 	i := len(t.turn.Events) - 1
 	e := &t.turn.Events[i]
 	e.StepID = i + 1
@@ -363,7 +363,7 @@ func (t *pilotTrace) outcome() *pilotEvent {
 	return e
 }
 
-func traceParameters(s pilotState) map[string]any {
+func traceParameters(s botState) map[string]any {
 	m := map[string]any{
 		"Варианты записи": s.Alternatives, "Намерения": s.Intents, "Клиенты и услуги": s.Participants, "Сценарий": s.Intent, "Этап": s.Step, "Ожидаемый ответ": s.ExpectedAnswerFor,
 		"Филиал": s.Branch.Name, "ID филиала": s.Branch.ID, "Филиалы": slices.Clone(s.BranchChoices),
@@ -382,7 +382,7 @@ func traceParameters(s pilotState) map[string]any {
 	return m
 }
 
-func traceDecisionFields(d pilotDecision) map[string]any {
+func traceDecisionFields(d botDecision) map[string]any {
 	result := map[string]any{}
 	v := reflect.ValueOf(d)
 	for i := 0; i < v.NumField(); i++ {
@@ -393,7 +393,7 @@ func traceDecisionFields(d pilotDecision) map[string]any {
 	return result
 }
 
-func (t *pilotTrace) observe(i int) {
+func (t *botTrace) observe(i int) {
 	next := traceParameters(t.turn.State)
 	// Flexible searches retain a list of IDs instead of a single Branch.
 	if len(t.turn.State.BranchChoices) > 0 {
@@ -441,7 +441,7 @@ func (t *pilotTrace) observe(i int) {
 	}
 }
 
-func (t *pilotTrace) memory(result memoryResult) {
+func (t *botTrace) memory(result memoryResult) {
 	if !t.debug {
 		return
 	}
@@ -463,7 +463,7 @@ func (t *pilotTrace) memory(result memoryResult) {
 	}
 }
 
-func (t *pilotTrace) decision(key string, facts map[string]bool, selected bookingDecisionRule) {
+func (t *botTrace) decision(key string, facts map[string]bool, selected bookingDecisionRule) {
 	var checks []map[string]any
 	matched := false
 	for _, r := range activeSpecBundle.bookingDecisions[key] {
@@ -491,7 +491,7 @@ func (t *pilotTrace) decision(key string, facts map[string]bool, selected bookin
 	t.payload(len(t.turn.Events) - 1).Rule = traceJSON(map[string]any{"Файл": transitionSpecPath, "Проверка": key, "Правила по порядку": checks})
 }
 
-func (t *pilotTrace) catalogBranches(branches []BookingBranch) {
+func (t *botTrace) catalogBranches(branches []BookingBranch) {
 	if t.debug {
 		t.branches = branches
 		t.data("Филиалы сети", branches)
@@ -499,19 +499,19 @@ func (t *pilotTrace) catalogBranches(branches []BookingBranch) {
 }
 
 func traceCatalog(ctx context.Context, branch int64, services []BookingService) {
-	if t, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace); t != nil && t.debug {
+	if t, _ := ctx.Value(botTraceContextKey{}).(*botTrace); t != nil && t.debug {
 		t.data(map[string]int64{"ID филиала": branch}, map[string]any{"Количество": len(services), "Услуги": services})
 	}
 }
 
 func traceMasters(ctx context.Context, branch, service int64, level string, all, eligible []BookingMaster) {
-	if t, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace); t != nil && t.debug {
+	if t, _ := ctx.Value(botTraceContextKey{}).(*botTrace); t != nil && t.debug {
 		t.data(map[string]any{"ID филиала": branch, "ID услуги": service, "Категория": level, "Всего": len(all)}, map[string]any{"Исключено по категории": len(all) - len(eligible), "Подходят": eligible})
 	}
 }
 
-func traceSlots(ctx context.Context, branch, service, master int64, date string, s pilotState, all, filtered []BookingSlot, rejected map[string]int) {
-	if t, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace); t != nil && t.debug {
+func traceSlots(ctx context.Context, branch, service, master int64, date string, s botState, all, filtered []BookingSlot, rejected map[string]int) {
+	if t, _ := ctx.Value(botTraceContextKey{}).(*botTrace); t != nil && t.debug {
 		t.data(map[string]any{"ID филиала": branch, "ID услуги": service, "ID мастера": master, "Дата": date, "После": s.After, "Строго позже": s.AfterExclusive, "Желаемое время": s.PreferredTime}, map[string]any{"Получено": len(all), "Отсеяно": len(all) - len(filtered), "Причины": rejected, "Осталось": len(filtered), "Результат": filtered})
 	}
 }

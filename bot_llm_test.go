@@ -93,7 +93,7 @@ func TestBookingDecisionUsesYamlCondition(t *testing.T) {
 }
 
 func TestDraftAttemptDeadline(t *testing.T) {
-	client := pilotProviderClient()
+	client := botProviderClient()
 	client.Transport = attemptTransport(func(r *http.Request) (*http.Response, error) {
 		deadline, ok := r.Context().Deadline()
 		if left := time.Until(deadline); !ok || left < 55*time.Second || left > time.Minute {
@@ -101,8 +101,8 @@ func TestDraftAttemptDeadline(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"{\"Text\":\"ok\"}"},"finish_reason":"stop"}],"usage":{"completion_tokens":900}}`))}, nil
 	})
-	m := polzaModel{client: client, endpoint: "https://example.test", config: pilotModelConfig{UX: "test"}}
-	reply, usage, err := m.Draft(context.Background(), pilotDraftInput{Action: "ask_service"})
+	m := polzaModel{client: client, endpoint: "https://example.test", config: botModelConfig{UX: "test"}}
+	reply, usage, err := m.Draft(context.Background(), botDraftInput{Action: "ask_service"})
 	if err != nil || reply != "ok" || usage.OutputTokens != 900 {
 		t.Fatalf("draft=%q usage=%v err=%v", reply, usage, err)
 	}
@@ -127,7 +127,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		if strings.Contains(request.Messages[1].Content, "+79991234567") || strings.Contains(request.Messages[1].Content, "person@example.test") {
 			t.Error("raw contact passed to model")
 		}
-		isRouter := strings.HasPrefix(request.Messages[0].Content, pilotPrompt(pilotRouterInstruction))
+		isRouter := strings.HasPrefix(request.Messages[0].Content, botPrompt(botRouterInstruction))
 		if isRouter && request.MaxTokens != nil {
 			t.Error("Router request included max_tokens")
 		}
@@ -137,7 +137,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		}
 		if !isRouter && !isExtraction {
 			want := 500
-			if strings.HasPrefix(request.Messages[0].Content, pilotPrompt("ux")) {
+			if strings.HasPrefix(request.Messages[0].Content, botPrompt("ux")) {
 				want = 4096
 			}
 			if request.MaxTokens == nil || *request.MaxTokens != want {
@@ -158,22 +158,22 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		})
 	}))
 	defer server.Close()
-	model := polzaModel{config: pilotModelConfig{Router: "text/router", Extraction: "text/extraction", Orchestrator: "text/advisor", UX: "text/ux"},
+	model := polzaModel{config: botModelConfig{Router: "text/router", Extraction: "text/extraction", Orchestrator: "text/advisor", UX: "text/ux"},
 		token: "test-key", endpoint: server.URL, client: server.Client()}
 	ctx := context.Background()
-	input := pilotModelInput{Message: "номер +79991234567, person@example.test", Branches: []BookingBranch{{ID: 7}}, Services: []BookingService{{ID: 3}}}
-	d, usage, err := model.Route(ctx, pilotPrompt(pilotRouterInstruction), input)
+	input := botModelInput{Message: "номер +79991234567, person@example.test", Branches: []BookingBranch{{ID: 7}}, Services: []BookingService{{ID: 3}}}
+	d, usage, err := model.Route(ctx, botPrompt(botRouterInstruction), input)
 	if err != nil || d.Intent != "intent_booking_create" || usage.InputTokens != 15 || usage.Cost == nil || *usage.Cost != 0.2 {
 		t.Fatalf("route=%+v usage=%+v error=%v", d, usage, err)
 	}
-	d, _, err = model.Extract(ctx, pilotServiceInstruction, input)
+	d, _, err = model.Extract(ctx, botServiceInstruction, input)
 	if err != nil || d.ServiceID != 3 {
 		t.Fatalf("extraction=%+v error=%v", d, err)
 	}
 	if clarify, _, err := model.Clarify(ctx, d, "slot"); err != nil || !clarify {
 		t.Fatalf("advice=%v error=%v", clarify, err)
 	}
-	draft := pilotDraftInput{Action: "offer_slots", Times: []string{"19:00"}}
+	draft := botDraftInput{Action: "offer_slots", Times: []string{"19:00"}}
 	if reply, _, err := model.Draft(ctx, draft); err != nil || reply != "Есть окно в 19:00." {
 		t.Fatalf("UX=%q error=%v", reply, err)
 	}
@@ -182,7 +182,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		t.Fatal("router returned a routing response instead of a draft")
 	}
 	model.config.Router = "text/invalid"
-	if _, _, err = model.Route(ctx, pilotPrompt(pilotRouterInstruction), input); err == nil {
+	if _, _, err = model.Route(ctx, botPrompt(botRouterInstruction), input); err == nil {
 		t.Fatal("unknown structured field accepted")
 	}
 	for _, want := range []string{"text/router", "text/extraction", "text/advisor", "text/ux", "text/router", "text/router", "text/invalid", "text/invalid"} {
@@ -191,17 +191,17 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		}
 	}
 }
-func TestPilotTracePayloadsRequireDebugAndMaskContacts(t *testing.T) {
+func TestBotTracePayloadsRequireDebugAndMaskContacts(t *testing.T) {
 	for _, debug := range []bool{false, true} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"choices": []any{map[string]any{"message": map[string]string{"content": `{"Text":"dev@example.test secret-test-key"}`}}},
 			})
 		}))
-		turn := pilotTurn{}
-		ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: &turn, debug: debug})
-		model := polzaModel{config: pilotModelConfig{Router: "test/model"}, token: "secret-test-key", endpoint: server.URL, client: server.Client()}
-		_, _, err := model.Draft(ctx, pilotDraftInput{Action: "clarify_intent"})
+		turn := botTurn{}
+		ctx := context.WithValue(context.Background(), botTraceContextKey{}, &botTrace{turn: &turn, debug: debug})
+		model := polzaModel{config: botModelConfig{Router: "test/model"}, token: "secret-test-key", endpoint: server.URL, client: server.Client()}
+		_, _, err := model.Draft(ctx, botDraftInput{Action: "clarify_intent"})
 		server.Close()
 		if err != nil || len(turn.Events) != 1 || turn.Events[0].Model != "test/model" || turn.Events[0].HTTPStatus != 200 {
 			t.Fatalf("unexpected basic trace: %+v, %v", turn.Events, err)
@@ -240,7 +240,7 @@ func TestDecodeStructuredModelReply(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var decision struct{ Intent string }
-			if got := makePilotContract(&decision).decode(tc.text, &decision) == nil; got != tc.ok ||
+			if got := makeBotContract(&decision).decode(tc.text, &decision) == nil; got != tc.ok ||
 				(got && decision.Intent != "intent_booking_create") {
 				t.Fatalf("decoded = %v, decision = %+v, want success %v", got, decision, tc.ok)
 			}
@@ -265,9 +265,9 @@ func TestPolzaNormalizationCannotReturnIntent(t *testing.T) {
 		})
 	}))
 	defer server.Close()
-	model := polzaModel{config: pilotModelConfig{Extraction: "text/extraction"}, endpoint: server.URL, client: server.Client()}
-	input := pilotModelInput{State: pilotState{Intent: "intent_booking_create"}}
-	if _, _, err := model.Extract(context.Background(), pilotBranchInstruction, input); err == nil {
+	model := polzaModel{config: botModelConfig{Extraction: "text/extraction"}, endpoint: server.URL, client: server.Client()}
+	input := botModelInput{State: botState{Intent: "intent_booking_create"}}
+	if _, _, err := model.Extract(context.Background(), botBranchInstruction, input); err == nil {
 		t.Fatal("normalizer accepted a field that could reclassify the scenario")
 	}
 }
@@ -313,10 +313,10 @@ func TestNormalizationCorrectsAnInvalidFormatOnce(t *testing.T) {
 				"usage":   map[string]any{"completion_tokens": 10},
 			})
 		}))
-		turn := pilotTurn{}
-		ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: &turn})
-		model := polzaModel{config: pilotModelConfig{Extraction: "text/extraction"}, endpoint: server.URL, client: server.Client(), profiles: map[string]func() polzaSchemaMode{"text/extraction": func() polzaSchemaMode { return polzaSchemaMode{strict: true} }}}
-		got, usage, err := model.Extract(ctx, pilotBranchInstruction, pilotModelInput{})
+		turn := botTurn{}
+		ctx := context.WithValue(context.Background(), botTraceContextKey{}, &botTrace{turn: &turn})
+		model := polzaModel{config: botModelConfig{Extraction: "text/extraction"}, endpoint: server.URL, client: server.Client(), profiles: map[string]func() polzaSchemaMode{"text/extraction": func() polzaSchemaMode { return polzaSchemaMode{strict: true} }}}
+		got, usage, err := model.Extract(ctx, botBranchInstruction, botModelInput{})
 		server.Close()
 		if calls != 2 || len(turn.Events) != 2 || turn.Events[1].Attempt != 2 || usage.OutputTokens != 20 {
 			t.Fatalf("calls=%d events=%+v usage=%+v", calls, turn.Events, usage)
@@ -397,14 +397,14 @@ func fullContractReply(t *testing.T, instruction, reply string) string {
 	return string(body)
 }
 
-func TestPilotContractStrictValidation(t *testing.T) {
+func TestBotContractStrictValidation(t *testing.T) {
 	for _, bad := range []string{
 		"{}", "null", "[]", "{\"ServiceID\":null}", "{\"serviceid\":1}", "{\"ServiceID\":1,\"ServiceID\":2}",
 		"{\"ServiceID\":1,\"\\u0053erviceID\":1}", "{\"ServiceID\":1.0}", "{\"ServiceID\":1,\"Extra\":1}",
 		"{\"ServiceID\":9223372036854775808}", "{\"ServiceID\":\"1\"}", "{\"ServiceID\":0} trailing",
 	} {
 		dest := struct{ ServiceID int64 }{77}
-		if makePilotContract(&dest).decode(bad, &dest) == nil || dest.ServiceID != 77 {
+		if makeBotContract(&dest).decode(bad, &dest) == nil || dest.ServiceID != 77 {
 			t.Fatalf("invalid result was accepted or applied: %s", bad)
 		}
 	}
@@ -413,7 +413,7 @@ func TestPilotContractStrictValidation(t *testing.T) {
 		After     string
 	}
 	for _, bad := range []string{"{\"BranchIDs\":[null],\"After\":\"14:00\"}", "{\"BranchIDs\":null,\"After\":\"\"}", "{\"BranchIDs\":[1],\"After\":\"2:00\"}", "{\"BranchIDs\":[\"1\"],\"After\":\"\"}"} {
-		if makePilotContract(&result).decode(bad, &result) == nil {
+		if makeBotContract(&result).decode(bad, &result) == nil {
 			t.Fatal("invalid array or clock accepted")
 		}
 	}
@@ -435,18 +435,18 @@ func TestServicePreambleSingleAttempt(t *testing.T) {
 				"usage":   map[string]any{"completion_tokens": 113},
 			})
 		}))
-		turn := pilotTurn{}
-		ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: &turn, debug: true})
-		m := polzaModel{config: pilotModelConfig{Extraction: "test"}, client: server.Client(), endpoint: server.URL}
-		input := pilotModelInput{Services: []BookingService{{ID: 42, Name: "Стрижка"}}}
-		d, usage, err := m.Extract(ctx, pilotServiceInstruction, input)
+		turn := botTurn{}
+		ctx := context.WithValue(context.Background(), botTraceContextKey{}, &botTrace{turn: &turn, debug: true})
+		m := polzaModel{config: botModelConfig{Extraction: "test"}, client: server.Client(), endpoint: server.URL}
+		input := botModelInput{Services: []BookingService{{ID: 42, Name: "Стрижка"}}}
+		d, usage, err := m.Extract(ctx, botServiceInstruction, input)
 		server.Close()
 		if err != nil || d.ServiceID != 42 || calls != 1 || usage.OutputTokens != 113 || len(turn.Events) != 1 ||
 			turn.Events[0].Result != "ok" || !strings.Contains(turn.Events[0].Detail, "JSON") {
 			t.Fatalf("unexpected response: id=%d calls=%d err=%v events=%v", d.ServiceID, calls, err, turn.Events)
 		}
 		d.Intent = "intent_booking_create"
-		if pilotValidate(input, d) != nil || pilotValidate(pilotModelInput{}, d) == nil {
+		if botValidate(input, d) != nil || botValidate(botModelInput{}, d) == nil {
 			t.Fatal("catalog check lost")
 		}
 	}
@@ -461,13 +461,13 @@ func TestRejectAmbiguousModelEnvelope(t *testing.T) {
 		"Ответ: " + `{"ServiceID":42,"Other":true}`,
 	} {
 		dest := struct{ ServiceID int64 }{77}
-		if makePilotContract(&dest).decode(modelReplyObject(text), &dest) == nil || dest.ServiceID != 77 {
+		if makeBotContract(&dest).decode(modelReplyObject(text), &dest) == nil || dest.ServiceID != 77 {
 			t.Fatal("invalid reply applied")
 		}
 	}
 }
 
-func TestPilotServiceTraceContractAndCorrection(t *testing.T) {
+func TestBotServiceTraceContractAndCorrection(t *testing.T) {
 	for _, debug := range []bool{false, true} {
 		var calls int
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -491,10 +491,10 @@ func TestPilotServiceTraceContractAndCorrection(t *testing.T) {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": response}}}})
 		}))
-		turn := pilotTurn{}
-		ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: &turn, debug: debug})
-		m := polzaModel{config: pilotModelConfig{Extraction: "test"}, client: server.Client(), endpoint: server.URL}
-		d, _, err := m.Extract(ctx, pilotServiceInstruction, pilotModelInput{Message: "в сакко", State: pilotState{DateFrom: "2026-12-14", RequestedService: "стрижка"}})
+		turn := botTurn{}
+		ctx := context.WithValue(context.Background(), botTraceContextKey{}, &botTrace{turn: &turn, debug: debug})
+		m := polzaModel{config: botModelConfig{Extraction: "test"}, client: server.Client(), endpoint: server.URL}
+		d, _, err := m.Extract(ctx, botServiceInstruction, botModelInput{Message: "в сакко", State: botState{DateFrom: "2026-12-14", RequestedService: "стрижка"}})
 		server.Close()
 		if !errors.Is(err, errStructuredModelReply) || d.ServiceID != 0 || calls != 2 || len(turn.Events) != 2 || turn.Events[0].Result == "ok" || turn.Events[1].Result == "ok" {
 			t.Fatal("invalid response applied, retry or error event missing")
@@ -576,20 +576,20 @@ func TestPolzaSchemaEachStage(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": reply}}}})
 	}))
 	defer server.Close()
-	m := polzaModel{client: server.Client(), endpoint: server.URL, config: pilotModelConfig{Router: "m", Extraction: "m", Orchestrator: "m", UX: "m"}, profiles: map[string]func() polzaSchemaMode{"m": func() polzaSchemaMode { return polzaSchemaMode{strict: true} }}}
+	m := polzaModel{client: server.Client(), endpoint: server.URL, config: botModelConfig{Router: "m", Extraction: "m", Orchestrator: "m", UX: "m"}, profiles: map[string]func() polzaSchemaMode{"m": func() polzaSchemaMode { return polzaSchemaMode{strict: true} }}}
 	ctx := context.Background()
-	if _, _, err := m.Route(ctx, pilotPrompt("router"), pilotModelInput{}); err != nil {
+	if _, _, err := m.Route(ctx, botPrompt("router"), botModelInput{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := m.Clarify(ctx, pilotDecision{}, ""); err != nil {
+	if _, _, err := m.Clarify(ctx, botDecision{}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := m.Draft(ctx, pilotDraftInput{}); err != nil {
+	if _, _, err := m.Draft(ctx, botDraftInput{}); err != nil {
 		t.Fatal(err)
 	}
-	stages := []string{pilotPromoInstruction, "prepare_cancel", "prepare_reschedule", pilotAppointmentInstruction, pilotComplaintInstruction, pilotServiceInformationInstruction, pilotBranchInformationInstruction, pilotBranchInstruction, pilotServiceInstruction, pilotTimingInstruction}
+	stages := []string{botPromoInstruction, "prepare_cancel", "prepare_reschedule", botAppointmentInstruction, botComplaintInstruction, botServiceInformationInstruction, botBranchInformationInstruction, botBranchInstruction, botServiceInstruction, botTimingInstruction}
 	for _, stage := range stages {
-		if _, _, err := m.Extract(ctx, stage, pilotModelInput{}); err != nil {
+		if _, _, err := m.Extract(ctx, stage, botModelInput{}); err != nil {
 			t.Fatal(stage, err)
 		}
 	}
@@ -598,13 +598,13 @@ func TestPolzaSchemaEachStage(t *testing.T) {
 	}
 }
 
-func TestNestedPilotContract(t *testing.T) {
+func TestNestedBotContract(t *testing.T) {
 	type record struct {
 		Variant      struct{ Dates []BookingDateRange }
 		Alternatives []BookingAlternative
 	}
 	var output record
-	c := makePilotContract(&output)
+	c := makeBotContract(&output)
 	valid := `{"Variant":{"Dates":[{"From":"2026-12-17","To":"2026-12-17"}]},"Alternatives":[]}`
 	if issue := c.decode(valid, &output); issue != nil || len(output.Variant.Dates) != 1 {
 		t.Fatal(issue)
@@ -648,8 +648,8 @@ func TestNestedPilotContract(t *testing.T) {
 	inspect(schema)
 }
 
-func TestPilotAlternativeScopeAndTransfer(t *testing.T) {
-	in := pilotModelInput{State: pilotState{Alternatives: []BookingAlternative{{
+func TestBotAlternativeScopeAndTransfer(t *testing.T) {
+	in := botModelInput{State: botState{Alternatives: []BookingAlternative{{
 		BranchIDs: []int64{7}, MasterIDs: []int64{999}, MasterNames: []string{"Анна"},
 		DateRanges:  []BookingDateRange{{From: "2026-12-15", To: "2026-12-15"}, {From: "2026-12-17", To: "2026-12-17"}},
 		TimeWindows: []BookingTimeWindow{{From: "14:00", FromExclusive: true}},
@@ -667,7 +667,7 @@ func TestPilotAlternativeScopeAndTransfer(t *testing.T) {
 			t.Error("bad input")
 		}
 		reply := "{}"
-		if strings.HasPrefix(instruction, pilotPrompt(pilotBranchInstruction)) {
+		if strings.HasPrefix(instruction, botPrompt(botBranchInstruction)) {
 			saved := string(input["Alternatives"])
 			if !strings.Contains(saved, "Анна") || strings.Contains(saved, "MasterIDs") || strings.Contains(saved, "null") || !strings.Contains(saved, `"PreferredBranchIDs":[]`) {
 				t.Error("invalid serialized alternatives")
@@ -680,12 +680,12 @@ func TestPilotAlternativeScopeAndTransfer(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": reply}}}})
 	}))
 	defer server.Close()
-	m := polzaModel{config: pilotModelConfig{Extraction: "test"}, client: server.Client(), endpoint: server.URL}
-	d, _, err := m.Extract(ctx, pilotBranchInstruction, in)
+	m := polzaModel{config: botModelConfig{Extraction: "test"}, client: server.Client(), endpoint: server.URL}
+	d, _, err := m.Extract(ctx, botBranchInstruction, in)
 	if err != nil || len(d.Alternatives) != 1 || len(d.Alternatives[0].DateRanges) != 2 || len(d.Alternatives[0].MasterIDs) != 0 || !d.Alternatives[0].TimeWindows[0].FromExclusive {
 		t.Fatalf("lost alternatives: %+v %v", d, err)
 	}
-	if _, _, err = m.Extract(ctx, pilotTimingInstruction, in); err != nil {
+	if _, _, err = m.Extract(ctx, botTimingInstruction, in); err != nil {
 		t.Fatal(err)
 	}
 }

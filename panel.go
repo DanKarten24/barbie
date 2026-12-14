@@ -34,8 +34,8 @@ type panelPage struct {
 	Login             string
 	Admin             bool
 	ManageDiagnostics bool
-	PilotDebug        bool
-	LLM               pilotModelConfig
+	BotDebug        bool
+	LLM               botModelConfig
 	PolzaBalance      string
 	ModelCatalog      map[string]bool
 	Settings          bool
@@ -88,11 +88,16 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	mux.Handle("POST /login", withTenant(db, domain, signIn(db, domain, dummyHash)))
 	mux.Handle("GET /{$}", requireAccount(db, domain, true, false, showDialogs(db, credentials)))
 	mux.Handle("GET /dialogs/{provider}/{account}/{conversation}", requireAccount(db, domain, true, false, showDialogs(db, credentials)))
-	pilot := requireAccount(db, domain, true, true, showPilot(db, credentials))
+	bot := requireAccount(db, domain, true, true, showBot(db, credentials))
 	bookingCheck := requireAccount(db, domain, true, true, showBookingCheck(credentials))
-	mux.Handle("GET /pilot", pilot)
-	mux.Handle("POST /pilot", pilot)
-	mux.Handle("GET /pilot/debug", requireAccount(db, domain, false, true, showPilotPayload(db)))
+	mux.Handle("GET /bot", bot)
+	mux.Handle("POST /bot", bot)
+	debugPayload := requireAccount(db, domain, false, true, showBotPayload(db))
+	mux.Handle("GET /bot/debug", debugPayload)
+	// Existing bookmarks and already open tabs.
+	mux.Handle("GET /pilot", bot)
+	mux.Handle("POST /pilot", bot)
+	mux.Handle("GET /pilot/debug", debugPayload)
 	mux.Handle("GET /booking-check", bookingCheck)
 	mux.Handle("POST /booking-check", bookingCheck)
 	diagnostics := requireAccount(db, domain, true, true, showDiagnostics(db))
@@ -103,7 +108,7 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	mux.Handle("POST /alerts/read", requireAccount(db, domain, false, true, alertStatus(db)))
 	mux.Handle("GET /alerts", requireAccount(db, domain, true, true, showAlerts(db)))
 	mux.Handle("GET /settings", requireAccount(db, domain, true, true, credentials.showSettings))
-	mux.Handle("POST /settings/debug", requireAccount(db, domain, true, true, savePilotDebugSetting(db)))
+	mux.Handle("POST /settings/debug", requireAccount(db, domain, true, true, saveBotDebugSetting(db)))
 	mux.Handle("POST /settings/llm", requireAccount(db, domain, true, true, credentials.saveLLMSettings))
 	mux.Handle("POST /settings/{provider}", requireAccount(db, domain, true, true, credentials.saveSettings))
 	mux.Handle("POST /settings/{provider}/test", requireAccount(db, domain, true, true,

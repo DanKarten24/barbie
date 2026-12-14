@@ -33,7 +33,7 @@ func checkBookingCLI(ctx context.Context, db *sql.DB, slug string, args []string
 		return err
 	}
 	adapter := yclientsBooking{store, tenantID, providerHTTPClient(), yclientsAPI}
-	ctx = context.WithValue(ctx, bookingTraceKey{}, pilotID())
+	ctx = context.WithValue(ctx, bookingTraceKey{}, botID())
 	if len(args) == 0 {
 		companies, err := adapter.eligibleCompanies(ctx)
 		if err != nil {

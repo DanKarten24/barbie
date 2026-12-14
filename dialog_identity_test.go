@@ -29,9 +29,25 @@ func (a *identityCatalog) GetAppointments(_ context.Context, q BookingClientQuer
 	return []BookingAppointment{a.appointment}, nil
 }
 
+func TestPhoneVisibleOnlyInIdentificationDebug(t *testing.T) {
+	for _, debug := range []bool{false, true} {
+		turn := botTurn{}
+		ctx := context.WithValue(context.Background(), botTraceContextKey{}, &botTrace{turn: &turn, debug: debug})
+		ctx = context.WithValue(ctx, botPhoneContextKey{}, "79991234567")
+		resolveBotPhone(ctx, false)
+		raw, _ := json.Marshal(turn)
+		if strings.Contains(string(raw), "79991234567") || (!debug && len(turn.Payloads) != 0) {
+			t.Fatal("phone outside debug")
+		}
+		if debug && (len(turn.Payloads) != 1 || !strings.Contains(turn.Payloads[0].Output, `"Телефон":"79991234567"`)) {
+			t.Fatal("missing full phone in debug")
+		}
+	}
+}
+
 func TestDialogIdentityLookup(t *testing.T) {
 	now := time.Now()
-	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_appointment_check", AppointmentRequest: pilotAppointmentRequest{Mode: "current", Fact: "branch"}}}
+	model := scriptedBotModel{decision: botDecision{Intent: "intent_appointment_check", AppointmentRequest: botAppointmentRequest{Mode: "current", Fact: "branch"}}}
 	for _, tc := range []struct {
 		name, source, message string
 		empty, fail           bool
@@ -59,8 +75,8 @@ func TestDialogIdentityLookup(t *testing.T) {
 				return "79991234567", tc.source
 			}
 			catalog := &identityCatalog{appointmentLookupFixture: &appointmentLookupFixture{appointment: BookingAppointment{BranchID: 2, StartAt: now.Add(time.Hour)}}, empty: tc.empty, fail: tc.fail}
-			turn := pilotRun(ctx, catalog, model, pilotState{}, modelText(tc.message), pilotID(), now, true)
-			if tc.empty && turn.Reply != pilotPrompt("appointment_alternate_phone_question") {
+			turn := botRun(ctx, catalog, model, botState{}, modelText(tc.message), botID(), now, true)
+			if tc.empty && turn.Reply != botPrompt("appointment_alternate_phone_question") {
 				t.Error("expected an alternate phone question after an empty profile lookup")
 			}
 			got := turn.Reply

@@ -234,9 +234,9 @@ nav .settings { margin-top: auto; }
 .chat-day { align-self: center; }
 .older { display: block; margin: 0 auto 12px; padding: 6px 12px; color: #345376; background: transparent; border: 0; cursor: pointer; }
 .older[hidden] { display: none; }
-.pilot-turn-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.pilot-turn-header > p { margin: 0; }
-.pilot-turn-header button { padding: 6px 12px; }
+.bot-turn-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.bot-turn-header > p { margin: 0; }
+.bot-turn-header button { padding: 6px 12px; }
 .debug-switch { display: inline-flex; align-items: center; justify-self: start; gap: 8px; padding: 6px 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .debug-switch:focus-visible { outline: 2px solid #2563eb; outline-offset: 4px; }
 .debug-switch-track { position: relative; width: 36px; height: 20px; border-radius: 999px; background: #64748b; }
@@ -293,7 +293,7 @@ nav .settings { margin-top: auto; }
 .log-group .log-selected { background:#fff1cd; box-shadow:inset 3px 0 #d89218; }
 .trace-search input { margin-bottom:0; }
 
-.pilot-journal {
+.bot-journal {
   box-sizing: border-box;
   width: min(1120px, calc(100% - 24px));
   max-height: 90dvh;
@@ -301,8 +301,8 @@ nav .settings { margin-top: auto; }
   border: 1px solid #c5ceda;
   border-radius: 12px;
 }
-.pilot-journal::backdrop { background: rgb(20 30 48 / 55%); }
-.pilot-journal [hidden] { display: none; }
+.bot-journal::backdrop { background: rgb(20 30 48 / 55%); }
+.bot-journal [hidden] { display: none; }
 .trace h3, .trace h4, .trace p { margin: 0; overflow-wrap: anywhere; }
 .trace h3 { font-size: 17px; }
 .trace h4 { font-size: 14px; }

@@ -27,17 +27,17 @@ func serviceKey(s string) string {
 }
 
 func (p *baseServicePolicy) compile(source string, levels map[string]string) error {
-	if err := validateSpecSection(source, servicePolicyPath, "runtime_contract.pilot_base_services", p); err != nil {
+	if err := validateSpecSection(source, servicePolicyPath, "runtime_contract.bot_base_services", p); err != nil {
 		return err
 	}
 	if p.Rules == nil {
-		return fmt.Errorf("%s: pilot_base_services.rules must be a list", servicePolicyPath)
+		return fmt.Errorf("%s: bot_base_services.rules must be a list", servicePolicyPath)
 	}
 	p.lookup = make(map[string]int)
 	ids := map[string]bool{}
 	for i, r := range p.Rules {
-		if !decisionIDPattern.MatchString(r.ID) || ids[r.ID] || len(r.Phrases) == 0 || serviceKey(r.CatalogName) == "" || strings.TrimSpace(r.Question) == "" || utf8.RuneCountInString(r.Question) > 500 || pilotDraftClock.MatchString(r.Question) {
-			return fmt.Errorf("%s: invalid pilot_base_services.rules[%d]", servicePolicyPath, i)
+		if !decisionIDPattern.MatchString(r.ID) || ids[r.ID] || len(r.Phrases) == 0 || serviceKey(r.CatalogName) == "" || strings.TrimSpace(r.Question) == "" || utf8.RuneCountInString(r.Question) > 500 || botDraftClock.MatchString(r.Question) {
+			return fmt.Errorf("%s: invalid bot_base_services.rules[%d]", servicePolicyPath, i)
 		}
 		ids[r.ID] = true
 		for level, name := range r.ByLevel {
@@ -65,7 +65,7 @@ func (r baseServiceRule) target(level string) string {
 
 // Match only complete, explicit aliases. Never select by substring, price,
 // catalog order or a provider ID from another branch.
-func (p baseServicePolicy) resolve(in pilotModelInput) (baseServiceRule, int64, bool) {
+func (p baseServicePolicy) resolve(in botModelInput) (baseServiceRule, int64, bool) {
 	i, ok := p.lookup[serviceKey(in.State.RequestedService)]
 	if !ok || in.State.Service.ID != 0 {
 		return baseServiceRule{}, 0, false
@@ -89,7 +89,7 @@ func (p baseServicePolicy) resolve(in pilotModelInput) (baseServiceRule, int64, 
 }
 
 // The service matcher has no calendar or master selection responsibilities.
-func pilotServicePayload(ctx context.Context, in pilotModelInput) any {
+func botServicePayload(ctx context.Context, in botModelInput) any {
 	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
 	services := make([]modelEntity, 0, len(in.Services))
 	for _, s := range in.Services {

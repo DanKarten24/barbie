@@ -17,7 +17,7 @@ var (
 type alternativeDay struct {
 	Query     BookingSlotQuery
 	Variants  []int // one-based indices in the customer's request and in Debug
-	candidate pilotFlexibleBranch
+	candidate botFlexibleBranch
 	start     time.Time
 	priority  bool
 }
@@ -26,7 +26,7 @@ func allowsID(id int64, required, excluded []int64) bool {
 	return !slices.Contains(excluded, id) && (len(required) == 0 || slices.Contains(required, id))
 }
 
-func allowedAlternativeMasters(a BookingAlternative, c pilotFlexibleBranch) []int64 {
+func allowedAlternativeMasters(a BookingAlternative, c botFlexibleBranch) []int64 {
 	var ids []int64
 	for _, m := range c.Masters {
 		if m.ID > 0 && (c.Master.ID == 0 || c.Master.ID == m.ID) && allowsID(m.ID, a.MasterIDs, a.ExcludedMasterIDs) {
@@ -36,7 +36,7 @@ func allowedAlternativeMasters(a BookingAlternative, c pilotFlexibleBranch) []in
 	return ids
 }
 
-func alternativeRanges(a BookingAlternative, state pilotState, today time.Time) []BookingDateRange {
+func alternativeRanges(a BookingAlternative, state botState, today time.Time) []BookingDateRange {
 	if len(a.DateRanges) > 0 {
 		return a.DateRanges
 	}
@@ -56,7 +56,7 @@ func alternativeRanges(a BookingAlternative, state pilotState, today time.Time) 
 	return []BookingDateRange{{From: from, To: to}}
 }
 
-func alternativePlan(candidates []pilotFlexibleBranch, state pilotState, recheck *BookingSlot) ([]alternativeDay, error) {
+func alternativePlan(candidates []botFlexibleBranch, state botState, recheck *BookingSlot) ([]alternativeDay, error) {
 	policy := activeSpecBundle.searchPolicy
 	type key struct {
 		branch, service int64
@@ -176,7 +176,7 @@ func alternativePlan(candidates []pilotFlexibleBranch, state pilotState, recheck
 	return plan, nil
 }
 
-func alternativeTime(a BookingAlternative, state pilotState, clock string) bool {
+func alternativeTime(a BookingAlternative, state botState, clock string) bool {
 	if len(a.TimeWindows) == 0 {
 		return (state.PreferredTime == "" || clock == state.PreferredTime) && (state.After == "" || clock > state.After || clock == state.After && !state.AfterExclusive)
 	}
@@ -192,7 +192,7 @@ type alternativeMatch struct {
 	Priority bool
 }
 
-func (d alternativeDay) match(s BookingSlot, state pilotState) alternativeMatch {
+func (d alternativeDay) match(s BookingSlot, state botState) alternativeMatch {
 	best := alternativeMatch{Slot: s, Priority: d.priority}
 	for _, v := range d.Variants {
 		a := state.Alternatives[v-1]
@@ -265,7 +265,7 @@ passes:
 			if pass == 0 && seenDates[date] || pass == 1 && seenVariants[m.Variant] {
 				continue
 			}
-			if slices.ContainsFunc(result, func(s BookingSlot) bool { return samePilotSlot(m.Slot, s) }) {
+			if slices.ContainsFunc(result, func(s BookingSlot) bool { return sameBotSlot(m.Slot, s) }) {
 				continue
 			}
 			result = append(result, m.Slot)
@@ -285,10 +285,10 @@ passes:
 	return result
 }
 
-func (f pilotFlexibleInput) searchAlternatives(candidates []pilotFlexibleBranch, state pilotState, recheck *BookingSlot) ([]BookingSlot, error) {
+func (f botFlexibleInput) searchAlternatives(candidates []botFlexibleBranch, state botState, recheck *BookingSlot) ([]BookingSlot, error) {
 	started := time.Now()
 	policy := activeSpecBundle.searchPolicy
-	trace, _ := f.Context.Value(pilotTraceContextKey{}).(*pilotTrace)
+	trace, _ := f.Context.Value(botTraceContextKey{}).(*botTrace)
 	debug := trace != nil && trace.debug
 	plan, err := alternativePlan(candidates, state, recheck)
 	if err != nil {
@@ -337,10 +337,10 @@ func (f pilotFlexibleInput) searchAlternatives(candidates []pilotFlexibleBranch,
 			}
 			return nil, err
 		}
-		filtered, rejected := pilotFilterSlots(raw, q.BranchID, q.ServiceID, q.MasterID, task.candidate.Masters, q.Date, "", false, f.Now)
+		filtered, rejected := botFilterSlots(raw, q.BranchID, q.ServiceID, q.MasterID, task.candidate.Masters, q.Date, "", false, f.Now)
 		before := len(matches)
 		for _, slot := range filtered {
-			if recheck != nil && !samePilotSlot(*recheck, slot) {
+			if recheck != nil && !sameBotSlot(*recheck, slot) {
 				rejected["Другое окно"]++
 				continue
 			}
@@ -358,7 +358,7 @@ func (f pilotFlexibleInput) searchAlternatives(candidates []pilotFlexibleBranch,
 			trace.data(task, map[string]any{"Отклонены": rejected, "Подходят": matches[before:]})
 		}
 	}
-	selected := rankAlternativeMatches(matches, policy.Strategy, pilotSlotOfferLimit())
+	selected := rankAlternativeMatches(matches, policy.Strategy, botSlotOfferLimit())
 	event = f.Event("alternative-plan", "ok", "alternative_offer_ranked", started)
 	event.Why = "Отобрать подходящие окна без повторов"
 	event.Detail = fmt.Sprintf("Стратегия %s · проверок %d · отобрано %d", policy.Strategy, reads, len(selected))

@@ -271,7 +271,7 @@ test_cases:
     expected: "packet is sent or queued with deterministic_fallback and automation remains stopped"
 
 human_notes:
-  - "Soft handoff stays deferred until pilot shows need."
+  - "Soft handoff stays deferred until bot shows need."
   - "The packet must be short enough for operator to read quickly."
   - "Packet summaries are operator aids, not sources of truth for automated runtime actions."
   - "MVP intentionally routes all pre-booking consultation media about desired service result to controlled handoff, even if some simple cases could be automated later."

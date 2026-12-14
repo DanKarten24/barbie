@@ -16,7 +16,7 @@ func TestRuntimeSourcesRejectIncompatibleFields(t *testing.T) {
 		{transitionSpecPath, "draft_only_read_limits:", "draft_only_read_limits:\n    unknown_limit: 1", "unknown_limit"},
 		{questionSpecPath, "missing_service: service", "missing_service: branch", "missing_service"},
 		{questionSpecPath, "expected_answer_for_contract:", "expected_answer_for_contract:\n    extra_key: true", "extra_key"},
-		{"specs/core/orchestrator.yaml", "pilot_model_limits:", "pilot_model_limits:\n  retry_typo: 5", "retry_typo"},
+		{"specs/core/orchestrator.yaml", "bot_model_limits:", "bot_model_limits:\n  retry_typo: 5", "retry_typo"},
 		{"specs/modules/shared/date-normalization.yaml", "first_day: 1,", "first_day: 1, typo: 2,", "typo"},
 	} {
 		t.Run(tc.field, func(t *testing.T) {

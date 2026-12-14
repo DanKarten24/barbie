@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-type contextCatalog struct{ pilotFixture }
+type contextCatalog struct{ botFixture }
 
 func (contextCatalog) GetBranches(context.Context) ([]BookingBranch, error) {
 	return []BookingBranch{{ID: 1, Name: "Гоголя, 33", TimeZone: "Europe/Moscow"}, {ID: 2, Name: "Сакко, 16", TimeZone: "Europe/Moscow"}, {ID: 3, Name: "Говорова, 50/1", TimeZone: "Europe/Moscow"}}, nil
@@ -21,7 +21,7 @@ func (contextCatalog) GetMasters(context.Context, int64, int64) ([]BookingMaster
 	return []BookingMaster{{ID: 1, Name: "Анна", Specialization: "Мастер маникюра"}, {ID: 2, Name: "Елена", Specialization: "ТОП-мастер"}}, nil
 }
 func (c contextCatalog) SearchAvailableSlots(ctx context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
-	slots, err := c.pilotFixture.SearchAvailableSlots(ctx, q)
+	slots, err := c.botFixture.SearchAvailableSlots(ctx, q)
 	if err == nil {
 		top := slots[0]
 		top.MasterID = 2
@@ -52,19 +52,19 @@ func TestBookingContextFromActualConversation(t *testing.T) {
 		instruction, payload := req.Messages[0].Content, req.Messages[1].Content
 		var reply string
 		switch {
-		case strings.HasPrefix(instruction, pilotPrompt("router")):
+		case strings.HasPrefix(instruction, botPrompt("router")):
 			reply = `{"Intent":"intent_booking_create"}`
-		case strings.HasPrefix(instruction, pilotPrompt("branch")):
+		case strings.HasPrefix(instruction, botPrompt("branch")):
 			if !strings.Contains(payload, "гоголя 33") || !strings.Contains(instruction, "ResumeBooking") {
 				t.Error("missing history or prompt")
 			}
 			reply = `{"ResumeBooking":true,"RequestedService":"маникюр","MasterLevel":"standard","DateFrom":"2026-12-21"}`
-		case strings.HasPrefix(instruction, pilotPrompt("service")):
+		case strings.HasPrefix(instruction, botPrompt("service")):
 			if !strings.Contains(payload, `"BranchID":1`) || !strings.Contains(payload, `"RequestedService":"маникюр"`) {
 				t.Error("service lost branch or wording")
 			}
 			reply = `{"ServiceID":1}`
-		case strings.HasPrefix(instruction, pilotPrompt("master_only")):
+		case strings.HasPrefix(instruction, botPrompt("master_only")):
 			if strings.Contains(instruction, "DateNeedsClarification") {
 				t.Error("master selection must not re-extract dates")
 			}
@@ -79,8 +79,8 @@ func TestBookingContextFromActualConversation(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": fullContractReply(t, instruction, reply)}, "finish_reason": "stop"}}})
 	}))
 	defer server.Close()
-	model := polzaModel{config: pilotModelConfig{Router: "router", Extraction: "extract"}, token: "test", endpoint: server.URL, client: server.Client()}
-	turn := pilotRun(ctx, contextCatalog{}, model, pilotState{}, "к мастеру, после 20 декабря", pilotID(), now, true)
+	model := polzaModel{config: botModelConfig{Router: "router", Extraction: "extract"}, token: "test", endpoint: server.URL, client: server.Client()}
+	turn := botRun(ctx, contextCatalog{}, model, botState{}, "к мастеру, после 20 декабря", botID(), now, true)
 	if turn.State.Step != "slot" || len(turn.State.Options) == 0 || !strings.Contains(turn.Reply, "Гоголя, 33") {
 		t.Fatalf("expected offer, got %s %s", turn.State.Step, turn.Reply)
 	}
@@ -112,7 +112,7 @@ func TestBookingContextFromActualConversation(t *testing.T) {
 
 func TestPreviewRestoresParametersButRequiresSentOffer(t *testing.T) {
 	now := time.Now().UTC()
-	state := pilotState{Version: 4, SpecsVersion: pilotSpecsVersion, Intent: "intent_booking_create", Step: "confirmation", Branch: BookingBranch{ID: 1}, Service: BookingService{ID: 2}, Master: BookingMaster{ID: 4}, After: "17:00", DateFrom: "2026-12-21", DateTo: "2026-12-27", OfferID: "offer", Selected: &BookingSlot{MasterID: 4}, PreviewSource: "1", PreviewReplyHash: previewReplyHash("Подтверждаете?")}
+	state := botState{Version: 4, SpecsVersion: botSpecsVersion, Intent: "intent_booking_create", Step: "confirmation", Branch: BookingBranch{ID: 1}, Service: BookingService{ID: 2}, Master: BookingMaster{ID: 4}, After: "17:00", DateFrom: "2026-12-21", DateTo: "2026-12-27", OfferID: "offer", Selected: &BookingSlot{MasterID: 4}, PreviewSource: "1", PreviewReplyHash: previewReplyHash("Подтверждаете?")}
 	state.Wishes, state.MasterLevel, state.RequestedMaster = "у окна", "standard", "Анна"
 	stored, _ := json.Marshal(state)
 	ts := now.Format(time.RFC3339Nano)
@@ -133,33 +133,33 @@ func TestPreviewRestoresParametersButRequiresSentOffer(t *testing.T) {
 	}
 }
 
-type newBookingModel struct{ scriptedPilotModel }
+type newBookingModel struct{ scriptedBotModel }
 
-func (m newBookingModel) Route(context.Context, string, pilotModelInput) (pilotDecision, pilotUsage, error) {
-	return pilotDecision{Intent: "intent_booking_create", NewBooking: true}, pilotUsage{}, nil
+func (m newBookingModel) Route(context.Context, string, botModelInput) (botDecision, botUsage, error) {
+	return botDecision{Intent: "intent_booking_create", NewBooking: true}, botUsage{}, nil
 }
 
 func TestBookingSideTopicChangeAndReset(t *testing.T) {
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
-	s := pilotState{Intent: "intent_booking_create", Step: "date", Branch: BookingBranch{ID: 1}, Service: BookingService{ID: 1}, RequestedService: "маникюр", After: "17:00"}
+	s := botState{Intent: "intent_booking_create", Step: "date", Branch: BookingBranch{ID: 1}, Service: BookingService{ID: 1}, RequestedService: "маникюр", After: "17:00"}
 	s.MasterLevel, s.Wishes = "standard", "у окна"
-	run := func(m pilotModel) pilotTurn {
-		return pilotRun(context.Background(), pilotFixture{}, m, s, "запись", pilotID(), now, false)
+	run := func(m botModel) botTurn {
+		return botRun(context.Background(), botFixture{}, m, s, "запись", botID(), now, false)
 	}
-	promo := run(scriptedPilotModel{decision: pilotDecision{Intent: "intent_promo_welcome", GeneralWelcomeQuestion: true}})
+	promo := run(scriptedBotModel{decision: botDecision{Intent: "intent_promo_welcome", GeneralWelcomeQuestion: true}})
 	if promo.State.Step != "date" || promo.State.Intent != s.Intent || promo.State.Wishes != "у окна" || promo.Reply == "" {
 		t.Fatal("promo interrupted booking")
 	}
 	s = promo.State
-	change := run(scriptedPilotModel{decision: pilotDecision{Intent: s.Intent, BranchID: 2, ServiceID: 1, Date: "2026-12-21", ClearTime: true, AnyMaster: true}})
+	change := run(scriptedBotModel{decision: botDecision{Intent: s.Intent, BranchID: 2, ServiceID: 1, Date: "2026-12-21", ClearTime: true, AnyMaster: true}})
 	if change.State.Branch.ID != 2 || change.State.MasterLevel != "" || change.State.After != "" || change.State.Wishes != "у окна" {
 		t.Fatalf("change: %+v", change.State)
 	}
-	fresh := run(newBookingModel{scriptedPilotModel{decision: pilotDecision{Intent: s.Intent}}})
+	fresh := run(newBookingModel{scriptedBotModel{decision: botDecision{Intent: s.Intent}}})
 	if fresh.State.Branch.ID != 0 || fresh.State.Wishes != "" || fresh.State.Service.ID != 0 || fresh.State.After != "" {
 		t.Fatal("prior task leaked")
 	}
-	anyBranch := run(scriptedPilotModel{decision: pilotDecision{Intent: s.Intent, AnyBranch: true, ServiceID: 1, Nearest: true}})
+	anyBranch := run(scriptedBotModel{decision: botDecision{Intent: s.Intent, AnyBranch: true, ServiceID: 1, Nearest: true}})
 	if !slices.Equal(anyBranch.State.BranchChoices, []int64{1, 2}) {
 		t.Fatal("did not expand branch scope")
 	}
@@ -180,20 +180,20 @@ func (c visitContextCatalog) GetVisitHistory(_ context.Context, q BookingClientQ
 func TestRequestedVisitPreference(t *testing.T) {
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	c := visitContextCatalog{appointmentLookupFixture: &appointmentLookupFixture{}}
-	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", UseLastVisit: true, RequestedService: "маникюр", ServiceID: 1}}
-	run := func(ctx context.Context) pilotTurn {
-		return pilotRun(ctx, c, model, pilotState{}, "как в прошлый раз", pilotID(), now, false)
+	model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", UseLastVisit: true, RequestedService: "маникюр", ServiceID: 1}}
+	run := func(ctx context.Context) botTurn {
+		return botRun(ctx, c, model, botState{}, "как в прошлый раз", botID(), now, false)
 	}
 	run(context.Background())
 	if c.calls != 0 {
 		t.Fatal("read without identity")
 	}
-	ctx := context.WithValue(context.Background(), pilotPhoneContextKey{}, "79991234567")
+	ctx := context.WithValue(context.Background(), botPhoneContextKey{}, "79991234567")
 	if turn := run(ctx); turn.State.Branch.ID != 2 || c.calls != 2 {
 		t.Fatal("expected most recent visit")
 	}
 	c.fail = true
-	if turn := run(ctx); turn.State.Branch.ID != 0 || !slices.ContainsFunc(turn.Events, func(e pilotEvent) bool { return e.Component == "visit-history-read" && e.Result == "error" }) {
+	if turn := run(ctx); turn.State.Branch.ID != 0 || !slices.ContainsFunc(turn.Events, func(e botEvent) bool { return e.Component == "visit-history-read" && e.Result == "error" }) {
 		t.Fatal("partial result or missing diagnostic")
 	}
 	model.decision.BranchID = 1
@@ -205,8 +205,8 @@ func TestRequestedVisitPreference(t *testing.T) {
 
 func TestRepeatedPreviewStartsWithPriorParameters(t *testing.T) {
 	ts := time.Now().Format(time.RFC3339Nano)
-	base := pilotState{Intent: "intent_booking_create", Branch: BookingBranch{ID: 1}, RequestedService: "маникюр", OfferID: "old"}
-	state := pilotState{Version: 8, SpecsVersion: pilotSpecsVersion, Intent: base.Intent, PreviewSource: "m", PreviewBase: &base, Branch: BookingBranch{ID: 2}, OfferID: "unsent"}
+	base := botState{Intent: "intent_booking_create", Branch: BookingBranch{ID: 1}, RequestedService: "маникюр", OfferID: "old"}
+	state := botState{Version: 8, SpecsVersion: botSpecsVersion, Intent: base.Intent, PreviewSource: "m", PreviewBase: &base, Branch: BookingBranch{ID: 2}, OfferID: "unsent"}
 	stored, _ := json.Marshal(state)
 	restored, _ := previewBookingContext(stored, 8, []dialogMessage{{Local: "m", Timestamp: ts}})
 	if restored.Branch.ID != 1 || restored.Version != 8 || restored.PreviewBase != nil || restored.OfferID != "" {
@@ -216,13 +216,13 @@ func TestRepeatedPreviewStartsWithPriorParameters(t *testing.T) {
 
 func TestExactTimeSurvivesBranchQuestion(t *testing.T) {
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
-	model := scriptedPilotModel{decision: pilotDecision{Intent: "intent_booking_create", RequestedService: "маникюр", DateFrom: "2026-12-21", Time: "19:00"}}
-	first := pilotRun(context.Background(), pilotFixture{}, model, pilotState{}, "на маникюр с 21 декабря в 19:00", pilotID(), now, false)
+	model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", RequestedService: "маникюр", DateFrom: "2026-12-21", Time: "19:00"}}
+	first := botRun(context.Background(), botFixture{}, model, botState{}, "на маникюр с 21 декабря в 19:00", botID(), now, false)
 	if first.State.Step != "branch" || first.State.PreferredTime != "19:00" {
 		t.Fatal("lost time before branch choice")
 	}
-	model.decision = pilotDecision{Intent: "intent_booking_create", BranchID: 1, ServiceID: 1}
-	next := pilotRun(context.Background(), pilotFixture{}, model, first.State, "На Тверской", pilotID(), now, false)
+	model.decision = botDecision{Intent: "intent_booking_create", BranchID: 1, ServiceID: 1}
+	next := botRun(context.Background(), botFixture{}, model, first.State, "На Тверской", botID(), now, false)
 	if len(next.State.Options) != 1 || next.State.Options[0].StartAt.Format("15:04") != "19:00" {
 		t.Fatalf("expected 19:00, got %v", next.State.Options)
 	}

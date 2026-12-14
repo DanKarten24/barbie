@@ -100,7 +100,7 @@ func prepareBookingAlternatives(input []BookingAlternative, branches []BookingBr
 	return valid, rejected
 }
 
-func updateAlternatives(state *pilotState, d *pilotDecision, branches []BookingBranch) error {
+func updateAlternatives(state *botState, d *botDecision, branches []BookingBranch) error {
 	if d.ClearAlternatives && len(d.Alternatives) > 0 {
 		return errors.New("invalid_or_conflicting_date_fields")
 	}
@@ -215,7 +215,7 @@ func updateAlternatives(state *pilotState, d *pilotDecision, branches []BookingB
 
 // Resolve names against each branch's eligible staff. IDs are local to the
 // branch. Never let a missing required name become an unrestricted search.
-func resolvedSearchState(s pilotState, candidates []pilotFlexibleBranch) (pilotState, error) {
+func resolvedSearchState(s botState, candidates []botFlexibleBranch) (botState, error) {
 	if !slices.ContainsFunc(s.Alternatives, alternativeMasters) {
 		return s, nil
 	}

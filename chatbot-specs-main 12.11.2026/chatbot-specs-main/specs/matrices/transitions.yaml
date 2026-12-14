@@ -36,7 +36,7 @@ metadata:
   - secondary-intent-lifecycle
 # Safe replies when a model output cannot be used. No extra generation or
 # booking operation is needed to ask for a single missing parameter.
-pilot_prompts:
+bot_prompts:
   alternative_expired: Выбранное время больше недоступно. Проверить другие варианты?
   recovery_clarify_intent: Подскажите, пожалуйста, чем я могу вам помочь?
   recovery_ask_branch: В каком филиале вам было бы удобно записаться?

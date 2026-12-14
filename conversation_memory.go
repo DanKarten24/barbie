@@ -25,7 +25,7 @@ type memoryRequest struct {
 	db             *sql.DB
 	tenant         int64
 	key            dialogKey
-	login, pilotID string
+	login, botID string
 	version        int64
 	last, message  string
 }
@@ -59,15 +59,15 @@ func withConversationMemory(ctx context.Context, req memoryRequest) context.Cont
 }
 
 func (r memoryRequest) scope() string {
-	raw, _ := json.Marshal([]string{strconv.FormatInt(r.tenant, 10), r.key.Provider, r.key.AccountID, r.key.ConversationID, r.login, r.pilotID})
+	raw, _ := json.Marshal([]string{strconv.FormatInt(r.tenant, 10), r.key.Provider, r.key.AccountID, r.key.ConversationID, r.login, r.botID})
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
 func (r memoryRequest) lines(ctx context.Context, now time.Time) ([]memoryLine, error) {
 	var lines []memoryLine
-	if r.pilotID != "" {
+	if r.botID != "" {
 		rows, err := r.db.QueryContext(ctx, `SELECT request_id,created_at,coalesce(turn->>'Message',''),coalesce(turn->>'Reply','')
-   FROM pilot_turns WHERE tenant_id=$1 AND login=$2 AND conversation_id=$3 AND version <= $4 ORDER BY version`, r.tenant, r.login, r.pilotID, r.version)
+   FROM pilot_turns WHERE tenant_id=$1 AND login=$2 AND conversation_id=$3 AND version <= $4 ORDER BY version`, r.tenant, r.login, r.botID, r.version)
 		if err != nil {
 			return nil, err
 		}
@@ -115,14 +115,14 @@ func (r memoryRequest) lines(ctx context.Context, now time.Time) ([]memoryLine, 
 
 // Match the complete prefix, including edited, backfilled and reordered messages.
 // Replaying an older turn cannot overwrite or read a later snapshot.
-func memoryDigests(lines []memoryLine, pilot bool) []string {
+func memoryDigests(lines []memoryLine, bot bool) []string {
 	hash := sha256.New()
 	encoder := json.NewEncoder(hash)
-	encoder.Encode(pilotPrompt("conversation_memory"))
+	encoder.Encode(botPrompt("conversation_memory"))
 	digests := make([]string, len(lines))
 	for i, line := range lines {
 		// Test messages receive their database timestamp only after generation.
-		if pilot {
+		if bot {
 			line.SentAt = time.Time{}
 		}
 		encoder.Encode(line)
@@ -174,14 +174,14 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 	return next, nil
 }
 
-func (m polzaModel) remember(ctx context.Context, input memoryInput) (memoryPatch, pilotUsage, error) {
+func (m polzaModel) remember(ctx context.Context, input memoryInput) (memoryPatch, botUsage, error) {
 	var patch memoryPatch
-	usage, err := m.complete(ctx, "Память диалога", m.config.Extraction, pilotPrompt("conversation_memory"), input, &patch)
+	usage, err := m.complete(ctx, "Память диалога", m.config.Extraction, botPrompt("conversation_memory"), input, &patch)
 	return patch, usage, err
 }
 
 type memoryExtractor interface {
-	remember(context.Context, memoryInput) (memoryPatch, pilotUsage, error)
+	remember(context.Context, memoryInput) (memoryPatch, botUsage, error)
 }
 
 type memoryResult struct {
@@ -193,7 +193,7 @@ type memoryResult struct {
 
 var memoryInProgress sync.Map
 
-func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn *pilotTurn) (memoryResult, error) {
+func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn *botTurn) (memoryResult, error) {
 	var result memoryResult
 	scope := r.scope()
 	// Coalesce overlapping previews without holding a database connection during LLM calls.
@@ -214,7 +214,7 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	if err != nil {
 		return result, err
 	}
-	digests := memoryDigests(lines, r.pilotID != "")
+	digests := memoryDigests(lines, r.botID != "")
 	var raw []byte
 	var offset int
 	err = r.db.QueryRowContext(ctx, `SELECT message_count,facts FROM conversation_memory
@@ -300,7 +300,7 @@ func (fact memoryFact) current(now time.Time) bool {
 
 // The extractor can repeat a shared preference inside each date option.
 // Only collapse identical required names. Preserve genuinely different scopes.
-func collapseSharedMaster(d *pilotDecision) {
+func collapseSharedMaster(d *botDecision) {
 	if d.RequestedMaster == "" || d.AnyMaster || len(d.Alternatives) == 0 {
 		return
 	}
@@ -419,7 +419,7 @@ func (r memoryRequest) rememberStaffBranch(ctx context.Context, memory memoryRes
 	return err
 }
 
-func memoryDefaults(ctx context.Context, d *pilotDecision) {
+func memoryDefaults(ctx context.Context, d *botDecision) {
 	facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
 	if len(facts) == 0 {
 		return
