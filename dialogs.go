@@ -117,7 +117,10 @@ func loadDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialo
 		), ranked AS (
 			SELECT latest.*, row_number() OVER (ORDER BY sent_at DESC, id DESC) AS position FROM latest
 		), page AS (
-			SELECT count(*) + $3::bigint AS size FROM latest
+			SELECT greatest(count(*) + $3::bigint, (
+				SELECT position + $7::bigint - 1 FROM ranked
+				WHERE provider=$4 AND account_id=$5 AND conversation_id=$6
+			)) AS size FROM latest
 			WHERE (sent_at, id) >= (SELECT sent_at, id FROM messages WHERE tenant_id = $1 AND id = $2)
 		)
 		SELECT d.provider, d.account_id, d.conversation_id, COALESCE((SELECT sender FROM messages m WHERE m.tenant_id = $1 AND m.provider=d.provider AND m.account_id=d.account_id AND m.conversation_id=d.conversation_id AND NOT m.outgoing ORDER BY sent_at DESC,id DESC LIMIT 1), ''), CASE WHEN d.outgoing THEN 'Ответ · ' || d.body ELSE d.body END, d.has_attachments,
@@ -127,9 +130,8 @@ func loadDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialo
 			AND p.account_id = d.account_id AND p.conversation_id = d.conversation_id
 		CROSS JOIN page
 		WHERE d.position <= page.size + 1
-			OR (d.provider = $4 AND d.account_id = $5 AND d.conversation_id = $6)
 		ORDER BY d.position
-	`, tenantID, through, limit, selected.Provider, selected.AccountID, selected.ConversationID)
+	`, tenantID, through, limit, selected.Provider, selected.AccountID, selected.ConversationID, dialogPageSize)
 	if err != nil {
 		return nil, nil, 0, false, err
 	}

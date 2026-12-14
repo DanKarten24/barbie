@@ -151,7 +151,17 @@ nav .settings { margin-top: auto; }
   color: inherit;
   text-decoration: none;
 }
-.dialog-link:hover, .dialog-link[aria-current="page"] { background: #eef3fb; }
+.dialog-link:hover { background: #eef3fb; }
+.dialog-link[aria-current="page"] {
+  background: #edf4ff;
+  box-shadow: inset 0 0 0 2px #386bc2;
+  border-radius: 8px;
+}
+.dialog-list::after {
+  content: "";
+  display: block;
+  height: var(--dialog-tail, 0px);
+}
 .dialog-avatar {
   position: relative;
   display: grid;

@@ -235,6 +235,30 @@ function advanceLatestLocal(rows) {
 
 const dialogList = document.querySelector(".dialog-list");
 let dialogListMarkup = dialogList?.innerHTML;
+
+function selectedDialogOffset(list) {
+  const selected = list.querySelector('.dialog-link[aria-current="page"]');
+  if (!selected || !list.clientHeight) return null;
+  return selected.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientTop;
+}
+
+function positionSelectedDialog(list, align) {
+  const offset = selectedDialogOffset(list);
+  if (offset === null) return;
+  const target = list.scrollTop + offset;
+  const tail = parseFloat(list.style.getPropertyValue("--dialog-tail")) || 0;
+  const needed = Math.max(0, Math.ceil(target + list.clientHeight - (list.scrollHeight - tail)));
+  list.style.setProperty("--dialog-tail", needed + "px");
+  if (align) list.scrollTop = target;
+}
+
+if (dialogList) {
+  window.addEventListener("pageshow", () => requestAnimationFrame(() => positionSelectedDialog(dialogList, true)));
+  new ResizeObserver(() => {
+    const offset = selectedDialogOffset(dialogList);
+    positionSelectedDialog(dialogList, offset !== null && Math.abs(offset) < 2);
+  }).observe(dialogList);
+}
 dialogList?.addEventListener("click", event => {
   const button = event.target.closest(".load-older-dialogs");
   if (button) refreshDialogs(button);
@@ -258,9 +282,12 @@ async function refreshDialogs(button) {
     if (next && dialogListMarkup !== next.innerHTML) {
       dialogListMarkup = next.innerHTML;
       const scroll = list.scrollTop;
+      const offset = selectedDialogOffset(list);
+      const aligned = offset !== null && Math.abs(offset) < 2;
       list.replaceChildren(...next.childNodes);
       watchAvatars(list);
-      list.scrollTop = scroll;
+      positionSelectedDialog(list, aligned);
+      if (!aligned) list.scrollTop = scroll;
     }
     if (!button && historyPane && latestLocal) {
       for (let batch = 0; batch < 4; batch++) {
