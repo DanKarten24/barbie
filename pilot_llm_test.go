@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -90,7 +92,7 @@ func TestBookingDecisionUsesYamlCondition(t *testing.T) {
 }
 
 func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
-	models := make(chan string, 6)
+	models := make(chan string, 8)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer test-key" {
 			http.Error(w, "bad request", 400)
@@ -121,7 +123,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		}
 		models <- request.Model
 		replies := map[string]string{
-			"text/router":     `{"Intent":"intent_booking_create"}`,
+			"text/router":     `{"Intent":"intent_booking_create","NewBooking":false,"Secondary":[]}`,
 			"text/extraction": `{"ServiceID":3}`,
 			"text/advisor":    `{"Clarify":true}`,
 			"text/ux":         `{"Text":"Есть окно в 19:00."}`,
@@ -160,7 +162,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 	if _, _, err = model.Route(ctx, pilotPrompt(pilotRouterInstruction), input); err == nil {
 		t.Fatal("unknown structured field accepted")
 	}
-	for _, want := range []string{"text/router", "text/extraction", "text/advisor", "text/ux", "text/router", "text/invalid"} {
+	for _, want := range []string{"text/router", "text/extraction", "text/advisor", "text/ux", "text/router", "text/router", "text/invalid", "text/invalid"} {
 		if got := <-models; got != want {
 			t.Fatalf("model=%q want=%q", got, want)
 		}
@@ -201,8 +203,8 @@ func TestDecodeStructuredModelReply(t *testing.T) {
 		ok   bool
 	}{
 		{"raw JSON", valid, true},
-		{"JSON Markdown", "```json\n" + valid + "\n```", true},
-		{"plain Markdown with CRLF", "  ```\r\n" + valid + "\r\n```  ", true},
+		{"JSON Markdown", "```json\n" + valid + "\n```", false},
+		{"plain Markdown with CRLF", "  ```\r\n" + valid + "\r\n```  ", false},
 		{"extra field", "```json\n" + `{"Intent":"intent_booking_create","Extra":true}` + "\n```", false},
 		{"wrong field type", `{"Intent":7}`, false},
 		{"truncated JSON", "```json\n" + `{"Intent":` + "\n```", false},
@@ -214,8 +216,8 @@ func TestDecodeStructuredModelReply(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var decision pilotDecision
-			if got := decodeStructuredModelReply(tc.text, &decision); got != tc.ok ||
+			var decision struct{ Intent string }
+			if got := makePilotContract(&decision).decode(tc.text, &decision) == nil; got != tc.ok ||
 				(got && decision.Intent != "intent_booking_create") {
 				t.Fatalf("decoded = %v, decision = %+v, want success %v", got, decision, tc.ok)
 			}
@@ -276,11 +278,11 @@ func TestNormalizationCorrectsAnInvalidFormatOnce(t *testing.T) {
 			}
 			reply := `{"Date":"2026-12-23","After":true}`
 			if calls == 2 {
-				if !strings.Contains(request.Messages[0].Content, "Never use a boolean for After") {
+				if !strings.Contains(request.Messages[0].Content, "Use string for After.") {
 					t.Error("correction instruction missing")
 				}
 				if correct {
-					reply = `{"DateFrom":"2026-12-24","After":""}`
+					reply = fullContractReply(t, request.Messages[0].Content, `{"DateFrom":"2026-12-24","After":""}`)
 				}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -290,7 +292,7 @@ func TestNormalizationCorrectsAnInvalidFormatOnce(t *testing.T) {
 		}))
 		turn := pilotTurn{}
 		ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: &turn})
-		model := polzaModel{config: pilotModelConfig{Extraction: "text/extraction"}, endpoint: server.URL, client: server.Client(), strictExtraction: func() bool { return true }}
+		model := polzaModel{config: pilotModelConfig{Extraction: "text/extraction"}, endpoint: server.URL, client: server.Client(), profiles: map[string]func() polzaSchemaMode{"text/extraction": func() polzaSchemaMode { return polzaSchemaMode{strict: true} }}}
 		got, usage, err := model.Extract(ctx, pilotBranchInstruction, pilotModelInput{})
 		server.Close()
 		if calls != 2 || len(turn.Events) != 2 || turn.Events[1].Attempt != 2 || usage.OutputTokens != 20 {
@@ -352,5 +354,175 @@ func TestAppointmentPolicyChecksScopeBeforeLookup(t *testing.T) {
 	rules = activeSpecBundle.bookingDecisions["replacement_search"]
 	if got := selectBookingDecision(rules, map[string]bool{"service_scope_missing": true}).Action; got != "keep_handoff" {
 		t.Fatalf("missing service selected %q", got)
+	}
+}
+
+// Fill omitted fields in positive provider fixtures from the actual output example.
+// Negative tests intentionally bypass this helper.
+func fullContractReply(t *testing.T, instruction, reply string) string {
+	t.Helper()
+	_, example, ok := strings.Cut(instruction, examplePrefix)
+	fields := map[string]any{}
+	if !ok || json.Unmarshal([]byte(example), &fields) != nil || json.Unmarshal([]byte(reply), &fields) != nil {
+		t.Error("missing or malformed stage example or fixture")
+		return reply
+	}
+	body, err := json.Marshal(fields)
+	if err != nil {
+		t.Error(err)
+	}
+	return string(body)
+}
+
+func TestPilotContractStrictValidation(t *testing.T) {
+	for _, bad := range []string{
+		"{}", "null", "[]", "{\"ServiceID\":null}", "{\"serviceid\":1}", "{\"ServiceID\":1,\"ServiceID\":2}",
+		"{\"ServiceID\":1,\"\\u0053erviceID\":1}", "{\"ServiceID\":1.0}", "{\"ServiceID\":1,\"Extra\":1}",
+		"{\"ServiceID\":9223372036854775808}", "{\"ServiceID\":\"1\"}", "{\"ServiceID\":0} trailing",
+	} {
+		dest := struct{ ServiceID int64 }{77}
+		if makePilotContract(&dest).decode(bad, &dest) == nil || dest.ServiceID != 77 {
+			t.Fatalf("invalid result was accepted or applied: %s", bad)
+		}
+	}
+	var result struct {
+		BranchIDs []int64
+		After     string
+	}
+	for _, bad := range []string{"{\"BranchIDs\":[null],\"After\":\"14:00\"}", "{\"BranchIDs\":null,\"After\":\"\"}", "{\"BranchIDs\":[1],\"After\":\"2:00\"}", "{\"BranchIDs\":[\"1\"],\"After\":\"\"}"} {
+		if makePilotContract(&result).decode(bad, &result) == nil {
+			t.Fatal("invalid array or clock accepted")
+		}
+	}
+}
+
+func TestPilotServiceTraceContractAndCorrection(t *testing.T) {
+	for _, debug := range []bool{false, true} {
+		var calls int
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			var req struct{ Messages []struct{ Content string } }
+			if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Messages) != 2 {
+				t.Error("invalid request")
+				w.WriteHeader(400)
+				return
+			}
+			instruction := req.Messages[0].Content
+			if !strings.Contains(instruction, examplePrefix+"{\"ServiceID\":0}") || strings.Contains(instruction, "DateFrom") || strings.Contains(req.Messages[1].Content, "DateFrom") {
+				t.Error("wrong service contract or context")
+			}
+			response := "Объяснение. {\"ServiceID\":0}"
+			if calls > 1 {
+				if !strings.Contains(instruction, "without a preamble") {
+					t.Error("missing targeted correction")
+				}
+				response = "{\"ServiceID\":8009810,\"BranchID\":1,\"DateFrom\":\"2026-12-14\",\"user@example.org\":true}"
+			}
+			json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": response}}}})
+		}))
+		turn := pilotTurn{}
+		ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: &turn, debug: debug})
+		m := polzaModel{config: pilotModelConfig{Extraction: "test"}, client: server.Client(), endpoint: server.URL}
+		d, _, err := m.Extract(ctx, pilotServiceInstruction, pilotModelInput{Message: "в сакко", State: pilotState{DateFrom: "2026-12-14", RequestedService: "стрижка"}})
+		server.Close()
+		if !errors.Is(err, errStructuredModelReply) || d.ServiceID != 0 || calls != 2 || len(turn.Events) != 2 || turn.Events[0].Result == "ok" || turn.Events[1].Result == "ok" {
+			t.Fatal("invalid response applied, retry or error event missing")
+		}
+		if !debug {
+			if len(turn.Payloads) != 0 {
+				t.Fatal("debug disabled")
+			}
+			continue
+		}
+		if len(turn.Payloads) != 2 {
+			t.Fatal("expected details of both attempts")
+		}
+		p := turn.Payloads[1]
+		if !strings.Contains(turn.Payloads[0].FormatIssue, "перед JSON") || p.ExpectedFields != "ServiceID" || !strings.Contains(p.FormatIssue, "Лишние") || !strings.Contains(p.UnexpectedFields, "BranchID, DateFrom") || strings.Contains(p.UnexpectedFields, "user") || p.SchemaMode == "" {
+			t.Fatal("unsafe or incomplete format diagnostics")
+		}
+	}
+}
+
+func TestPolzaSchemaProfile(t *testing.T) {
+	for _, tc := range []struct {
+		json         string
+		strict, omit bool
+	}{
+		{"{\"data\":{\"top_provider\":{\"capabilities\":{\"json_schema_strict\":{\"status\":\"supported\"}}}}}", true, false},
+		{"{\"top_provider\":{\"supported_parameters\":[\"structured_outputs\",\"response_format\"]}}", true, false},
+		{"{\"top_provider\":{\"supported_parameters\":[\"structured_outputs\",\"response_format\"],\"capabilities\":{\"json_schema_strict\":{\"status\":\"rejected\"}}}}", false, false},
+		{"{\"top_provider\":{\"capabilities\":{\"json_object\":{\"status\":\"ignored\"}}}}", false, true},
+		{"{\"top_provider\":{\"supported_parameters\":[\"response_format\"]}}", false, false},
+	} {
+		client := &http.Client{Transport: attemptTransport(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.json))}, nil
+		})}
+		mode, err := polzaSchemaProfile(context.Background(), client, "model/name", "token")
+		if err != nil || mode.strict != tc.strict || mode.omit != tc.omit || mode.label() == "" {
+			t.Fatalf("profile %q: %+v %v", tc.json, mode, err)
+		}
+	}
+}
+
+func TestPolzaSchemaEachStage(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var req struct {
+			Messages []struct{ Content string }
+			Format   struct {
+				Type    string
+				Wrapper struct {
+					Strict bool
+					Schema struct {
+						Required   []string
+						Additional *bool `json:"additionalProperties"`
+						Properties map[string]struct {
+							Type  string
+							Items struct{ Type string }
+						}
+					}
+				} `json:"json_schema"`
+			} `json:"response_format"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Messages) != 2 {
+			w.WriteHeader(400)
+			t.Error("malformed request")
+			return
+		}
+		schema := req.Format.Wrapper.Schema
+		if req.Format.Type != "json_schema" || !req.Format.Wrapper.Strict || schema.Additional == nil || *schema.Additional || len(schema.Required) == 0 || len(schema.Required) != len(schema.Properties) {
+			t.Error("incomplete strict schema")
+		}
+		if p, ok := schema.Properties["Secondary"]; ok && p.Items.Type != "string" {
+			t.Error("router secondary must contain strings")
+		}
+		if p, ok := schema.Properties["Clarify"]; ok && p.Type != "boolean" {
+			t.Error("advice must be boolean")
+		}
+		reply := fullContractReply(t, req.Messages[0].Content, "{}")
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": reply}}}})
+	}))
+	defer server.Close()
+	m := polzaModel{client: server.Client(), endpoint: server.URL, config: pilotModelConfig{Router: "m", Extraction: "m", Orchestrator: "m", UX: "m"}, profiles: map[string]func() polzaSchemaMode{"m": func() polzaSchemaMode { return polzaSchemaMode{strict: true} }}}
+	ctx := context.Background()
+	if _, _, err := m.Route(ctx, pilotPrompt("router"), pilotModelInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.Clarify(ctx, pilotDecision{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.Draft(ctx, pilotDraftInput{}); err != nil {
+		t.Fatal(err)
+	}
+	stages := []string{pilotPromoInstruction, "prepare_cancel", "prepare_reschedule", pilotAppointmentInstruction, pilotComplaintInstruction, pilotServiceInformationInstruction, pilotBranchInformationInstruction, pilotBranchInstruction, pilotServiceInstruction, pilotTimingInstruction}
+	for _, stage := range stages {
+		if _, _, err := m.Extract(ctx, stage, pilotModelInput{}); err != nil {
+			t.Fatal(stage, err)
+		}
+	}
+	if calls != len(stages)+3 {
+		t.Fatalf("expected exactly one call per valid stage, got %d", calls)
 	}
 }

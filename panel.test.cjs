@@ -91,3 +91,25 @@ test("one failed history stream does not discard progress from another", async (
   assert.equal(run("failing.failed && unavailable.has(failing)"), true);
   assert.equal(run('working.cursor === "next" && !working.failed'), true);
 });
+
+test("trace shows the actual contract, keeping untrusted field names as text", () => {
+  const script = fs.readFileSync(require.resolve("./web/trace.js"), "utf8");
+  const document = {querySelectorAll: () => [], createElement: () => ({})};
+  const context = vm.createContext({document});
+  vm.runInContext(script, context);
+  const container = {
+    ownerDocument: document, childElementCount: 0, lines: [],
+    append(line) { this.lines.push(line.textContent); this.childElementCount++; },
+  };
+  context.traceRenderContract(container, {});
+  assert.equal(container.hidden, true);
+  context.traceRenderContract(container, {
+    FormatIssue: "Текст перед JSON", ExpectedFields: "ServiceID",
+    UnexpectedFields: "Date, <untrusted>", SchemaMode: "json_object",
+  });
+  assert.equal(container.hidden, false);
+  assert.deepEqual(container.lines, [
+    "Ошибка формата · Текст перед JSON", "Ожидаемые поля · ServiceID",
+    "Лишние поля · Date, <untrusted>", "Режим ответа · json_object",
+  ]);
+});

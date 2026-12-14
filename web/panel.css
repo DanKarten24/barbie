@@ -295,6 +295,17 @@ nav .settings { margin-top: auto; }
 .trace-summary h3 { margin-bottom: 6px; color: #475569; font-size: 13px; }
 .trace-summary p { white-space: pre-wrap; max-height: 9rem; overflow: auto; }
 .trace-summary p + p { margin-top: 6px; }
+.trace-finding {
+  margin-bottom: 12px; padding: 10px 12px; border-left: 3px solid #c48121;
+  border-radius: 4px; background: #fffaef; font-size: 13px; overflow-wrap: anywhere;
+}
+.trace-finding[data-recovered] { border-color: #31815b; background: #f0faf4; }
+.trace-finding h3 { font-size: 15px; }
+.trace-finding ul { padding-inline-start: 18px; margin: 6px 0; max-height: 22dvh; overflow-y: auto; }
+.trace-finding li + li { margin-top: 6px; }
+.trace-finding p, .trace-contract p { margin-top: 3px; }
+.trace-finding [data-trace-diagnosis] { color: #475569; font-size: 12px; }
+.trace-contract { padding: 8px; border-radius: 5px; background: #f5f8fc; font-size: 13px; }
 .trace-toolbar, .trace-toolbar > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .trace-toolbar { justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .trace-button {

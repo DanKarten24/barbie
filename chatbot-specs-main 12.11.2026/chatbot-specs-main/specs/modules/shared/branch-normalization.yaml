@@ -109,9 +109,7 @@ runtime_contract:
   - BRANCH_SET_INVALID
 prompt_behavior:
   rules: &stage_rules
-  - Do not expose internal module, package, tool, state or policy names to client.
-  - Return client-facing material only as validated payload, not as final message.
-  - Ask short clarification when normalized result is ambiguous.
+  - If a requested location is ambiguous, set BranchUnclear and leave BranchIDs empty. Do not write a question.
   - "Keep the last explicit client branch choice throughout the active booking, including short replies to an address list. A client asking about discounts, parking, prices, or payment does not reset booking parameters."
   - "If the client explicitly starts a different booking, use only its messages. A later branch correction supersedes the older one. An explicit any-branch choice removes a single-branch preference."
 pilot_prompt_bindings:

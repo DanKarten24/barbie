@@ -131,9 +131,28 @@ function traceReadInline(group) {
     [field.dataset.field, field.textContent]));
 }
 
+function traceRenderContract(container, payload) {
+  const fields = [
+    ["FormatIssue", "Ошибка формата"],
+    ["ExpectedFields", "Ожидаемые поля"],
+    ["UnexpectedFields", "Лишние поля"],
+    ["SchemaMode", "Режим ответа"],
+  ];
+  for (const [field, label] of fields) {
+    if (typeof payload[field] !== "string" || !payload[field]) continue;
+    const line = container.ownerDocument.createElement("p");
+    line.textContent = label + " · " + payload[field];
+    container.append(line);
+  }
+  container.hidden = !container.childElementCount;
+}
+
 function traceRenderPayload(group, payload, copyValues) {
   const template = document.getElementById("trace-data-template");
   const data = group.ownerDocument.importNode(template.content.firstElementChild, true);
+  const contract = data.querySelector("[data-trace-contract]");
+  traceRenderContract(contract, payload);
+  data.hidden = contract.hidden;
   for (const block of data.querySelectorAll("[data-trace-field]")) {
     const field = block.dataset.traceField;
     const text = payload[field];
@@ -210,6 +229,20 @@ function prepareBarbieTrace(root) {
       request.catch(() => payloads.delete(group));
     }
     return payloads.get(group);
+  }
+
+  // Resolve only unsuccessful attempts, reusing the call's existing payload.
+  // A missing/expired payload must not hide the recorded action or fallback.
+  async function renderDiagnoses() {
+    for (const target of root.querySelectorAll("[data-trace-diagnosis]")) {
+      const group = root.querySelector('[data-trace-payload="' + target.dataset.traceDiagnosis + '"]');
+      if (!group) continue;
+      try {
+        traceRenderContract(target, await readPayload(group));
+      } catch {
+        target.textContent = "Подробности попытки недоступны.";
+      }
+    }
   }
 
   async function showPayload(group) {
@@ -346,7 +379,15 @@ function prepareBarbieTrace(root) {
   root.addEventListener("click", async event => {
     const button = event.target.closest("button");
     if (!button) return;
-    if (button.hasAttribute("data-trace-filter")) {
+    if (button.hasAttribute("data-trace-jump")) {
+      const row = rows.find(candidate => candidate.element.dataset.index === button.dataset.traceJump);
+      if (!row) return;
+      if (row.element.hasAttribute("data-technical")) technical.checked = true;
+      applyFilter("main", row);
+      const failed = row.calls.find(call => call.querySelector("[data-error]"));
+      if (failed) failed.open = true;
+      row.button.focus();
+    } else if (button.hasAttribute("data-trace-filter")) {
       applyFilter(button.dataset.traceFilter);
     } else if (button.hasAttribute("data-trace-select")) {
       select(rows.find(row => row.button === button));
@@ -373,6 +414,7 @@ function prepareBarbieTrace(root) {
     }
   }, true);
   applyFilter("main");
+  renderDiagnoses();
 }
 
 for (const button of document.querySelectorAll("[data-journal]")) {

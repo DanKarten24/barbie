@@ -10,6 +10,23 @@
     </section>
   </div>
   {{$rows := .Turn.DebugRows}}
+  {{range .Turn.DebugFindings $rows}}
+  <section class="trace-finding"{{if .Recovered}} data-recovered{{end}}>
+    <h3>{{.Heading}}</h3>
+    <p><button type="button" class="trace-link" data-trace-jump="{{.Step.Index}}">{{.Step.OperationLabel}}</button> · {{.Cause}}</p>
+    {{if .Attempts}}
+    <ul>
+      {{range .Attempts}}
+      <li><strong>Попытка {{.Attempt}}</strong> · <span>{{.TraceResult}}</span>{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}
+        {{if and .HasPayload (ne .Result "ok")}}<div data-trace-diagnosis="{{.Index}}"></div>{{end}}
+      </li>
+      {{end}}
+    </ul>
+    {{end}}
+    {{if .Action}}<p><strong>Действие</strong> · {{.Action}}</p>{{end}}
+    {{if .Rule}}<p class="trace-subtitle">Правило YAML · <code>{{.Rule}}</code></p>{{end}}
+  </section>
+  {{end}}
   {{if $rows}}
   <div class="trace-toolbar">
     <div role="group" aria-label="Вид разбора">
@@ -30,7 +47,7 @@
               {{if $step.DurationMS}}<span>{{$step.DurationMS}} мс</span>{{end}}
             </span>
             <strong>{{$step.OperationLabel}}</strong>
-            <span class="trace-step-result" {{if eq $step.Result "error"}}data-error{{end}}>{{$step.Explanation}}</span>
+            <span class="trace-step-result" {{if eq $step.Result "error"}}data-error{{end}}>{{$step.TraceResult}}</span>
           </button>
         </li>
       {{end}}
@@ -45,7 +62,7 @@
             <p class="trace-subtitle">{{$step.ActorLabel}}</p>
             <h3>{{$step.OperationLabel}}</h3>
             {{if $step.Why}}<p><strong>Зачем</strong> {{$step.Why}}</p>{{end}}
-            <p><strong>Результат</strong> {{$step.Explanation}}</p>
+            <p><strong>Результат</strong> {{$step.TraceResult}}</p>
             {{if $step.Detail}}<p>{{$step.Detail}}</p>{{end}}
           </div>
           <div class="trace-links" data-trace-links hidden></div>
@@ -54,8 +71,8 @@
             <details class="trace-call" data-trace-call{{if .Model}} data-trace-model{{end}} data-step="{{.StepID}}">
               <summary>
                 <span>{{if .Attempt}}Попытка {{.Attempt}} · {{end}}{{if .Model}}{{.Model}}{{else}}{{.ActorLabel}} · {{.Reason}}{{end}}</span>
-                <span class="trace-call-status" {{if or (eq .Result "error") (ge .HTTPStatus 400)}}data-error{{end}}>
-                  {{.Explanation}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}{{if .DurationMS}} · {{.DurationMS}} мс{{end}}
+                <span class="trace-call-status" {{if or (eq .Result "error") (ge .HTTPStatus 400) (and .Attempt (ne .Result "ok"))}}data-error{{end}}>
+                  {{.TraceResult}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}{{if .DurationMS}} · {{.DurationMS}} мс{{end}}
                 </span>
               </summary>
               {{with .Tokens}}<p class="trace-subtitle">{{.InputTokens}} токенов на входе · {{.OutputTokens}} на выходе{{with .Cost}} · {{.}} ₽{{end}}</p>{{end}}
@@ -89,10 +106,15 @@
 {{end}}
 
 {{define "trace-payload"}}
-<div class="trace-payload" data-trace-payload="{{.Index}}"{{if .HasChanges}} data-trace-has-changes{{end}}{{if or .Payload.Input .Payload.Output .Payload.Rule .Payload.Changes .Payload.Request .Payload.Response .Payload.ProviderResponse}} data-inline{{end}}>
+{{$inline := or .Payload.Input .Payload.Output .Payload.Rule .Payload.Changes .Payload.Request .Payload.Response .Payload.ProviderResponse .Payload.SchemaMode .Payload.FormatIssue .Payload.ExpectedFields .Payload.UnexpectedFields}}
+<div class="trace-payload" data-trace-payload="{{.Index}}"{{if .HasChanges}} data-trace-has-changes{{end}}{{if $inline}} data-inline{{end}}>
   <p class="trace-notice" data-trace-load-status role="status" hidden></p>
-  {{if or .Payload.Input .Payload.Output .Payload.Rule .Payload.Changes .Payload.Request .Payload.Response .Payload.ProviderResponse}}
+  {{if $inline}}
   <template data-trace-source>
+    {{with .Payload.FormatIssue}}<span data-field="FormatIssue">{{.}}</span>{{end}}
+    {{with .Payload.ExpectedFields}}<span data-field="ExpectedFields">{{.}}</span>{{end}}
+    {{with .Payload.UnexpectedFields}}<span data-field="UnexpectedFields">{{.}}</span>{{end}}
+    {{with .Payload.SchemaMode}}<span data-field="SchemaMode">{{.}}</span>{{end}}
     {{with .Payload.Input}}<span data-field="Input">{{.}}</span>{{end}}
     {{with .Payload.Output}}<span data-field="Output">{{.}}</span>{{end}}
     {{with .Payload.Changes}}<span data-field="Changes">{{.}}</span>{{end}}
@@ -108,6 +130,7 @@
 {{define "trace-data-template"}}
 <template id="trace-data-template">
 <div class="trace-data" data-trace-data hidden>
+  <div class="trace-contract" data-trace-contract hidden></div>
   <section class="trace-data-block" data-trace-field="Input" hidden><h4>Данные на входе</h4><pre></pre></section>
   <section class="trace-data-block" data-trace-field="Output" hidden><h4>Данные на выходе</h4><pre></pre></section>
   <section class="trace-data-block" data-trace-field="Changes" hidden><h4>Что изменилось с прошлого шага</h4><div data-trace-changes></div><pre></pre></section>

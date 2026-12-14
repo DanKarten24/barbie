@@ -1,8 +1,6 @@
 package main
 
 import (
-	"slices"
-	"maps"
 	"bytes"
 	"context"
 	"database/sql"
@@ -10,10 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
-	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -151,28 +150,33 @@ func (s credentialStore) pilotModel(ctx context.Context, tenantID int64) (pilotM
 			config.Extraction = config.Router
 		}
 		client := providerHTTPClient()
-		return polzaModel{db: s.db, tenantID: tenantID, config: config, token: token, endpoint: polzaChatURL, client: client,
-			strictExtraction: sync.OnceValue(func() bool {
-				supported, err := polzaStrictSchemaSupported(ctx, client, config.Extraction, token)
-				if err != nil {
-					recordAlert(s.db, tenantID, "Нормализация", "Не удалось проверить поддержку строгой схемы модели")
+		profiles := map[string]func() polzaSchemaMode{}
+		for _, id := range []string{config.Router, config.Extraction, config.Orchestrator, config.UX} {
+			if id == "" || profiles[id] != nil {
+				continue
+			}
+			profiles[id] = sync.OnceValue(func() polzaSchemaMode {
+				mode, err := polzaSchemaProfile(ctx, client, id, token)
+				if err != nil && !errors.Is(err, context.Canceled) {
+					recordAlert(s.db, tenantID, "LLM", "Не удалось проверить поддержку строгой схемы модели "+id)
 				}
-				return supported
-			}),
-		}, nil
+				return mode
+			})
+		}
+		return polzaModel{db: s.db, tenantID: tenantID, config: config, token: token, endpoint: polzaChatURL, client: client, profiles: profiles}, nil
 	default:
 		return nil, errors.New("unsupported LLM provider")
 	}
 }
 
 type polzaModel struct {
-	db               *sql.DB
-	tenantID         int64
-	config           pilotModelConfig
-	token            string
-	endpoint         string
-	client           *http.Client
-	strictExtraction func() bool
+	db       *sql.DB
+	tenantID int64
+	config   pilotModelConfig
+	token    string
+	endpoint string
+	client   *http.Client
+	profiles map[string]func() polzaSchemaMode
 }
 
 type pilotOutputAdvisor interface {
@@ -201,9 +205,9 @@ func modelText(message string) string {
 }
 
 type modelEntity struct {
-	ID      int64
-	Name    string
-	Address string `json:",omitempty"`
+	ID             int64
+	Name           string
+	Address        string `json:",omitempty"`
 	Specialization string `json:",omitempty"`
 }
 
@@ -213,8 +217,8 @@ func pilotModelPayload(ctx context.Context, in pilotModelInput, intents []string
 	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
 	catalog := struct {
 		bookingPreferences
-		Nearest, AfterExclusive bool
-		MasterLevels []string
+		Nearest, AfterExclusive       bool
+		MasterLevels                  []string
 		History                       []dialogPreviewLine
 		Message                       string
 		Today                         string
@@ -230,10 +234,10 @@ func pilotModelPayload(ctx context.Context, in pilotModelInput, intents []string
 	}{
 		bookingPreferences: in.State.bookingPreferences, Nearest: in.State.Nearest, AfterExclusive: in.State.AfterExclusive,
 		MasterLevels: slices.Sorted(maps.Keys(activeSpecBundle.bookingContext.Levels)),
-		History: history, Message: modelText(in.Message), Today: in.Now.Format("2006-01-02"), Intent: in.State.Intent, Step: in.State.Step,
+		History:      history, Message: modelText(in.Message), Today: in.Now.Format("2006-01-02"), Intent: in.State.Intent, Step: in.State.Step,
 		ExpectedAnswerFor: in.State.ExpectedAnswerFor,
-		RequestedService: in.State.RequestedService,
-		BranchID: in.State.Branch.ID, ServiceID: in.State.Service.ID, MasterID: in.State.Master.ID,
+		RequestedService:  in.State.RequestedService,
+		BranchID:          in.State.Branch.ID, ServiceID: in.State.Service.ID, MasterID: in.State.Master.ID,
 		Date: in.State.Date, DateFrom: in.State.DateFrom, DateTo: in.State.DateTo, After: in.State.After, Intents: intents, BranchChoices: in.State.BranchChoices,
 	}
 	for _, branch := range in.Branches {
@@ -250,16 +254,21 @@ func pilotModelPayload(ctx context.Context, in pilotModelInput, intents []string
 
 func (m polzaModel) Route(ctx context.Context, instruction string, in pilotModelInput) (pilotDecision, pilotUsage, error) {
 	var result struct {
-		Intent    string
+		Intent     string
 		NewBooking bool
-		Secondary []string
+		Secondary  []string
 	}
 	usage, err := m.complete(ctx, "Router", m.config.Router, instruction+pilotModelContextInstruction, pilotModelPayload(ctx, in, pilotAllowedIntents()), &result)
 	return pilotDecision{Intent: result.Intent, Secondary: result.Secondary, NewBooking: result.NewBooking}, usage, err
 }
 
 func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotModelInput) (pilotDecision, pilotUsage, error) {
-	payload := pilotModelPayload(ctx, in, nil)
+	var payload any
+	if instruction == pilotServiceInstruction {
+		payload = pilotServicePayload(ctx, in)
+	} else {
+		payload = pilotModelPayload(ctx, in, nil)
+	}
 	call := func(dest any) (pilotUsage, error) {
 		prompt := pilotPrompt(instruction) + pilotModelContextInstruction
 		if bundle := activeSpecBundle; bundle != nil {
@@ -284,8 +293,8 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		return pilotDecision{GeneralWelcomeQuestion: result.GeneralWelcomeQuestion}, usage, err
 	case "prepare_cancel":
 		var result struct {
-			BranchIDs []int64
-			Supported bool
+			BranchIDs              []int64
+			Supported              bool
 			Date, TargetDate, Time string
 		}
 		prompt := pilotPrompt(instruction)
@@ -295,8 +304,8 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		}}, usage, err
 	case "prepare_reschedule":
 		var result struct {
-			BranchIDs []int64
-			Supported bool
+			BranchIDs        []int64
+			Supported        bool
 			Date, TargetDate string
 		}
 		usage, err := call(&result)
@@ -308,10 +317,10 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		ordinals := strings.Join(activeSpecBundle.historyOrdinals, ", ")
 		prompt += "\nSupported ordinals: " + ordinals + "\nSupported history filters: " + strings.Join(activeSpecBundle.historyFilters, ", ")
 		var result struct {
-			BranchIDs []int64
-			Mode, Date, Fact string
+			BranchIDs                                                         []int64
+			Mode, Date, Fact                                                  string
 			DateFrom, DateTo, ServiceFilter, ServiceGroupFilter, MasterFilter string
-			Ordinal int64
+			Ordinal                                                           int64
 		}
 		usage, err := m.complete(ctx, "Нормализация", m.config.Extraction, prompt+pilotModelContextInstruction, payload, &result)
 		return pilotDecision{BranchIDs: result.BranchIDs, Date: result.Date, DateFrom: result.DateFrom, DateTo: result.DateTo,
@@ -323,7 +332,7 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		return pilotDecision{Complaint: result}, usage, err
 	case pilotServiceInformationInstruction:
 		var result struct {
-			BranchIDs []int64
+			BranchIDs                                        []int64
 			PriceRequested, DurationRequested, RequiresHuman bool
 		}
 		usage, err := call(&result)
@@ -332,7 +341,7 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		}}, usage, err
 	case pilotBranchInformationInstruction:
 		var result struct {
-			BranchIDs []int64
+			BranchIDs                                                                   []int64
 			AllBranches, AddressRequested, HoursRequested, SpecialScheduleOrAccessIssue bool
 		}
 		usage, err := call(&result)
@@ -342,12 +351,12 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		}}, usage, err
 	case pilotBranchInstruction:
 		var result struct {
-			BranchIDs []int64
-			RequestedService string
-			MasterLevel, RequestedMaster, Wishes string
+			BranchIDs                                                                                               []int64
+			RequestedService                                                                                        string
+			MasterLevel, RequestedMaster, Wishes                                                                    string
 			AnyMaster, AnyBranch, ClearTime, ClearWishes, UseLastVisit, ResumeBooking, BranchUnclear, ChangeService bool
-			Date, DateFrom, DateTo, Month, MonthPart, After, Time string
-			Confirm, Alternative, Nearest, AfterExclusive, DateNeedsClarification bool
+			Date, DateFrom, DateTo, Month, MonthPart, After, Time                                                   string
+			Confirm, Alternative, Nearest, AfterExclusive, DateNeedsClarification                                   bool
 		}
 		usage, err := call(&result)
 		return pilotDecision{MasterLevel: result.MasterLevel, RequestedMaster: result.RequestedMaster, Wishes: result.Wishes,
@@ -360,8 +369,8 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		return pilotDecision{ServiceID: result.ServiceID}, usage, err
 	case pilotTimingInstruction:
 		var result struct {
-			MasterID                                                         int64
-			Date, DateFrom, DateTo, Month, MonthPart, After, Time            string
+			MasterID                                                                         int64
+			Date, DateFrom, DateTo, Month, MonthPart, After, Time                            string
 			Confirm, AnyMaster, Alternative, Nearest, AfterExclusive, DateNeedsClarification bool
 		}
 		usage, err := call(&result)
@@ -379,17 +388,14 @@ func (m polzaModel) Clarify(ctx context.Context, d pilotDecision, expected strin
 	if !m.ClarificationEnabled() {
 		return false, pilotUsage{}, nil
 	}
-	var result struct{ Clarify *bool }
+	var result struct{ Clarify bool }
 	usage, err := m.complete(ctx, "Orchestrator · проверка неоднозначности", m.config.Orchestrator,
 		pilotPrompt("clarify"),
 		struct {
 			Decision pilotDecision
 			Expected string
 		}{d, expected}, &result)
-	if err == nil && result.Clarify == nil {
-		err = errors.New("invalid orchestration advice")
-	}
-	return err == nil && *result.Clarify, usage, err
+	return err == nil && result.Clarify, usage, err
 }
 
 func (m polzaModel) Draft(ctx context.Context, in pilotDraftInput) (string, pilotUsage, error) {
@@ -414,6 +420,12 @@ var errIncompleteModelReply = errors.New("LLM response incomplete")
 
 func (m polzaModel) complete(ctx context.Context, component, model, instruction string, input, dest any) (usage pilotUsage, err error) {
 	corrected := false
+	contract := makePilotContract(dest)
+	mode := polzaSchemaMode{note: "профиль модели не задан"}
+	if fetch := m.profiles[model]; fetch != nil {
+		mode = fetch()
+	}
+	var issue *pilotFormatIssue
 	limits := activeSpecBundle.modelLimits
 	for n := 0; n < limits.MaxAttempts; n++ {
 		if ctx.Err() != nil {
@@ -423,13 +435,13 @@ func (m polzaModel) complete(ctx context.Context, component, model, instruction 
 		delay := time.Second << n
 		retry := false
 		var attemptUsage pilotUsage
-		attemptUsage, err = m.completeAttempt(attempt, component, model, instruction, input, dest, &retry, &delay, n+1)
+		attemptUsage, err = m.completeAttempt(attempt, component, model, instruction+contract.instruction(), input, dest, &retry, &delay, n+1, contract, mode, &issue)
 		cancel()
 		usage.add(attemptUsage)
-		if component == "Нормализация" && errors.Is(err, errStructuredModelReply) && !corrected && n+1 < limits.MaxAttempts {
+		if issue != nil && !corrected && n+1 < limits.MaxAttempts {
 			corrected = true
-			instruction += "\n" + limits.CorrectionInstruction
-			reflect.ValueOf(dest).Elem().SetZero()
+			instruction += "\n" + limits.CorrectionInstruction + " " + issue.correction
+			issue = nil
 			continue
 		}
 		if err == nil || !retry || n+1 == limits.MaxAttempts {
@@ -448,7 +460,7 @@ func (m polzaModel) complete(ctx context.Context, component, model, instruction 
 	return usage, err
 }
 
-func (m polzaModel) completeAttempt(ctx context.Context, component, model, instruction string, input, dest any, retry *bool, delay *time.Duration, number int) (usage pilotUsage, err error) {
+func (m polzaModel) completeAttempt(ctx context.Context, component, model, instruction string, input, dest any, retry *bool, delay *time.Duration, number int, contract pilotContract, mode polzaSchemaMode, issue **pilotFormatIssue) (usage pilotUsage, err error) {
 	started := time.Now()
 	trace, _ := ctx.Value(pilotTraceContextKey{}).(*pilotTrace)
 	event := pilotEvent{Attempt: number, Component: component, Model: model, Reason: "Polza.ai · chat/completions"}
@@ -471,8 +483,17 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 				markRecovered(m.db, m.tenantID, trace.turn.TraceID, component, model, event.Reason)
 			}
 			trace.append(event, requestText, responseText)
-			if trace.debug && providerBody.Len() > 0 {
-				trace.payload(len(trace.turn.Events)-1).ProviderResponse = limitDebugText(redactModelDebug(providerBody.String(), m.token))
+			if trace.debug {
+				p := trace.payload(len(trace.turn.Events) - 1)
+				p.ExpectedFields = strings.Join(contract.fields, ", ")
+				p.SchemaMode = mode.label()
+				if *issue != nil {
+					p.FormatIssue = (*issue).reason
+					p.UnexpectedFields = strings.Join((*issue).extra, ", ")
+				}
+				if providerBody.Len() > 0 {
+					p.ProviderResponse = limitDebugText(redactModelDebug(providerBody.String(), m.token))
+				}
 			}
 		}()
 	}
@@ -480,7 +501,6 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 	if err != nil {
 		return usage, errors.New("LLM input encoding failed")
 	}
-	instruction += "\nReturn only the JSON object. Do not wrap it in Markdown or add any surrounding text."
 	request := map[string]any{
 		"model": model, "response_format": map[string]string{"type": "json_object"},
 		"messages": []map[string]string{{"role": "system", "content": instruction}, {"role": "user", "content": string(raw)}},
@@ -495,8 +515,10 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 	default:
 		request["max_tokens"] = limits.NonRouterOutputTokens
 	}
-	if component == "Нормализация" && m.strictExtraction != nil && m.strictExtraction() {
-		request["response_format"] = polzaExtractionSchema(dest)
+	if mode.strict {
+		request["response_format"] = contract.schema()
+	} else if mode.omit {
+		delete(request, "response_format")
 	}
 	body, err := json.Marshal(request)
 	if err != nil {
@@ -569,94 +591,86 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 		responseText = redactModelDebug(reply.Choices[0].Message.Content, m.token)
 	}
 	if len(reply.Choices) == 0 || reply.Choices[0].FinishReason == "length" {
+		*issue = formatIssue("Нет завершённого ответа модели", "Return one complete, concise object.")
 		return usage, errIncompleteModelReply
 	}
-	if !decodeStructuredModelReply(reply.Choices[0].Message.Content, dest) {
+	if *issue = contract.decode(reply.Choices[0].Message.Content, dest); *issue != nil {
 		return usage, errStructuredModelReply
 	}
 	return usage, nil
 }
 
-func decodeStructuredModelReply(content string, dest any) bool {
-	content = strings.TrimSpace(content)
-	if opening, body, ok := strings.Cut(content, "\n"); ok {
-		switch strings.ToLower(strings.TrimSpace(opening)) {
-		case "```", "```json":
-			body, closed := strings.CutSuffix(body, "\n```")
-			if !closed {
-				return false
-			}
-			content = strings.TrimSpace(body)
-		}
-	}
-	if !strings.HasPrefix(content, "{") {
-		return false
-	}
-	decoder := json.NewDecoder(strings.NewReader(content))
-	decoder.DisallowUnknownFields()
-	return decoder.Decode(dest) == nil && decoder.Decode(new(any)) == io.EOF
+type polzaSchemaMode struct {
+	strict bool
+	omit   bool
+	note   string
 }
 
-func polzaStrictSchemaSupported(ctx context.Context, client *http.Client, model, token string) (bool, error) {
+func (m polzaSchemaMode) label() string {
+	if m.strict {
+		return "json_schema · " + m.note
+	}
+	if m.omit {
+		return "Проверка в Go · " + m.note
+	}
+	return "json_object · " + m.note
+}
+
+func polzaSchemaProfile(ctx context.Context, client *http.Client, model, token string) (polzaSchemaMode, error) {
+	unavailable := polzaSchemaMode{note: "профиль модели недоступен"}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://polza.ai/api/v1/models/"+url.PathEscape(model), nil)
 	if err != nil {
-		return false, err
+		return unavailable, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, err
+		return unavailable, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return false, nil
+		return unavailable, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("model profile HTTP %d", resp.StatusCode)
+		return unavailable, fmt.Errorf("model profile HTTP %d", resp.StatusCode)
+	}
+	type provider struct {
+		Capabilities map[string]struct{ Status string }
+		Parameters   []string `json:"supported_parameters"`
 	}
 	type capabilities struct {
-		TopProvider struct {
-			Capabilities map[string]struct{ Status string }
-		} `json:"top_provider"`
+		TopProvider *provider `json:"top_provider"`
 	}
 	var profile struct {
 		capabilities
 		Data capabilities
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&profile); err != nil {
-		return false, err
+		return unavailable, err
 	}
-	return profile.TopProvider.Capabilities["json_schema_strict"].Status == "supported" ||
-		profile.Data.TopProvider.Capabilities["json_schema_strict"].Status == "supported", nil
-}
-
-func polzaExtractionSchema(dest any) map[string]any {
-	result := reflect.TypeOf(dest).Elem()
-	properties := make(map[string]any, result.NumField())
-	required := make([]string, 0, result.NumField())
-	for index := 0; index < result.NumField(); index++ {
-		field := result.Field(index)
-		var property map[string]any
-		switch field.Type.Kind() {
-		case reflect.Bool:
-			property = map[string]any{"type": "boolean"}
-		case reflect.Int64:
-			property = map[string]any{"type": "integer"}
-		case reflect.Slice:
-			property = map[string]any{"type": "array", "items": map[string]string{"type": "integer"}}
-		default:
-			property = map[string]any{"type": "string"}
-		}
-		properties[field.Name] = property
-		required = append(required, field.Name)
+	p := profile.TopProvider
+	if p == nil {
+		p = profile.Data.TopProvider
 	}
-	return map[string]any{"type": "json_schema", "json_schema": map[string]any{
-		"name": "booking_parameters", "strict": true, "schema": map[string]any{
-			"type": "object", "properties": properties, "required": required, "additionalProperties": false,
-		},
-	}}
+	if p == nil {
+		return unavailable, nil
+	}
+	strict := p.Capabilities["json_schema_strict"].Status
+	if strict == "supported" {
+		return polzaSchemaMode{strict: true, note: "провайдер подтвердил строгую схему"}, nil
+	}
+	if strict == "" && slices.Contains(p.Parameters, "structured_outputs") && slices.Contains(p.Parameters, "response_format") {
+		return polzaSchemaMode{strict: true, note: "провайдер заявляет structured_outputs"}, nil
+	}
+	switch p.Capabilities["json_object"].Status {
+	case "ignored":
+		return polzaSchemaMode{omit: true, note: "провайдер игнорирует json_object, строгая схема не подтверждена"}, nil
+	case "rejected":
+		return polzaSchemaMode{omit: true, note: "провайдер отклоняет json_object, строгая схема не подтверждена"}, nil
+	}
+	return polzaSchemaMode{note: "провайдер не подтвердил строгую схему"}, nil
 }
 
 func readPolzaModelCatalog(ctx context.Context, client *http.Client) map[string]bool {

@@ -12,6 +12,22 @@ metadata:
   created: '2026-06-10T00:00:00Z'
   author: prompt-engineer
 runtime_contract:
+  pilot_base_services:
+    rules:
+    - id: haircut
+      phrases: [стрижка, стрижку, стрижки]
+      catalog_name: Стрижка
+      by_level:
+        standard: Стрижка
+        top: Стрижка — Топ-мастер
+      question: Подскажите, пожалуйста, какую стрижку вы хотели бы сделать?
+    - id: womens_haircut
+      phrases: [женская стрижка, женскую стрижку, стрижка женская, стрижку женскую]
+      catalog_name: Женская стрижка
+      by_level:
+        standard: Женская стрижка
+        top: Женская стрижка — Топ-мастер
+      question: Подскажите, пожалуйста, какой вариант женской стрижки вам подходит?
   module_id: shared.service_normalization
   module_version: v1
   package_name: normalization
@@ -135,9 +151,7 @@ runtime_contract:
   - SERVICE_LEVEL_CONFLICT
 prompt_behavior:
   rules: &stage_rules
-  - Do not expose internal module, package, tool, state or policy names to client.
-  - Return client-facing material only as validated payload, not as final message.
-  - Ask short clarification when normalized result is ambiguous.
+  - If the requested service is ambiguous, return ServiceID zero. Do not write a question, commentary or additional fields.
 pilot_prompt_bindings:
   stages: [service]
   order: 10

@@ -27,7 +27,10 @@ func (e pilotEvent) Technical() bool {
 }
 
 func (e pilotEvent) ActorLabel() string {
-	if e.Checkpoint != "" {
+	if e.Checkpoint != "" || e.isFailureAction() || e.Reason == "base_service_selected" || e.Reason == "base_service_ambiguous" {
+		return "Правила YAML"
+	}
+	if e.Component == "conversation-ux" && (strings.HasPrefix(e.Detail, "transitions.pilot_prompts.recovery_") || strings.HasSuffix(e.Detail, "pilot_base_services.question")) {
 		return "Правила YAML"
 	}
 	switch e.Component {
@@ -59,6 +62,9 @@ func (e pilotEvent) OperationLabel() string {
 	case "orchestrator-dispatch":
 		return e.Reason
 	case "orchestrator-route":
+		if e.isFailureAction() {
+			return "Выбрать действие после ошибки"
+		}
 		if e.Reason == "draft_intent_transition" {
 			return "Выбрать сценарий для цели клиента"
 		}
@@ -69,9 +75,15 @@ func (e pilotEvent) OperationLabel() string {
 	case "router":
 		return "Определить цель обращения"
 	case "booking-extraction":
-		switch e.Reason {
+		stage := e.Reason
+		if e.Result == "error" {
+			stage, _, _ = strings.Cut(e.Detail, " · ")
+		}
+		switch stage {
 		case "branch_parameters_checked":
 			return "Найти филиал и пожелания"
+		case "base_service_selected", "base_service_ambiguous":
+			return "Проверить базовую услугу без вызова модели"
 		case "service_parameters_checked":
 			return "Сопоставить услугу с каталогом"
 		case "master_parameters_checked":
@@ -85,6 +97,154 @@ func (e pilotEvent) OperationLabel() string {
 		return "Выбрать действие для ответа"
 	}
 	return e.StageLabel()
+}
+
+// Keep diagnosis separate from permanent events. Attempt details, including
+// names of unexpected JSON fields, are loaded only from expiring payloads.
+type traceFinding struct {
+	Step                         pilotDebugEntry
+	Heading, Cause, Rule, Action string
+	Attempts                     []pilotDebugEntry
+	Recovered                    bool
+}
+
+func (e pilotEvent) isFailureAction() bool {
+	return e.Component == "orchestrator-route" && strings.HasPrefix(e.Detail, draftFailureActionsRuleID+".")
+}
+
+func (e pilotEvent) TraceResult() string {
+	if e.isFailureAction() {
+		switch e.Reason {
+		case "continue":
+			return "Продолжить сценарий"
+		case "restore_state":
+			return "Вернуть прежние параметры"
+		}
+		if label := pilotActionLabels[e.Reason]; label != "" {
+			return label
+		}
+		if label := traceActions[e.Reason]; label != "" {
+			return label
+		}
+	}
+	if e.Attempt > 0 {
+		switch e.Result {
+		case "ok":
+			return "Ответ получен"
+		case errStructuredModelReply.Error():
+			return "Ответ не соответствует формату"
+		case errIncompleteModelReply.Error():
+			return "Модель не завершила ответ"
+		case "context deadline exceeded":
+			return "Время ожидания истекло"
+		case "context canceled":
+			return "Вызов отменён"
+		case "LLM provider unavailable":
+			return "Провайдер недоступен"
+		case "LLM provider response invalid":
+			return "Не удалось прочитать ответ провайдера"
+		}
+	}
+	if e.Result == "error" {
+		_, code, _ := strings.Cut(e.Detail, " · ")
+		switch code {
+		case "model_output_structure_invalid":
+			return "Ответ модели не прошёл проверку формата"
+		case "model_output_incomplete":
+			return "Модель не завершила ответ"
+		case "model_timeout":
+			return "Время ожидания ответа модели истекло"
+		case "model_cancelled":
+			return "Вызов модели отменён"
+		case "model_call_failed":
+			return "Не удалось получить ответ модели"
+		case "invalid_calendar_period", "invalid_or_conflicting_date_fields":
+			return "Модель вернула некорректные или противоречивые даты"
+		case "invalid_time_format":
+			return "Время не соответствует формату ЧЧ:ММ"
+		case "branch_outside_catalog":
+			return "Филиала нет в каталоге сети"
+		case "duplicate_branch_id":
+			return "Филиал указан несколько раз"
+		case "service_outside_catalog":
+			return "Услуги нет в каталоге выбранного филиала"
+		case "master_outside_catalog":
+			return "Мастера нет в списке подходящих специалистов"
+		case "conflicting_master_preferences":
+			return "Выбор мастера противоречит другим пожеланиям"
+		case "conflicting_time_preferences":
+			return "Ограничения по времени противоречат друг другу"
+		case "conflicting_wishes":
+			return "Одновременно указаны новые пожелания и их сброс"
+		case "conflicting_confirmation":
+			return "Подтверждение записи противоречит изменению параметров"
+		case "conflicting_branch_preferences":
+			return "Указаны противоречивые пожелания по филиалу"
+		case "unknown_master_level":
+			return "Неизвестная категория мастера"
+		case "invalid_route_or_catalog_reference":
+			return "Сценарий или параметры не соответствуют каталогу"
+		case "invalid_secondary_intent":
+			return "Неизвестная дополнительная цель обращения"
+		}
+	}
+	return e.Explanation()
+}
+
+func (turn pilotTurn) DebugFindings(rows []pilotDebugRow) []traceFinding {
+	var findings []traceFinding
+	var ruleForHandoff bool
+	for i, row := range rows {
+		step := row.Outcome
+		if step.Component == "handoff" && !ruleForHandoff {
+			f := traceFinding{Step: step, Heading: "Причина передачи оператору", Cause: step.Explanation()}
+			// A business rule can request an operator without an error.
+			for j := i - 1; j >= 0; j-- {
+				previous := rows[j].Outcome
+				if previous.Component == "orchestrator-dispatch" {
+					continue
+				}
+				if previous.Checkpoint != "" && previous.Reason == "handoff" {
+					f.Rule = previous.Detail
+					f.Step = previous
+					f.Action = previous.TraceResult()
+				}
+				break
+			}
+			findings = append(findings, f)
+			continue
+		}
+		var attempts []pilotDebugEntry
+		failedAttempt := false
+		for _, entry := range row.Entries() {
+			if entry.Attempt == 0 {
+				continue
+			}
+			attempts = append(attempts, entry)
+			if entry.Result != "" && entry.Result != "ok" {
+				failedAttempt = true
+			}
+		}
+		if step.Result != "error" && !failedAttempt {
+			continue
+		}
+		f := traceFinding{Step: step, Heading: "Ошибка обработки", Cause: step.TraceResult(), Attempts: attempts}
+		if failedAttempt && step.Result == "ok" {
+			f.Heading = "Повторный вызов успешен"
+			f.Recovered = true
+		}
+		if step.Result == "error" && i+1 < len(rows) && rows[i+1].Outcome.isFailureAction() {
+			rule := rows[i+1].Outcome
+			f.Rule, f.Action = rule.Detail, rule.TraceResult()
+			f.Heading = "Как обработана ошибка"
+			if rule.Reason == "handoff" && turn.State.Handoff != nil {
+				f.Heading = "Причина передачи оператору"
+				ruleForHandoff = true
+			}
+		}
+		findings = append(findings, f)
+	}
+	return findings
 }
 
 var traceCheckpoints = map[string]string{

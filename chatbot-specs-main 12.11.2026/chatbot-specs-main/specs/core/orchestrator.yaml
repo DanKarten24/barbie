@@ -13,7 +13,7 @@ metadata:
 
 pilot_prompts:
   clarify: |-
-    Review the proposed route and expected answer. Return JSON {Clarify:true} only if the booking route is ambiguous or conflicts with the expected step. Do not select tools, change data, or veto an explicit operator request. Otherwise return {Clarify:false}.
+    Review the proposed route and expected answer. Return JSON {"Clarify":true} only if the booking route is ambiguous or conflicts with the expected step. Do not select tools, change data, or veto an explicit operator request. Otherwise return {"Clarify":false}.
 pilot_model_limits:
   max_attempts: 10
   attempt_timeout_seconds: 10
@@ -23,7 +23,7 @@ pilot_model_limits:
   normalization_output_tokens: 0
   draft_max_characters: 1600
   correction_instruction: |-
-    Your previous response did not match the output contract. Return every requested key with its declared type. Date, DateFrom and DateTo are YYYY-MM-DD strings; Month is YYYY-MM; After and Time are HH:MM strings, or empty strings when absent. Never use a boolean for After.
+    Your previous response failed validation. Re-evaluate the same input for this step only. Return exactly the object defined below. Do not copy any other fields from the input or describe the correction.
 runtime_contract:
   module_id: "orchestrator_mvp"
   module_version: "v11"

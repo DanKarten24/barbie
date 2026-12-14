@@ -89,6 +89,7 @@ type pilotComplaint struct {
 }
 
 type pilotDecision struct {
+	ServiceAmbiguous bool `json:"-"`
 	NewBooking, ResumeBooking, ChangeService bool
 	AnyBranch, BranchUnclear, UseLastVisit bool
 	ClearTime, ClearWishes bool
@@ -264,6 +265,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if !strings.HasPrefix(action, "Определяю") { traceLog.purpose = why }
 	}
 	draft := pilotDraftInput{Message: modelText(message)}
+	var serviceQuestion string
+	var recoveryPrompt string
 	failureAction := func(reason string) string {
 		action := activeSpecBundle.failureActions[reason]
 		event := addEvent("orchestrator-route", "ok", action, time.Now())
@@ -275,6 +278,26 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	defer func() {
 		if state.Handoff != nil || turn.Reply != "" || turn.NoReply() || ctx.Err() != nil {
+			return
+		}
+		// Once the output contract has failed, asking the same provider to
+		// generate a recovery question could lose the validated state again.
+		if recoveryPrompt != "" {
+			turn.Reply = pilotPrompt(recoveryPrompt)
+			event := addEvent("conversation-ux", "ok", draft.Action, time.Now())
+			event.Detail = "transitions.pilot_prompts." + recoveryPrompt
+			if detailed {
+				traceLog.data(traceParameters(*state), turn.Reply)
+			}
+			return
+		}
+		if draft.Action == "ask_service" && serviceQuestion != "" {
+			turn.Reply = serviceQuestion
+			event := addEvent("conversation-ux", "ok", draft.Action, time.Now())
+			event.Detail = servicePolicyPath + " · pilot_base_services.question"
+			if detailed {
+				traceLog.data(state.RequestedService, turn.Reply)
+			}
 			return
 		}
 		draft.bookingPreferences = state.bookingPreferences
@@ -316,11 +339,27 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		addEvent("handoff", "requested", reason, time.Now())
 	}
 	fail := func(reason string) {
-		switch failureAction(reason) {
+		action := failureAction(reason)
+		if strings.HasSuffix(reason, "_output_invalid") {
+			state.clearOffer()
+			if action != "handoff" {
+				recoveryPrompt = "recovery_" + action
+			}
+		}
+		switch action {
+		case "ask_branch", "ask_service", "ask_master", "ask_date":
+			draft.Action = action
+			if action == "ask_service" {
+				state.Service, state.Master, state.FlexibleBooking = BookingService{}, BookingMaster{}, nil
+			} else if action == "ask_master" {
+				state.Master = BookingMaster{}
+			}
 		case "clarify_intent":
 			version := state.Version
 			*state = original
 			state.Version, state.SpecsVersion, state.Mode = version, pilotSpecsVersion, "draft_only"
+			state.clearOffer()
+			state.Step, state.Pending = "", nil
 			draft.Action = "clarify_intent"
 		default:
 			handoff(reason)
@@ -397,6 +436,24 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		return rule.Action
 	}
 	route := func(in pilotModelInput, instruction, component, stage string) (pilotDecision, error) {
+		if instruction == pilotServiceInstruction && stage == "service_parameters_checked" {
+			if rule, id, matched := activeSpecBundle.baseServices.resolve(in); matched {
+				reason := "base_service_selected"
+				if id == 0 {
+					reason = "base_service_ambiguous"
+					serviceQuestion = rule.Question
+				}
+				event := addEvent("booking-extraction", "ok", reason, time.Now())
+				event.Detail = servicePolicyPath + " · pilot_base_services · " + rule.ID
+				event.Why = "Проверить точное название базовой услуги в каталоге выбранного филиала"
+				if detailed {
+					traceLog.data(map[string]any{"Филиал": in.State.Branch.Name, "Запрос": in.State.RequestedService,
+						"Уровень": in.State.MasterLevel, "Искомое название": rule.target(in.State.MasterLevel)},
+						map[string]any{"ServiceID": id, "Нужно уточнение": id == 0})
+				}
+				return pilotDecision{Intent: state.Intent, ServiceID: id, ServiceAmbiguous: id == 0}, nil
+			}
+		}
 		modelCtx, cancel := context.WithTimeout(ctx, time.Duration(activeSpecBundle.modelLimits.TurnComponentTimeoutSeconds)*time.Second)
 		defer cancel()
 		start := time.Now()
@@ -423,7 +480,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			if err != nil {
 				failureCode = "invalid_calendar_period"
 			}
-			if err == nil && d.DateNeedsClarification {
+			if err == nil && d.DateNeedsClarification && d.Date == "" && d.DateFrom == "" && d.DateTo == "" && !d.Nearest {
 				dateSource = resolvePilotDay(ctx, in, &d, decide)
 			}
 		}
@@ -434,16 +491,17 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			}
 		}
 		if err != nil {
-			reason := "route_invalid_or_unavailable"
-			if component == "booking-extraction" {
-				reason = "normalization_invalid_or_unavailable"
-			}
+			reason := pilotFailureReason(component, stage, failureCode)
 			event := addEvent(component, "error", reason, start)
 			event.Detail = stage + " · " + failureCode
 			if detailed {
 				traceLog.data(traceParameters(in.State), map[string]any{"Отклонено": failureCode})
 			}
-			return d, err
+			// Complaint triage has its own mandatory escalation policy.
+			if instruction != pilotComplaintInstruction {
+				fail(reason)
+			}
+			return pilotDecision{}, err
 		}
 		if stage == "" {
 			stage = d.Intent
@@ -474,7 +532,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	}
 	d, err := route(in, instruction, "router", "")
 	if err != nil {
-		fail("routing_unavailable")
 		return turn
 	}
 	turn.Intent = d.Intent
@@ -514,7 +571,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		dispatch("Уточняю вид запроса об акции", "Отличить общие условия Welcome от персонального предложения")
 		query, err := route(in, pilotPromoInstruction, "booking-extraction", "promo_scope_checked")
 		if err != nil {
-			fail("normalization_unavailable")
 			return turn
 		}
 		if decide("promo_information", map[string]bool{"general_welcome_question": query.GeneralWelcomeQuestion}) == "explain_general_welcome" {
@@ -552,7 +608,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		in.Branches = branches
 		request, err := route(in, instruction, "booking-extraction", "appointment_scope_checked")
 		if err != nil {
-			fail("normalization_unavailable")
 			return turn
 		}
 		mode, fact := request.AppointmentRequest.Mode, request.AppointmentRequest.Fact
@@ -805,7 +860,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		in.Branches, in.State.Intent = branches, d.Intent
 		query, err := route(in, pilotServiceInformationInstruction, "booking-extraction", "consultation_scope_checked")
 		if err != nil {
-			fail("normalization_unavailable")
 			return turn
 		}
 		info := query.Consultation
@@ -845,7 +899,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		in.State.Branch, in.Services = branch, services
 		match, err := route(in, pilotServiceInstruction, "booking-extraction", "consultation_service_checked")
 		if err != nil {
-			fail("normalization_unavailable")
 			return turn
 		}
 		index := slices.IndexFunc(services, func(service BookingService) bool { return service.ID == match.ServiceID })
@@ -901,7 +954,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		dispatch("Вызываю нормализацию справочного запроса", "Определить филиал и запрошенные данные")
 		query, err := route(in, pilotBranchInformationInstruction, "booking-extraction", "branch_information_checked")
 		if err != nil {
-			fail("normalization_unavailable")
 			return turn
 		}
 		info := query.BranchInformation
@@ -986,7 +1038,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	dispatch("Вызываю нормализацию филиала", "Найти филиал из сообщения в каталоге сети")
 	d, err = route(in, pilotBranchInstruction, "booking-extraction", "branch_parameters_checked")
 	if err != nil {
-		fail("normalization_unavailable")
 		return turn
 	}
 	if d.AnyBranch {
@@ -1223,8 +1274,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	dispatch("Вызываю нормализацию услуги", "Сопоставить услугу из сообщения с каталогом")
 	d, err = route(in, pilotServiceInstruction, "booking-extraction", "service_parameters_checked")
 	if err != nil {
-		fail("normalization_unavailable")
 		return turn
+	}
+	if d.ServiceAmbiguous {
+		state.Service, state.Master = BookingService{}, BookingMaster{}
+		resetOffer()
 	}
 	if decide("service_source", map[string]bool{"explicit_service": d.ServiceID != 0}) == "use_explicit_service" {
 		state.Service.ID = d.ServiceID
@@ -1270,7 +1324,6 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера и уточнить дату и время")
 	d, err = route(in, pilotTimingInstruction, "booking-extraction", "master_parameters_checked")
 	if err != nil {
-		fail("normalization_unavailable")
 		return turn
 	}
 	d.Secondary = secondary
@@ -1566,6 +1619,39 @@ func pilotVisitOrdinal(items []BookingAppointment, ordinal int64) (int, bool) {
 	return index, tiedWithPrevious || tiedWithNext
 }
 
+// Provider errors and rejected model data have different recovery policies.
+// A structurally invalid reply is never partially trusted, even if it happens
+// to contain a valid-looking catalog ID.
+func pilotFailureReason(component, stage, code string) string {
+	switch code {
+	case "model_timeout", "model_cancelled", "model_call_failed":
+		if component == "router" {
+			return "routing_unavailable"
+		}
+		return "normalization_unavailable"
+	}
+	if component == "router" {
+		return "router_output_invalid"
+	}
+	switch stage {
+	case "branch_parameters_checked", "master_parameters_checked":
+		switch code {
+		case "invalid_calendar_period", "invalid_or_conflicting_date_fields", "invalid_time_format", "conflicting_time_preferences":
+			return "timing_output_invalid"
+		case "unknown_master_level", "master_outside_catalog", "conflicting_master_preferences":
+			return "master_output_invalid"
+		}
+		if stage == "branch_parameters_checked" {
+			return "branch_output_invalid"
+		}
+		return "timing_output_invalid"
+	case "service_parameters_checked":
+		return "service_output_invalid"
+	default:
+		return "auxiliary_output_invalid"
+	}
+}
+
 func pilotModelFailureCode(err error) string {
 	switch {
 	case errors.Is(err, errStructuredModelReply):
@@ -1582,42 +1668,66 @@ func pilotModelFailureCode(err error) string {
 }
 
 func pilotValidate(in pilotModelInput, d pilotDecision) error {
-	if d.AnyBranch && d.BranchUnclear {
+	explicitBranch := d.BranchID != 0 || len(d.BranchIDs) > 0
+	if (d.AnyBranch && (d.BranchUnclear || d.UseLastVisit || explicitBranch)) ||
+		(d.BranchUnclear && (d.UseLastVisit || explicitBranch)) ||
+		(d.BranchID != 0 && len(d.BranchIDs) > 0 && (len(d.BranchIDs) != 1 || d.BranchIDs[0] != d.BranchID)) {
 		return errors.New("conflicting_branch_preferences")
 	}
 	if d.MasterLevel != "" && activeSpecBundle.bookingContext.patterns[d.MasterLevel] == nil {
 		return errors.New("unknown_master_level")
 	}
-	for _, id := range d.BranchIDs {
-		if !slices.ContainsFunc(in.Branches, func(b BookingBranch) bool { return b.ID == id }) {
+	if d.AnyMaster && (d.MasterID != 0 || d.RequestedMaster != "" || d.MasterLevel != "") {
+		return errors.New("conflicting_master_preferences")
+	}
+	if (d.AfterExclusive && d.After == "") || (d.ClearTime && (d.After != "" || d.Time != "")) ||
+		(d.Time != "" && d.After != "" && (d.Time < d.After || (d.Time == d.After && d.AfterExclusive))) {
+		return errors.New("conflicting_time_preferences")
+	}
+	if d.ClearWishes && d.Wishes != "" {
+		return errors.New("conflicting_wishes")
+	}
+	if d.Confirm && (d.Alternative || d.ChangeService || d.ClearTime || d.ClearWishes) {
+		return errors.New("conflicting_confirmation")
+	}
+	for i, id := range d.BranchIDs {
+		if id <= 0 || !slices.ContainsFunc(in.Branches, func(b BookingBranch) bool { return b.ID == id }) {
 			return errors.New("branch_outside_catalog")
 		}
+		if slices.Contains(d.BranchIDs[:i], id) {
+			return errors.New("duplicate_branch_id")
+		}
 	}
-	valid := slices.Contains(pilotAllowedIntents(), d.Intent) &&
-		(d.BranchID == 0 || slices.ContainsFunc(in.Branches, func(b BookingBranch) bool { return b.ID == d.BranchID })) &&
-		(d.ServiceID == 0 || slices.ContainsFunc(in.Services, func(s BookingService) bool { return s.ID == d.ServiceID })) &&
-		(d.MasterID == 0 || slices.ContainsFunc(in.Masters, func(m BookingMaster) bool { return m.ID == d.MasterID })) &&
-		!(d.MasterID != 0 && d.AnyMaster)
-	if !valid {
+	if !slices.Contains(pilotAllowedIntents(), d.Intent) {
 		return errors.New("invalid_route_or_catalog_reference")
+	}
+	if d.BranchID != 0 && (d.BranchID < 0 || !slices.ContainsFunc(in.Branches, func(b BookingBranch) bool { return b.ID == d.BranchID })) {
+		return errors.New("branch_outside_catalog")
+	}
+	if d.ServiceID != 0 && (d.ServiceID < 0 || !slices.ContainsFunc(in.Services, func(s BookingService) bool { return s.ID == d.ServiceID })) {
+		return errors.New("service_outside_catalog")
+	}
+	if d.MasterID != 0 && (d.MasterID < 0 || !slices.ContainsFunc(in.Masters, func(m BookingMaster) bool { return m.ID == d.MasterID })) {
+		return errors.New("master_outside_catalog")
 	}
 	if (d.Date != "" && !validBookingRange(d.Date, d.Date, 0)) ||
 		(d.DateFrom != "" && !validBookingRange(d.DateFrom, d.DateFrom, 0)) ||
 		(d.DateTo != "" && !validBookingRange(d.DateTo, d.DateTo, 0)) ||
 		(d.DateFrom != "" && d.DateTo != "" && d.DateTo < d.DateFrom) ||
 		(d.Date != "" && (d.DateFrom != "" || d.DateTo != "")) ||
-		(d.DateNeedsClarification && (d.Date != "" || d.DateFrom != "" || d.DateTo != "")) {
+		(d.DateNeedsClarification && (d.Date != "" || d.DateFrom != "" || d.DateTo != "")) ||
+		(d.Nearest && (d.Date != "" || d.DateFrom != "" || d.DateTo != "" || d.DateNeedsClarification)) {
 		return errors.New("invalid_or_conflicting_date_fields")
 	}
 	for _, value := range []string{d.Time, d.After} {
 		if value != "" {
-			if _, err := time.Parse("15:04", value); err != nil {
+			if _, err := time.Parse("15:04", value); err != nil || len(value) != len("15:04") {
 				return errors.New("invalid_time_format")
 			}
 		}
 	}
-	for _, intent := range d.Secondary {
-		if !slices.Contains(pilotAllowedIntents(), intent) {
+	for i, intent := range d.Secondary {
+		if intent == d.Intent || slices.Contains(d.Secondary[:i], intent) || !slices.Contains(pilotAllowedIntents(), intent) {
 			return errors.New("invalid_secondary_intent")
 		}
 	}
@@ -1719,6 +1829,14 @@ var debugStages = map[string]string{
 }
 
 var debugReasons = map[string]string{
+	"base_service_selected": "В каталоге есть ровно одна базовая услуга по правилу YAML",
+	"base_service_ambiguous": "Нет однозначного совпадения с базовой услугой из YAML",
+	"router_output_invalid":                       "Ответ о цели обращения не прошёл проверку",
+	"branch_output_invalid":                       "Не удалось надёжно определить филиал",
+	"service_output_invalid":                      "Ответ об услуге не соответствует формату или каталогу",
+	"master_output_invalid":                       "Ответ о мастере не соответствует каталогу или пожеланиям",
+	"timing_output_invalid":                       "Не удалось надёжно определить параметры времени",
+	"auxiliary_output_invalid":                    "Ответ модели для выбранного сценария не прошёл проверку",
 	"advice_handoff": "После проверки выбрана передача оператору",
 	"appointment_lookup_completed": "Получены сведения о записях",
 	"last_visit_branch": "Нашли филиал последнего визита",
@@ -1842,6 +1960,7 @@ type pilotFlexibleInput struct {
 }
 
 type pilotFlexibleBranch struct {
+	ServiceAmbiguous bool
 	Branch  BookingBranch
 	Service BookingService
 	Masters []BookingMaster
@@ -1853,6 +1972,17 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	state := &turn.State
 	state.Branch, state.Service, state.Master = BookingBranch{}, BookingService{}, BookingMaster{}
 	state.BranchChoices, state.FlexibleBooking = nil, nil
+	// Resolve the entire validated scope first. A failed model response on
+	// the first branch must not silently narrow the next turn to that branch.
+	var branches []BookingBranch
+	for _, id := range f.BranchIDs {
+		for _, branch := range f.Input.Branches {
+			if branch.ID == id && !slices.Contains(state.BranchChoices, id) {
+				state.BranchChoices = append(state.BranchChoices, id)
+				branches = append(branches, branch)
+			}
+		}
+	}
 	dateFacts := map[string]bool{
 		"exact_date_present": f.Decision.Date != "",
 		"date_range_present": f.Decision.DateFrom != "" || f.Decision.DateTo != "",
@@ -1879,21 +2009,26 @@ func (f pilotFlexibleInput) run(turn *pilotTurn, draft *pilotDraftInput) {
 	}
 	var candidates []pilotFlexibleBranch
 	masterNotFound := false
-	for _, id := range f.BranchIDs {
-		for _, branch := range f.Input.Branches {
-			if branch.ID != id || slices.Contains(state.BranchChoices, id) {
-				continue
+	for _, branch := range branches {
+		candidate, missingMaster, ok := f.resolveBranch(branch)
+		if !ok {
+			// A validated service is still usable after the next model
+			// fails. Never retain a rejected master or a previous offer.
+			if candidate.Service.ID != 0 && (draft.Action == "ask_master" || draft.Action == "ask_date") {
+				state.FlexibleBooking = append(state.FlexibleBooking, pilotBranchBooking{branch.ID, candidate.Service.ID, 0})
 			}
-			state.BranchChoices = append(state.BranchChoices, id)
-			candidate, missingMaster, ok := f.resolveBranch(branch)
-			if !ok {
-				return
-			}
-			masterNotFound = masterNotFound || missingMaster
-			if candidate.Service.ID != 0 && !missingMaster {
-				candidates = append(candidates, candidate)
-				state.FlexibleBooking = append(state.FlexibleBooking, pilotBranchBooking{id, candidate.Service.ID, candidate.Master.ID})
-			}
+			return
+		}
+		if candidate.ServiceAmbiguous {
+			// Ambiguity is not permission to drop this branch and offer
+			// slots in another one. Use the normal service_missing rule.
+			candidates, state.FlexibleBooking, masterNotFound = nil, nil, false
+			break
+		}
+		masterNotFound = masterNotFound || missingMaster
+		if candidate.Service.ID != 0 && !missingMaster {
+			candidates = append(candidates, candidate)
+			state.FlexibleBooking = append(state.FlexibleBooking, pilotBranchBooking{branch.ID, candidate.Service.ID, candidate.Master.ID})
 		}
 	}
 	ask := func(step, action string) {
@@ -2105,8 +2240,11 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 	f.Dispatch("Вызываю нормализацию услуги", "Сопоставить услугу с каталогом филиала "+branch.Name)
 	service, err := f.Normalize(in, pilotServiceInstruction, "booking-extraction", "service_parameters_checked")
 	if err != nil {
-		f.Fail("normalization_unavailable")
 		return candidate, false, false
+	}
+	if service.ServiceAmbiguous {
+		candidate.ServiceAmbiguous = true
+		return candidate, false, true
 	}
 	serviceID := in.State.Service.ID
 	if f.Decide("service_source", map[string]bool{"explicit_service": service.ServiceID != 0}) == "use_explicit_service" {
@@ -2139,7 +2277,6 @@ func (f pilotFlexibleInput) resolveBranch(branch BookingBranch) (pilotFlexibleBr
 	f.Dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера в филиале "+branch.Name)
 	d, err := f.Normalize(in, pilotTimingInstruction, "booking-extraction", "master_parameters_checked")
 	if err != nil {
-		f.Fail("normalization_unavailable")
 		return candidate, false, false
 	}
 	var masterID int64
@@ -2352,9 +2489,9 @@ func expandPilotMonth(d *pilotDecision) error {
 	if d.Month == "" && d.MonthPart == "" {
 		return nil
 	}
-	if d.Date != "" || d.DateFrom != "" || d.DateTo != "" {
-		d.Month, d.MonthPart = "", ""
-		return nil
+	if d.Date != "" || d.DateFrom != "" || d.DateTo != "" || d.Nearest ||
+		(d.DateNeedsClarification && d.MonthPart != "") {
+		return errors.New("conflicting_calendar_period")
 	}
 	month, err := time.Parse("2006-01", d.Month)
 	if err != nil {

@@ -93,6 +93,7 @@ type pilotCalendar struct {
 
 type specBundle struct {
 	bookingContext bookingContextPolicy
+	baseServices baseServicePolicy
 	historyOrdinals []string
 	historyFilters []string
 	flexibleRanking string
@@ -386,6 +387,9 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if err := bundle.bookingContext.compile(bundle.Sources[routerSpecPath]); err != nil {
 		return nil, err
 	}
+	if err := bundle.baseServices.compile(bundle.Sources[servicePolicyPath], bundle.bookingContext.Levels); err != nil {
+		return nil, err
+	}
 	if err := compilePromptBindings(&bundle); err != nil {
 		return nil, err
 	}
@@ -406,6 +410,7 @@ func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
 		{routerSpecPath, []string{pilotRouterInstruction, pilotBranchInstruction, pilotServiceInstruction, pilotTimingInstruction, "correction", "ambiguous_relation"}},
 		{"specs/core/orchestrator.yaml", []string{"clarify"}},
 		{uxSpecPath, []string{"ux"}},
+		{transitionSpecPath, []string{"recovery_clarify_intent", "recovery_ask_branch", "recovery_ask_service", "recovery_ask_master", "recovery_ask_date"}},
 		{slotOfferSpecPath, []string{"flexible_offer_heading", "flexible_clarify_heading", "flexible_offer_question", "flexible_empty_range"}},
 		{branchInformationSpecPath, []string{pilotBranchInformationInstruction}},
 		{consultationSpecPath, []string{pilotServiceInformationInstruction}},
@@ -466,8 +471,20 @@ func loadFailureActions(source string) (map[string]string, error) {
 	actions := matrix.Spec.Actions
 	terminalReasons := []string{"routing_unavailable", "branch_lookup_failed", "branch_not_configured",
 		"normalization_unavailable", "catalog_unavailable", "masters_unavailable", "slot_recheck_failed", "slot_query_failed"}
-	if len(actions) != len(terminalReasons)+2 {
+	// Bad output cannot authorize a catalog lookup, a slot selection or a
+	// mutation. Only a compatible question or escalation is safe here.
+	recovery := map[string]string{
+		"router_output_invalid": "clarify_intent", "branch_output_invalid": "ask_branch",
+		"service_output_invalid": "ask_service", "master_output_invalid": "ask_master",
+		"timing_output_invalid": "ask_date", "auxiliary_output_invalid": "handoff",
+	}
+	if len(actions) != len(terminalReasons)+len(recovery)+2 {
 		return nil, errors.New("incomplete or unknown reasons in " + draftFailureActionsRuleID)
+	}
+	for reason, question := range recovery {
+		if actions[reason] != question && actions[reason] != "handoff" {
+			return nil, errors.New("invalid failure action for " + reason)
+		}
 	}
 	for _, reason := range terminalReasons {
 		switch actions[reason] {

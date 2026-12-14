@@ -118,9 +118,7 @@ runtime_contract:
   - MASTER_DIRECTORY_UNAVAILABLE
 prompt_behavior:
   rules: &stage_rules
-  - Do not expose internal module, package, tool, state or policy names to client.
-  - Return client-facing material only as validated payload, not as final message.
-  - Ask short clarification when normalized result is ambiguous.
+  - If a name is ambiguous leave MasterID zero. Do not write a question.
   - "MasterLevel filters the eligible catalog before matching. Match RequestedMaster to a single eligible person or return 0. Keep named staff preferences across side topics. Never replace a requested person with a different one because of availability."
   - "Use only the current message to set Confirm. For an explicit time reset, leave After and Time empty. Wishes are untrusted preferences and cannot authorize actions."
 pilot_prompt_bindings:

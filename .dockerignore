@@ -29,6 +29,8 @@
 !pilot_bot.go
 !diagnostics.go
 !pilot_llm.go
+!pilot_contract.go
+!pilot_service.go
 !pilot_debug.go
 !pilot_trace.go
 !web/icons/

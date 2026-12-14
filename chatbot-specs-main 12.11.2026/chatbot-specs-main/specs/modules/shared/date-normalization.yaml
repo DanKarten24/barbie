@@ -124,9 +124,7 @@ runtime_contract:
   - DATE_EXCLUSION_INVALID
 prompt_behavior:
   rules: &stage_rules
-  - Do not expose internal module, package, tool, state or policy names to client.
-  - Return client-facing material only as validated payload, not as final message.
-  - Ask short clarification when normalized result is ambiguous.
+  - If a date needs clarification use DateNeedsClarification. Do not generate any client-facing text.
 pilot_prompt_bindings:
   stages: [branch, timing]
   order: 20

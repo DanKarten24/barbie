@@ -18,6 +18,10 @@ import (
 type pilotTraceContextKey struct{}
 
 type pilotPayload struct {
+	FormatIssue      string `json:",omitempty"`
+	ExpectedFields   string `json:",omitempty"`
+	UnexpectedFields string `json:",omitempty"`
+	SchemaMode       string `json:",omitempty"`
 	Event            int
 	Request          string
 	Response         string

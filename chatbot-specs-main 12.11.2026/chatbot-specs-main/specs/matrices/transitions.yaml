@@ -34,6 +34,14 @@ metadata:
   - handoff-packet-builder
   - confirmation-step
   - secondary-intent-lifecycle
+# Safe replies when a model output cannot be used. No extra generation or
+# booking operation is needed to ask for a single missing parameter.
+pilot_prompts:
+  recovery_clarify_intent: Подскажите, пожалуйста, чем я могу вам помочь?
+  recovery_ask_branch: В каком филиале вам было бы удобно записаться?
+  recovery_ask_service: Подскажите, пожалуйста, на какую именно услугу вас записать?
+  recovery_ask_master: У вас есть пожелания по мастеру или подойдёт любой свободный специалист?
+  recovery_ask_date: Уточните, пожалуйста, на какой день и время вам было бы удобно записаться?
 spec:
   matrix_id: transition_matrix_v2
   draft_only_offer_ttl_minutes: 30
@@ -43,6 +51,14 @@ spec:
     appointment_lookahead_days: 365
     appointment_history_days: 365
   draft_only_failure_actions:
+    # Invalid model output (including failed domain validation) is distinct
+    # from a failed provider request. Each question can be replaced by handoff.
+    router_output_invalid: clarify_intent
+    branch_output_invalid: ask_branch
+    service_output_invalid: ask_service
+    master_output_invalid: ask_master
+    timing_output_invalid: ask_date
+    auxiliary_output_invalid: handoff
     routing_unavailable: handoff
     branch_lookup_failed: handoff
     branch_not_configured: handoff

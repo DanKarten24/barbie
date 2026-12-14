@@ -120,3 +120,81 @@ func TestTraceCallAssociationAcrossDecision(t *testing.T) {
 		t.Fatal("wrong parent")
 	}
 }
+
+func TestDebugFindingsRecoveryAndHandoff(t *testing.T) {
+	turn := pilotTurn{
+		TraceID: "demo",
+		Events: []pilotEvent{
+			{StepID: 1, ParentStepID: 3, Component: "Нормализация", Attempt: 1, Model: "test", Result: errStructuredModelReply.Error(), HTTPStatus: 200, HasPayload: true},
+			{StepID: 2, ParentStepID: 3, Component: "Нормализация", Attempt: 2, Model: "test", Result: errStructuredModelReply.Error(), HTTPStatus: 200, HasPayload: true},
+			{StepID: 3, Component: "booking-extraction", Reason: "service_output_invalid", Result: "error", Detail: "service_parameters_checked · model_output_structure_invalid"},
+			{StepID: 4, Component: "orchestrator-route", Reason: "ask_service", Result: "ok", Detail: draftFailureActionsRuleID + ".service_output_invalid = ask_service"},
+		},
+		Payloads: []pilotPayload{
+			{Event: 0, FormatIssue: "Текст перед JSON", ExpectedFields: "ServiceID", SchemaMode: "json_object · проверка в Go"},
+			{Event: 1, FormatIssue: "Лишние поля", ExpectedFields: "ServiceID", UnexpectedFields: "BranchID, Date, <untrusted>", SchemaMode: "json_schema · строгая схема провайдера"},
+		},
+	}
+	findings := turn.DebugFindings(turn.DebugRows())
+	if len(findings) != 1 || findings[0].Heading != "Как обработана ошибка" || len(findings[0].Attempts) != 2 || findings[0].Action != "Уточнить услугу" || findings[0].Step.OperationLabel() != "Сопоставить услугу с каталогом" {
+		t.Fatalf("wrong recovery diagnosis: %+v", findings)
+	}
+	saved, err := json.Marshal(turn)
+	if err != nil || strings.Contains(string(saved), "untrusted") || strings.Contains(string(saved), "ExpectedFields") || strings.Contains(string(saved), "FormatIssue") {
+		t.Fatal("diagnostics leaked to the permanent journal")
+	}
+	var history pilotTurn
+	if err = json.Unmarshal(saved, &history); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		data   any
+		inline bool
+	}{
+		{"pilot.html", pilotPage{ID: "demo", Turns: []pilotTurn{history}}, false},
+		{"dialog-preview", struct {
+			Error string
+			Turn  pilotTurn
+			Debug bool
+		}{"", turn, true}, true},
+	} {
+		w := httptest.NewRecorder()
+		if err := panelTemplates.ExecuteTemplate(w, tc.name, tc.data); err != nil {
+			t.Fatal(err)
+		}
+		body := w.Body.String()
+		for _, text := range []string{"Как обработана ошибка", "Уточнить услугу", "service_output_invalid = ask_service", "data-trace-diagnosis=\"1\"", "data-trace-jump=\"2\""} {
+			if !strings.Contains(body, text) {
+				t.Fatalf("missing %s in %s", text, tc.name)
+			}
+		}
+		if strings.Contains(body, "<untrusted>") || strings.Contains(body, "&lt;untrusted&gt;") != tc.inline || strings.Contains(body, "строгая схема провайдера") != tc.inline {
+			t.Fatalf("unsafe or missing data in %s", tc.name)
+		}
+	}
+	// The same failure in an older deployment may have selected handoff.
+	history.Events[3].Reason = "handoff"
+	history.Events[3].Detail = draftFailureActionsRuleID + ".normalization_unavailable = handoff"
+	history.Events = append(history.Events, pilotEvent{Component: "handoff", Result: "requested", Reason: "normalization_unavailable"})
+	history.State.Handoff = &pilotHandoff{Reason: "normalization_unavailable"}
+	findings = history.DebugFindings(history.DebugRows())
+	if len(findings) != 1 || findings[0].Heading != "Причина передачи оператору" || findings[0].Action != "Передать оператору" || !strings.Contains(findings[0].Rule, "normalization_unavailable") {
+		t.Fatalf("historical rule lost: %+v", findings)
+	}
+}
+
+func TestDebugFindingsSeparateSuccessfulRetryFromBusinessHandoff(t *testing.T) {
+	turn := pilotTurn{State: pilotState{Handoff: &pilotHandoff{Reason: "intent_complaint_postservice"}}, Events: []pilotEvent{
+		{StepID: 1, ParentStepID: 3, Component: "Router", Attempt: 1, Result: errStructuredModelReply.Error()},
+		{StepID: 2, ParentStepID: 3, Component: "Router", Attempt: 2, Result: "ok"},
+		{StepID: 3, Component: "router", Reason: "intent_complaint_postservice", Result: "ok"},
+		{StepID: 4, Component: "orchestrator-route", Checkpoint: "complaint_triage", Reason: "handoff", Detail: "complaint_triage · urgent"},
+		{StepID: 5, Component: "orchestrator-dispatch"},
+		{StepID: 6, Component: "handoff", Reason: "intent_complaint_postservice", Result: "requested"},
+	}}
+	findings := turn.DebugFindings(turn.DebugRows())
+	if len(findings) != 2 || !findings[0].Recovered || findings[0].Rule != "" || findings[1].Rule != "complaint_triage · urgent" || findings[1].Recovered {
+		t.Fatalf("mixed causes: %+v", findings)
+	}
+}

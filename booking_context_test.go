@@ -73,7 +73,7 @@ func TestBookingContextFromActualConversation(t *testing.T) {
 			t.Error("unexpected stage")
 			reply = "{}"
 		}
-		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": reply}, "finish_reason": "stop"}}})
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": fullContractReply(t, instruction, reply)}, "finish_reason": "stop"}}})
 	}))
 	defer server.Close()
 	model := polzaModel{config: pilotModelConfig{Router: "router", Extraction: "extract"}, token: "test", endpoint: server.URL, client: server.Client()}
