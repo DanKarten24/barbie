@@ -170,6 +170,32 @@ func knownOutputKey(key string) bool {
 	return slices.Contains([]string{"Text", "Clarify", "Supported", "TargetDate", "Mode", "Fact", "Ordinal", "ServiceFilter", "ServiceGroupFilter", "MasterFilter", "Severity", "MissingVisitContext", "AllBranches", "AddressRequested", "HoursRequested", "SpecialScheduleOrAccessIssue", "PriceRequested", "DurationRequested", "RequiresHuman"}, key)
 }
 
+// Some providers prepend prose or wrap their answer in Markdown. Only
+// unwrap one complete object. Never search inside a broken object or array.
+// The stage-specific contract still validates every key, type and value.
+func modelReplyObject(content string) string {
+	text := strings.TrimSpace(content)
+	i := strings.IndexAny(text, "{}[]")
+	if i <= 0 || text[i] != '{' {
+		return content
+	}
+	prefix, object := strings.TrimSpace(text[:i]), text[i:]
+	const fence = "```"
+	if before, lang, fenced := strings.Cut(prefix, fence); fenced {
+		lang = strings.TrimSpace(lang)
+		if strings.ContainsAny(before, "~`") || (lang != "" && !strings.EqualFold(lang, "json")) || !strings.HasSuffix(object, fence) {
+			return content
+		}
+		object = strings.TrimSpace(strings.TrimSuffix(object, fence))
+	} else if strings.Contains(prefix, "~~~") {
+		return content
+	}
+	if !json.Valid([]byte(object)) {
+		return content
+	}
+	return object
+}
+
 func (c pilotContract) decode(content string, dest any) *pilotFormatIssue {
 	content = strings.TrimSpace(content)
 	if !strings.HasPrefix(content, "{") {

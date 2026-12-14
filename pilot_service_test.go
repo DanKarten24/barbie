@@ -74,7 +74,7 @@ func TestBaseServiceSpecValidation(t *testing.T) {
 
 func TestSakkoHaircutTrace(t *testing.T) {
 	// Both messages must reach the extractor. With the policy disabled the same
-	// conversation also reproduces the two provider failures from the incident.
+	// conversation also exercises the fallback for two invalid replies.
 	for _, policy := range []bool{true, false} {
 		t.Run(map[bool]string{true: "exact_alias", false: "malformed_replies"}[policy], func(t *testing.T) {
 			prev := activeSpecBundle
@@ -111,7 +111,7 @@ func TestSakkoHaircutTrace(t *testing.T) {
 						t.Error("service stage has irrelevant fields or missing wording")
 					}
 					if serviceCalls.Add(1) == 1 {
-						reply = `Уточните тип стрижки. {"ServiceID":0}`
+						reply = `Уточните тип стрижки. {"ServiceID":0} {"ServiceID":8009810}`
 					} else {
 						reply = `{"ServiceID":8009810,"BranchID":1,"MasterID":0,"Date":"","DateFrom":"2026-12-14","DateTo":"2026-12-15","Month":"","After":"14:00","Time":"","Nearest":false,"AfterExclusive":false}`
 					}

@@ -45,7 +45,7 @@ func TestMemoryRecoveryRejectsAmbiguousReply(t *testing.T) {
 	obj := `{"Reset":false,"Set":[],"Clear":[]}`
 	for _, text := range []string{obj + "\n" + obj, "[\n" + obj + "]", "comment\n" + obj + " tail", "comment\n{", "comment\n" + `{"Reset":true,"Set":[],"Clear":[],"Extra":1}`} {
 		var patch memoryPatch
-		if makePilotContract(&patch).decode(memoryReplyObject(text), &patch) == nil {
+		if makePilotContract(&patch).decode(modelReplyObject(text), &patch) == nil {
 			t.Fatal("accepted ambiguous or invalid reply")
 		}
 	}

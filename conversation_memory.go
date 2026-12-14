@@ -21,17 +21,6 @@ type memoryRequestKey struct{}
 type memoryFactsKey struct{}
 type priorMemoryKey struct{}
 
-// A provider may prepend prose to the single complete memory object.
-// Never search inside a malformed object, an array or a second answer.
-func memoryReplyObject(content string) string {
-	text := strings.TrimSpace(content)
-	i := strings.IndexAny(text, "{}[]")
-	if i > 0 && text[i] == '{' && strings.HasSuffix(strings.TrimRight(text[:i], " \t"), "\n") && json.Valid([]byte(text[i:])) {
-		return text[i:]
-	}
-	return content
-}
-
 type memoryRequest struct {
 	db             *sql.DB
 	tenant         int64

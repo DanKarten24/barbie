@@ -647,14 +647,12 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 		return usage, errIncompleteModelReply
 	}
 	content := reply.Choices[0].Message.Content
-	if _, memory := dest.(*memoryPatch); memory {
-		if object := memoryReplyObject(content); object != content {
-			content = object
-			event.Detail = "Память диалога · пропущено пояснение перед JSON"
-		}
-	}
-	if *issue = contract.decode(content, dest); *issue != nil {
+	object := modelReplyObject(content)
+	if *issue = contract.decode(object, dest); *issue != nil {
 		return usage, errStructuredModelReply
+	}
+	if object != content {
+		event.Detail = "Пропущено пояснение или разметка вокруг JSON"
 	}
 	return usage, nil
 }

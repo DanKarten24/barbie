@@ -419,6 +419,54 @@ func TestPilotContractStrictValidation(t *testing.T) {
 	}
 }
 
+func TestServicePreambleSingleAttempt(t *testing.T) {
+	const object = `{"ServiceID":42}`
+	for _, reply := range []string{
+		"Подходит услуга. " + object,
+		"Выбор по каталогу.\n\n" + object,
+		"```json\n" + object + "\n```",
+		"Результат:\r\n```\r\n" + object + "\r\n```",
+	} {
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			json.NewEncoder(w).Encode(map[string]any{
+				"choices": []any{map[string]any{"message": map[string]string{"content": reply}, "finish_reason": "stop"}},
+				"usage":   map[string]any{"completion_tokens": 113},
+			})
+		}))
+		turn := pilotTurn{}
+		ctx := context.WithValue(context.Background(), pilotTraceContextKey{}, &pilotTrace{turn: &turn, debug: true})
+		m := polzaModel{config: pilotModelConfig{Extraction: "test"}, client: server.Client(), endpoint: server.URL}
+		input := pilotModelInput{Services: []BookingService{{ID: 42, Name: "Стрижка"}}}
+		d, usage, err := m.Extract(ctx, pilotServiceInstruction, input)
+		server.Close()
+		if err != nil || d.ServiceID != 42 || calls != 1 || usage.OutputTokens != 113 || len(turn.Events) != 1 ||
+			turn.Events[0].Result != "ok" || !strings.Contains(turn.Events[0].Detail, "JSON") {
+			t.Fatalf("unexpected response: id=%d calls=%d err=%v events=%v", d.ServiceID, calls, err, turn.Events)
+		}
+		d.Intent = "intent_booking_create"
+		if pilotValidate(input, d) != nil || pilotValidate(pilotModelInput{}, d) == nil {
+			t.Fatal("catalog check lost")
+		}
+	}
+}
+
+func TestRejectAmbiguousModelEnvelope(t *testing.T) {
+	const object = `{"ServiceID":42}`
+	for _, text := range []string{
+		"Ответ: " + object + object, "Ответ: [" + object + "]", "Ответ: " + object + " хвост",
+		"```json\n" + object, "Ответ: " + object + "\n```", "Ответ: {" + object,
+		"Ответ: " + `{"ServiceID":42,"ServiceID":1}`, "Ответ: " + `{"ServiceID":"42"}`,
+		"Ответ: " + `{"ServiceID":42,"Other":true}`,
+	} {
+		dest := struct{ ServiceID int64 }{77}
+		if makePilotContract(&dest).decode(modelReplyObject(text), &dest) == nil || dest.ServiceID != 77 {
+			t.Fatal("invalid reply applied")
+		}
+	}
+}
+
 func TestPilotServiceTraceContractAndCorrection(t *testing.T) {
 	for _, debug := range []bool{false, true} {
 		var calls int
@@ -434,7 +482,7 @@ func TestPilotServiceTraceContractAndCorrection(t *testing.T) {
 			if !strings.Contains(instruction, examplePrefix+"{\"ServiceID\":0}") || strings.Contains(instruction, "DateFrom") || strings.Contains(req.Messages[1].Content, "DateFrom") {
 				t.Error("wrong service contract or context")
 			}
-			response := "Объяснение. {\"ServiceID\":0}"
+			response := "Два варианта. {\"ServiceID\":0} {\"ServiceID\":1}"
 			if calls > 1 {
 				if !strings.Contains(instruction, "without a preamble") {
 					t.Error("missing targeted correction")
