@@ -502,7 +502,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		ctx = context.WithValue(ctx, pilotCancelPhoneContextKey{}, phone)
 	}
 	page.Turn = pilotRun(ctx, credentials.booking(current.ID), model, state, modelText(last.Text), trace, time.Now(), page.Debug && user.Role == "admin")
-	if page.Turn.State.Intent == "intent_booking_create" && page.Turn.State.Handoff == nil && !page.Turn.DraftFailed {
+	if page.Turn.State.Intent == "intent_booking_create" && page.Turn.State.Handoff == nil && !page.Turn.DraftFailed && !page.Turn.NoReply() {
 		if state.Intent == "intent_booking_create" {
 			base := state
 			base.PreviewBase = nil
