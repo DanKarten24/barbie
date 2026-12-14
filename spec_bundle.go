@@ -97,6 +97,7 @@ type specBundle struct {
 	historyOrdinals []string
 	historyFilters []string
 	flexibleRanking string
+	timeSpread      slotTimeSpread
 	calendar pilotCalendar
 	searchPolicy bookingSearchPolicy
 	readLimits pilotReadLimits
@@ -206,10 +207,18 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 		RuntimeContract struct {
 			MaxOfferOptions int `yaml:"max_offer_options"`
 			FlexibleRanking string `yaml:"pilot_flexible_ranking"`
+			TimeSpread *slotTimeSpread `yaml:"pilot_time_spread"`
 		} `yaml:"runtime_contract"`
 	}
 	if err := yaml.Unmarshal([]byte(bundle.Sources[slotOfferSpecPath]), &offer); err != nil {
 		return nil, errors.New("invalid slot offer spec")
+	}
+	if spread := offer.RuntimeContract.TimeSpread; spread != nil {
+		if spread.AfternoonHour < 1 || spread.EveningHour <= spread.AfternoonHour || spread.EveningHour > 23 ||
+			spread.PreferredGapMinutes < 1 || spread.PreferredGapMinutes >= 24*60 {
+			return nil, errors.New("invalid slot-offer-formatting.runtime_contract.pilot_time_spread")
+		}
+		bundle.timeSpread = *spread
 	}
 	bundle.flexibleRanking = offer.RuntimeContract.FlexibleRanking
 	if bundle.flexibleRanking != "diverse" && bundle.flexibleRanking != "earliest_per_branch" && bundle.flexibleRanking != "earliest" {

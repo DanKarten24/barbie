@@ -229,6 +229,25 @@ func rankAlternativeMatches(matches []alternativeMatch, strategy string, limit i
 		}
 		return a.Slot.StartAt.Compare(b.Slot.StartAt)
 	})
+	if strategy == "balanced" && limit > 1 && len(matches) > 2 {
+		// Preserve the first choice, explicit preferences and the passes
+		// for distinct dates and variants. Break ties by time of day.
+		first := matches[0].Slot.StartAt
+		spread := activeSpecBundle.timeSpread
+		for i := 1; i < len(matches); {
+			base := matches[i]
+			date := base.Slot.StartAt.Format(time.DateOnly)
+			end := i + 1
+			for end < len(matches) && matches[end].Priority == base.Priority && matches[end].Score == base.Score &&
+				matches[end].Slot.StartAt.Format(time.DateOnly) == date {
+				end++
+			}
+			slices.SortStableFunc(matches[i:end], func(a, b alternativeMatch) int {
+				return spread.preference(first, b.Slot.StartAt) - spread.preference(first, a.Slot.StartAt)
+			})
+			i = end
+		}
+	}
 	var result []BookingSlot
 	seenDates := map[string]bool{}
 	seenVariants := map[int]bool{}

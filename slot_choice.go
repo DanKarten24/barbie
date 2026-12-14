@@ -40,15 +40,56 @@ func normalizeAvailability(in pilotModelInput, d *pilotDecision) {
 	d.Nearest, d.DateNeedsClarification = true, false
 }
 
-// Start with the earliest slot, then prefer another branch and a different
-// master and time. Only offer choices the customer can tell apart.
+type slotTimeSpread struct {
+	AfternoonHour       int `yaml:"afternoon_hour"`
+	EveningHour         int `yaml:"evening_hour"`
+	PreferredGapMinutes int `yaml:"preferred_gap_minutes"`
+}
+
+func (p slotTimeSpread) period(t time.Time) int {
+	switch {
+	case t.Hour() < p.AfternoonHour:
+		return 0
+	case t.Hour() < p.EveningHour:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// Compare local clock times, so two mornings on different dates are still
+// mornings. Spacing is a preference, never a filter on eligible options.
+func (p slotTimeSpread) preference(a, b time.Time) int {
+	if p.PreferredGapMinutes == 0 {
+		return 0
+	}
+	gap := (a.Hour()-b.Hour())*60 + a.Minute() - b.Minute()
+	if gap < 0 {
+		gap = -gap
+	}
+	switch {
+	case gap >= p.PreferredGapMinutes && p.period(a) != p.period(b):
+		return 3
+	case gap >= p.PreferredGapMinutes:
+		return 2
+	case gap*2 >= p.PreferredGapMinutes:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// Keep the earliest start. Rank subsequent choices by time spread, then
+// branch and master diversity. Never repeat an indistinguishable choice.
 func diverseSlots(slots []BookingSlot, limit int) []BookingSlot {
 	var result []BookingSlot
 	for len(result) < limit {
 		best, score := -1, -1
 		for i, s := range slots {
+			spread := 3
 			value := 7
 			for _, old := range result {
+				spread = min(spread, activeSpecBundle.timeSpread.preference(old.StartAt, s.StartAt))
 				if old.BranchID == s.BranchID {
 					value &^= 4
 				}
@@ -63,11 +104,14 @@ func diverseSlots(slots []BookingSlot, limit int) []BookingSlot {
 					}
 				}
 			}
-			// A new branch gets its earliest window, even if the time
-			// coincides with another branch's offer.
+			// For equal spread, take the earliest slot in a new branch.
 			if value >= 4 {
 				value = 4
 			}
+			if value < 0 {
+				continue
+			}
+			value += spread * 8 // Higher priority than all three diversity bits.
 			if value > score || value == score && best >= 0 && s.StartAt.Before(slots[best].StartAt) {
 				best, score = i, value
 			}

@@ -36,8 +36,63 @@ func TestOpenSlotChoice(t *testing.T) {
 	}
 }
 
+func TestOfferTimeSpread(t *testing.T) {
+	zone := time.FixedZone("local", 5*3600)
+	slot := func(hour, minute int, master int64) BookingSlot {
+		return BookingSlot{BranchID: 1, MasterID: master, StartAt: time.Date(2026, 12, 15, hour, minute, 0, 0, zone)}
+	}
+	first, close := slot(9, 0, 1), slot(9, 20, 2)
+	noon, afternoon, evening := slot(12, 0, 2), slot(14, 0, 1), slot(18, 30, 2)
+	for _, tc := range []struct {
+		name  string
+		slots []BookingSlot
+		want  BookingSlot
+	}{
+		{"afternoon", []BookingSlot{close, afternoon, first, noon}, afternoon},
+		{"evening", []BookingSlot{first, close, evening}, evening},
+		{"morning only", []BookingSlot{first, close, noon}, noon},
+		{"only nearby", []BookingSlot{first, close}, close},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := selectFlexibleOfferSlots(tc.slots, 2, activeSpecBundle.flexibleRanking)
+			if len(got) != 2 || !samePilotSlot(got[0], first) || !samePilotSlot(got[1], tc.want) {
+				t.Fatal(got)
+			}
+			var matches []alternativeMatch
+			for _, s := range tc.slots {
+				matches = append(matches, alternativeMatch{Slot: s, Variant: 1})
+			}
+			got = rankAlternativeMatches(matches, "balanced", 2)
+			if len(got) != 2 || !samePilotSlot(got[0], first) || !samePilotSlot(got[1], tc.want) {
+				t.Fatal(got)
+			}
+		})
+	}
+	preferred := []alternativeMatch{{Slot: first, Score: 1}, {Slot: close, Score: 1}, {Slot: afternoon}}
+	if got := rankAlternativeMatches(preferred, "balanced", 2); len(got) != 2 || !samePilotSlot(got[1], close) {
+		t.Fatal("lost preferred master", got)
+	}
+}
+
+func TestOfferTimeSpreadYAML(t *testing.T) {
+	sources := make(map[string]string)
+	for path, document := range activeSpecBundle.Sources {
+		sources[path] = document
+	}
+	original := sources[slotOfferSpecPath]
+	sources[slotOfferSpecPath] = strings.Replace(original, "afternoon_hour: 13", "afternoon_hour: 12", 1)
+	bundle, err := compileSpecBundle(specBundle{Sources: sources})
+	if err != nil || bundle.timeSpread.AfternoonHour != 12 || bundle.timeSpread.PreferredGapMinutes != 180 {
+		t.Fatalf("time spread config: %v", err)
+	}
+	sources[slotOfferSpecPath] = strings.Replace(original, "afternoon_hour: 13", "afternoon_hour: 19", 1)
+	if _, err := compileSpecBundle(specBundle{Sources: sources}); err == nil {
+		t.Fatal("accepted reversed periods")
+	}
+}
+
 func TestOpenSlotRanking(t *testing.T) {
-	a := BookingSlot{BranchID: 1, MasterID: 1, StartAt: time.Now()}
+	a := BookingSlot{BranchID: 1, MasterID: 1, StartAt: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)}
 	b, c := a, a
 	b.StartAt = a.StartAt.Add(time.Hour)
 	c.StartAt, c.MasterID = a.StartAt.Add(2*time.Hour), 2
