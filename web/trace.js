@@ -35,7 +35,7 @@ function tracePretty(text) {
 }
 
 function traceValue(value) {
-  if (value === undefined || value === null || value === "") return "—";
+  if (value === undefined || value === null || value === "") return "";
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
