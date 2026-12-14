@@ -20,6 +20,8 @@ pilot_model_limits:
   retry_delay_cap_seconds: 60
   turn_component_timeout_seconds: 720
   non_router_output_tokens: 500
+  draft_output_tokens: 4096
+  draft_attempt_timeout_seconds: 60
   normalization_output_tokens: 0
   draft_max_characters: 1600
   correction_instruction: |-

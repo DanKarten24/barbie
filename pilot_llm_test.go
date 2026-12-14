@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func init() {
@@ -91,6 +92,22 @@ func TestBookingDecisionUsesYamlCondition(t *testing.T) {
 	}
 }
 
+func TestDraftAttemptDeadline(t *testing.T) {
+	client := pilotProviderClient()
+	client.Transport = attemptTransport(func(r *http.Request) (*http.Response, error) {
+		deadline, ok := r.Context().Deadline()
+		if left := time.Until(deadline); !ok || left < 55*time.Second || left > time.Minute {
+			t.Fatalf("unexpected draft deadline: %v", left)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"{\"Text\":\"ok\"}"},"finish_reason":"stop"}],"usage":{"completion_tokens":900}}`))}, nil
+	})
+	m := polzaModel{client: client, endpoint: "https://example.test", config: pilotModelConfig{UX: "test"}}
+	reply, usage, err := m.Draft(context.Background(), pilotDraftInput{Action: "ask_service"})
+	if err != nil || reply != "ok" || usage.OutputTokens != 900 {
+		t.Fatalf("draft=%q usage=%v err=%v", reply, usage, err)
+	}
+}
+
 func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 	models := make(chan string, 8)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -110,7 +127,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		if strings.Contains(request.Messages[1].Content, "+79991234567") || strings.Contains(request.Messages[1].Content, "person@example.test") {
 			t.Error("raw contact passed to model")
 		}
-		isRouter := strings.HasPrefix(request.Messages[0].Content, pilotPrompt(pilotRouterInstruction)+pilotModelContextInstruction)
+		isRouter := strings.HasPrefix(request.Messages[0].Content, pilotPrompt(pilotRouterInstruction))
 		if isRouter && request.MaxTokens != nil {
 			t.Error("Router request included max_tokens")
 		}
@@ -118,8 +135,14 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		if isExtraction && request.MaxTokens != nil {
 			t.Error("uncapped normalization request included max_tokens")
 		}
-		if !isRouter && !isExtraction && (request.MaxTokens == nil || *request.MaxTokens != 500) {
-			t.Error("other component did not retain max_tokens: 500")
+		if !isRouter && !isExtraction {
+			want := 500
+			if strings.HasPrefix(request.Messages[0].Content, pilotPrompt("ux")) {
+				want = 4096
+			}
+			if request.MaxTokens == nil || *request.MaxTokens != want {
+				t.Errorf("expected max_tokens=%d for %s", want, request.Model)
+			}
 		}
 		models <- request.Model
 		replies := map[string]string{

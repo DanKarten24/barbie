@@ -150,7 +150,7 @@ func (s credentialStore) pilotModel(ctx context.Context, tenantID int64) (pilotM
 		if config.Extraction == "" {
 			config.Extraction = config.Router
 		}
-		client := providerHTTPClient()
+		client := pilotProviderClient()
 		profiles := map[string]func() polzaSchemaMode{}
 		for _, id := range []string{config.Router, config.Extraction, config.Orchestrator, config.UX} {
 			if id == "" || profiles[id] != nil {
@@ -441,6 +441,13 @@ func (m polzaModel) Draft(ctx context.Context, in pilotDraftInput) (string, pilo
 	return result.Text, usage, err
 }
 
+func pilotProviderClient() *http.Client {
+	client := providerHTTPClient()
+	// Profile and completion requests each have their own context deadline.
+	client.Timeout = 0
+	return client
+}
+
 var errStructuredModelReply = errors.New("LLM structured result invalid")
 var errIncompleteModelReply = errors.New("LLM response incomplete")
 
@@ -466,11 +473,15 @@ func (m polzaModel) complete(ctx context.Context, component, model, instruction 
 	}
 	var issue *pilotFormatIssue
 	limits := activeSpecBundle.modelLimits
+	timeout := limits.AttemptTimeoutSeconds
+	if component == "Conversation UX" {
+		timeout = limits.DraftAttemptTimeoutSeconds
+	}
 	for n := 0; n < limits.MaxAttempts; n++ {
 		if ctx.Err() != nil {
 			return usage, ctx.Err()
 		}
-		attempt, cancel := context.WithTimeout(ctx, time.Duration(limits.AttemptTimeoutSeconds)*time.Second)
+		attempt, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 		delay := time.Second << n
 		retry := false
 		var attemptUsage pilotUsage
@@ -547,6 +558,8 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 	limits := activeSpecBundle.modelLimits
 	switch component {
 	case "Router":
+	case "Conversation UX":
+		request["max_tokens"] = limits.DraftOutputTokens
 	case "Нормализация", "Память диалога":
 		if *limits.NormalizationOutputTokens > 0 {
 			request["max_tokens"] = *limits.NormalizationOutputTokens

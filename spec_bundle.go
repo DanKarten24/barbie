@@ -66,6 +66,8 @@ type pilotModelLimits struct {
 	RetryDelayCapSeconds int `yaml:"retry_delay_cap_seconds"`
 	TurnComponentTimeoutSeconds int `yaml:"turn_component_timeout_seconds"`
 	NonRouterOutputTokens int `yaml:"non_router_output_tokens"`
+	DraftOutputTokens int `yaml:"draft_output_tokens"`
+	DraftAttemptTimeoutSeconds int `yaml:"draft_attempt_timeout_seconds"`
 	NormalizationOutputTokens *int `yaml:"normalization_output_tokens"`
 	DraftMaxCharacters int `yaml:"draft_max_characters"`
 	CorrectionInstruction string `yaml:"correction_instruction"`
@@ -327,9 +329,18 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 		return nil, errors.New("invalid pilot_model_limits in orchestrator spec")
 	}
 	limits := orchestrator.ModelLimits
+	// Existing bundles use the shared limits until draft overrides are set.
+	if limits.DraftOutputTokens == 0 {
+		limits.DraftOutputTokens = limits.NonRouterOutputTokens
+	}
+	if limits.DraftAttemptTimeoutSeconds == 0 {
+		limits.DraftAttemptTimeoutSeconds = limits.AttemptTimeoutSeconds
+	}
 	if limits.MaxAttempts < 1 || limits.MaxAttempts > 10 || limits.AttemptTimeoutSeconds < 1 ||
 		limits.AttemptTimeoutSeconds > 120 || limits.RetryDelayCapSeconds < 1 || limits.RetryDelayCapSeconds > 120 ||
 		limits.TurnComponentTimeoutSeconds < limits.AttemptTimeoutSeconds || limits.TurnComponentTimeoutSeconds > 900 ||
+		limits.DraftOutputTokens < 1 || limits.DraftOutputTokens > 8192 ||
+		limits.DraftAttemptTimeoutSeconds < 1 || limits.DraftAttemptTimeoutSeconds > min(120, limits.TurnComponentTimeoutSeconds) ||
 		limits.NonRouterOutputTokens < 1 || limits.NonRouterOutputTokens > 8192 ||
 		limits.NormalizationOutputTokens == nil || *limits.NormalizationOutputTokens < 0 || *limits.NormalizationOutputTokens > 8192 ||
 		limits.DraftMaxCharacters < 1 || limits.DraftMaxCharacters > 8192 || strings.TrimSpace(limits.CorrectionInstruction) == "" {
