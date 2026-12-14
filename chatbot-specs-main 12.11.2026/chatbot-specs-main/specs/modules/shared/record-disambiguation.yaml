@@ -43,6 +43,8 @@ runtime_contract:
   - handoff_required
   - failed
   runtime_flow:
+  - For any read-only question about one future appointment, apply explicit constraints and an unambiguous linked appointment reference first. If no day or time is specified, use the unique earliest active future start across eligible branches, regardless of record creation order or requested fact.
+  - Ask for clarification on tied nearest starts, plural requests or unresolved explicit references. Never apply this default to cancellation, rescheduling, other writes or completed visits.
   - Limit options to safe count.
   - Ask one clear choice question.
   - Resolve selected record if client answer matches candidate.
@@ -61,7 +63,7 @@ runtime_contract:
     - request_parameters_context.missing_required_fields
     - booking_context.selected_appointment
   blocking_rules:
-  - Do not auto-pick among similar candidates.
+  - Do not auto-pick when ambiguity remains after the read-only nearest appointment rule.
   - Block write action if target appointment remains ambiguous.
   handoff_triggers:
   - Ambiguity remains after max attempts.
@@ -91,7 +93,10 @@ prompt_behavior:
   - Return client-facing material only as validated payload, not as final message.
 test_cases:
 - id: two_appointments
-  input: 2 future appointments
+  input: one current appointment question without a date, two different future starts
+  expected: select the nearest active appointment
+- id: ambiguous_future_appointments
+  input: two appointments at the same nearest start
   expected: ask which
 - id: still_unclear
   input: client says first maybe

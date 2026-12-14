@@ -414,7 +414,7 @@ func loadPilotPrompts(sources map[string]string) (map[string]string, error) {
 		{branchInformationSpecPath, []string{pilotBranchInformationInstruction}},
 		{consultationSpecPath, []string{pilotServiceInformationInstruction}},
 		{complaintSpecPath, []string{pilotComplaintInstruction, "complaint_context_question"}},
-		{appointmentSpecPath, []string{pilotAppointmentInstruction, "appointment_phone_question", "appointment_choice_question", "appointment_alternate_phone_question"}},
+		{appointmentSpecPath, []string{pilotAppointmentInstruction, "appointment_phone_question", "appointment_choice_question", "appointment_alternate_phone_question", "appointment_active_reply"}},
 		{cancelSpecPath, []string{"prepare_cancel", "ask_cancel_choice", "cancel_reply"}},
 		{promoSpecPath, []string{pilotPromoInstruction, "welcome_explanation"}},
 		{rescheduleSpecPath, []string{"prepare_reschedule"}},

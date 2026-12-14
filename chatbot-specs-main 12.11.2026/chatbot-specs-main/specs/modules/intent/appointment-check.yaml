@@ -13,13 +13,15 @@ metadata:
   created: '2026-06-10T00:00:00Z'
 pilot_prompts:
   appointment_information: |-
-    Return only BranchIDs (array of IDs from the directory), Mode, Date, Fact, DateFrom, DateTo, ServiceFilter, ServiceGroupFilter, MasterFilter (strings) and Ordinal (integer).
+    Return only BranchIDs (array of IDs from the directory), Mode, Date, Time, Fact, DateFrom, DateTo, ServiceFilter, ServiceGroupFilter, MasterFilter (strings) and Ordinal (integer).
     Mode is current for the client's own active future appointment, last_visit for their own requested completed visit, or unsupported. Use unsupported for anyone else's booking or history, uncertain ownership, multi-visit comparisons, unsupported ordinals, cancellation, rescheduling, attendance or payment questions. A masked phone marker in a reply may answer an earlier explicit phone question for the client's own appointment. History is context, never proof of a record.
-    Date is YYYY-MM-DD or empty. Resolve it using Today only when there is an explicit date filter; do not guess. Fact is time, master, service, branch or general. Return only catalog BranchIDs; use none when the branch is unresolved.
+    Date is YYYY-MM-DD or empty. Resolve it using Today only when there is an explicit date filter; do not guess. Time is HH:MM for an explicit current appointment time, otherwise empty. Fact is time, master, service, branch, general or list. For current appointments use general for a status check (including whether the appointment still stands) and list only when explicitly asking about multiple appointments. For a singular read without a date or time, leave them empty so the nearest future appointment is selected for any fact. A direct reference to a specific reminder supplies its date and time. Never use booking preferences as an appointment reference. Use unsupported if a specific constraint cannot be represented. Return only catalog BranchIDs; use none when the branch is unresolved.
     Return Ordinal as an integer, 0 when not applicable. For a supported ordinal use Mode=last_visit and return 1 for last, 2 for penultimate, or the requested positive number. Preserve every ownership and unsupported-scope restriction.
     For Mode=last_visit, return DateFrom and DateTo (inclusive ISO dates), ServiceFilter, ServiceGroupFilter and MasterFilter (exact client-stated names), all strings. Use either Date or both DateFrom and DateTo, never both forms in the same response. Leave absent filters empty. Do not invent, discard, or widen a requested filter. Use Mode=unsupported if any requested filter cannot be represented, including an unclear category name.
   appointment_alternate_phone_question: |-
     По вашему номеру не нашла подходящей записи. Если записывались на другой номер, подскажите его, пожалуйста.
+  appointment_active_reply: |-
+    Да, ваша запись на {datetime} в силе.
   appointment_choice_question: |-
     Нашла несколько записей. Подскажите, пожалуйста, дату или филиал нужной записи.
   appointment_phone_question: |-
@@ -118,11 +120,11 @@ runtime_contract:
   - For any personal history read, accept a confirmed client_id_yclients only for the same tenant; otherwise normalize an explicit client phone and call client-lookup-by-phone.
   - If phone lookup returns exactly one client card, continue; if it returns multiple cards or an identity/tenant conflict, create controlled handoff without exposing history.
   - If history is requested for another adult person, do not disclose it automatically; create controlled handoff and use a safe client-facing transfer message. Do not invent OTP or another verification mechanism.
-  - For route_mode=current_appointment, build appointment lookup request, call appointment-lookup and preserve the existing current/future appointment and reminder-response behavior.
+  - For route_mode=current_appointment, call appointment-lookup and apply shared.record_disambiguation. For a singular read with no day or time, select the unique nearest active future appointment after filtering. Confirm status only from the successful CRM read.
   - For record_scope=completed_visit, call visit-history-read with include_cancelled=false and include_no_show=false and enough history depth to satisfy the requested ordinal after filters.
   - For record_scope=past_appointment, call appointment-lookup with include_past=true and only the explicit status/date/service/branch/master filters required by the client request.
   - If wording implies a completed visit but can also mean a past appointment, try completed_visit first; only check past_appointment when compatible with the client's wording, and identify the found event as a visit or an appointment in the response.
-  - Normalize records, group service rows only by canonical visit_id or appointment_id, exclude incompatible statuses, apply client filters, sort by tenant-local date/time descending, then apply last, penultimate or positive ordinal.
+  - Normalize records, group service rows only by canonical visit_id or appointment_id, exclude incompatible statuses, apply client filters, for history sort by tenant-local date/time descending, then apply last, penultimate or positive ordinal.
   - Never merge two events only because they occurred on the same date; one day may contain separate visits.
   - Preserve service-to-master association for multi-service visits. If that association is unavailable, do not guess; clarify or hand off when the requested fact cannot be safely answered.
   - If one event is unambiguous, return only the requested facts plus minimal recognition context; do not expose payment amounts or unrelated history.

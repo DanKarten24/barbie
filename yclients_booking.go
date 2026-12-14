@@ -522,6 +522,7 @@ func (b yclientsBooking) appointments(ctx context.Context, q BookingClientQuery,
 			VisitID    ycID `json:"visit_id"`
 			DateTime   time.Time
 			Attendance int
+			Deleted    json.RawMessage
 			Client     struct{ ID ycID }
 			Staff      struct{ Name string }
 			Services   []ycService
@@ -531,6 +532,9 @@ func (b yclientsBooking) appointments(ctx context.Context, q BookingClientQuery,
 			return nil, err
 		}
 		for _, row := range data {
+			if !history && len(row.Deleted) > 0 && string(row.Deleted) != "false" && string(row.Deleted) != "0" && string(row.Deleted) != "null" {
+				continue
+			}
 			if int64(row.CompanyID) != branch.CompanyID || int64(row.Client.ID) != clientID || row.DateTime.IsZero() || seen[row.ID] {
 				continue
 			}

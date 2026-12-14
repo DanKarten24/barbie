@@ -697,7 +697,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			"records_adapter_missing": !readable,
 			"lookup_mode_unsupported": (mode != "current" && mode != "last_visit") || !allowedOrdinal ||
 				!pilotHistoryFiltersAllowed(request),
-			"requested_fact_unsupported": !slices.Contains([]string{"time", "master", "service", "branch", "general"}, fact),
+			"requested_fact_unsupported": !slices.Contains([]string{"time", "master", "service", "branch", "general"}, fact) && !(mode == "current" && fact == "list"),
 			"mutation_scope_unsupported": mutation && !request.AppointmentRequest.MutationSupported,
 			"target_date_invalid": action == "prepare_reschedule" &&
 				!validBookingRange(request.AppointmentRequest.TargetDate, request.AppointmentRequest.TargetDate, 0),
@@ -750,8 +750,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			}
 			items = slices.DeleteFunc(slices.Clone(items), func(item BookingAppointment) bool {
 				return item.BranchID != branch.ID || item.StartAt.IsZero() ||
-					(mode == "current" && !item.StartAt.After(today)) ||
-					(action == "prepare_cancel" &&
+					(mode == "current" && (!item.StartAt.After(today) || item.Attendance < 0)) ||
+					(mode == "current" &&
 						((request.Date != "" && item.StartAt.In(today.Location()).Format(time.DateOnly) != request.Date) ||
 							(request.Time != "" && item.StartAt.In(today.Location()).Format("15:04") != request.Time))) ||
 					(mode == "last_visit" && (item.Attendance != 1 || !item.StartAt.Before(today) ||
@@ -786,9 +786,15 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			turn.Reply = pilotPrompt("appointment_alternate_phone_question")
 			return turn
 		}
-		slices.SortFunc(items, func(a, b BookingAppointment) int { return b.StartAt.Compare(a.StartAt) })
 		if mode == "last_visit" {
+			slices.SortFunc(items, func(a, b BookingAppointment) int { return b.StartAt.Compare(a.StartAt) })
 			items = groupPilotVisits(items)
+		} else if !mutation && fact != "list" && request.Date == "" && request.Time == "" && len(items) > 1 {
+			total := len(items)
+			items = nearestAppointments(items)
+			event := addEvent("appointment-lookup", "ok", "Выбор ближайшей записи", time.Now())
+			event.Detail = fmt.Sprintf("record-disambiguation · будущих записей %d · на ближайшее время %d", total, len(items))
+			traceLog.data(map[string]int{"Найдено": total}, map[string]any{"Ближайшее время": items[0].StartAt, "Совпадений": len(items)})
 		}
 		recordIndex, ambiguous := pilotVisitOrdinal(items, ordinal)
 		if recordIndex >= 0 {
@@ -805,7 +811,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			"current_record_ambiguous": mode == "current" && len(items) > 1,
 			"latest_visit_ambiguous": mode == "last_visit" && ambiguous,
 		}) == "handoff"
-		if mode == "current" && len(items) > 1 && action != "prepare_cancel" && ctx.Value(dialogIdentityKey{}) != nil {
+		if mode == "current" && len(items) > 1 && action != "prepare_cancel" {
 			state.Step, state.Pending = "appointment_choice", []string{"date", "branch"}
 			draft.Action = "ask_appointment_choice"
 			turn.Reply = pilotPrompt("appointment_choice_question")
@@ -875,8 +881,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if !unresolved {
 			item := items[recordIndex]
 			switch fact {
-			case "time", "general":
+			case "time", "general", "list":
 				value = item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04")
+				if mode == "current" && fact == "general" {
+					value = strings.ReplaceAll(pilotPrompt("appointment_active_reply"), "{datetime}", value)
+				}
 			case "master":
 				if len(item.Services) <= 1 { value = modelText(item.MasterName) }
 			case "branch":
@@ -1762,6 +1771,19 @@ func pilotHistoryGroupMatches(items []BookingAppointment, catalog []BookingServi
 		}
 	}
 	return filtered, true, complete
+}
+
+// Keep simultaneous records together so the usual clarification rule can resolve them.
+func nearestAppointments(items []BookingAppointment) []BookingAppointment {
+	if len(items) < 2 {
+		return items
+	}
+	slices.SortFunc(items, func(a, b BookingAppointment) int { return a.StartAt.Compare(b.StartAt) })
+	end := 1
+	for end < len(items) && items[end].StartAt.Equal(items[0].StartAt) {
+		end++
+	}
+	return items[:end]
 }
 
 func pilotVisitOrdinal(items []BookingAppointment, ordinal int64) (int, bool) {

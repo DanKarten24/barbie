@@ -329,12 +329,12 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotMod
 		prompt += "\nSupported ordinals: " + ordinals + "\nSupported history filters: " + strings.Join(activeSpecBundle.historyFilters, ", ")
 		var result struct {
 			BranchIDs                                                         []int64
-			Mode, Date, Fact                                                  string
+			Mode, Date, Time, Fact                                            string
 			DateFrom, DateTo, ServiceFilter, ServiceGroupFilter, MasterFilter string
 			Ordinal                                                           int64
 		}
 		usage, err := m.complete(ctx, "Нормализация", m.config.Extraction, prompt+pilotModelContextInstruction, payload, &result)
-		return pilotDecision{BranchIDs: result.BranchIDs, Date: result.Date, DateFrom: result.DateFrom, DateTo: result.DateTo,
+		return pilotDecision{BranchIDs: result.BranchIDs, Date: result.Date, Time: result.Time, DateFrom: result.DateFrom, DateTo: result.DateTo,
 			AppointmentRequest: pilotAppointmentRequest{Mode: result.Mode, Fact: result.Fact, Ordinal: result.Ordinal,
 				ServiceFilter: strings.TrimSpace(result.ServiceFilter), ServiceGroupFilter: strings.TrimSpace(result.ServiceGroupFilter), MasterFilter: strings.TrimSpace(result.MasterFilter)}}, usage, err
 	case pilotComplaintInstruction:
