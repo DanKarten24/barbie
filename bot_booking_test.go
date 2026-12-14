@@ -218,6 +218,38 @@ func TestBotOperationalRequestHandsOffBeforeCatalogOrDraft(t *testing.T) {
 	}
 }
 
+func TestDeclineClosesOnlyProposedBooking(t *testing.T) {
+	previous := botState{Intent: "intent_booking_create", Step: "confirmation", Pending: []string{"confirmation"},
+		Selected: &BookingSlot{MasterID: 1}, OfferID: "old", ExpectedAnswerFor: "confirmation"}
+	ctx := context.WithValue(context.Background(), dialogPreviewContextKey{}, []dialogPreviewLine{
+		{"client", "После обеда можно будет"}, {"operator", "В 12:30 к Юлии подойдет?"}, {"operator", "Бронирование 500 рублей"},
+	})
+	for _, tc := range []struct{ intent, message string }{
+		{"intent_booking_create", "К сожалению, поменялись планы не смогу записаться к вам, спасибо за ответ 😊"},
+		{"no_reply", "Спасибо, передумала записываться."},
+		{"booking_declined", "В этот раз обойдусь, напишу сама позже"},
+	} {
+		model := scriptedBotModel{decision: botDecision{Intent: tc.intent}, failDraft: true}
+		// No catalog is supplied: this path must not query appointments or availability.
+		turn := botRun(ctx, nil, model, previous, tc.message, botID(), time.Now(), true)
+		if turn.Intent != "booking_declined" || turn.Reply != botPrompt("close_booking_search") ||
+			turn.ReplyActionLabel() != "Завершить подбор" || turn.State.Selected != nil || turn.State.OfferID != "" ||
+			turn.State.Step != "" || len(turn.State.Pending) != 0 || turn.State.Handoff != nil || turn.DraftFailed {
+			t.Fatalf("decline %q: %+v", tc.message, turn)
+		}
+	}
+}
+
+func TestDeclineKeepsAlternativesAndExistingVisits(t *testing.T) {
+	for _, message := range []string{"нет", "не смогу", "В 12 не смогу, а на 15?", "Не смогу записаться онлайн",
+		"Не смогу записаться к вам сегодня, а завтра?", "Не смогу прийти, отмените запись", "Поменялись планы, перенесите запись",
+		"Не смогу записаться?", "Спасибо за ответ", "Не смогу записаться к вам, сколько стоит стрижка?"} {
+		if activeSpecBundle.bookingContext.decline.MatchString(message) {
+			t.Errorf("unexpected decline: %s", message)
+		}
+	}
+}
+
 func TestBotNoReplyUsesRouterAndPreservesBooking(t *testing.T) {
 	previous := botState{Intent: "intent_booking_create", Step: "confirmation", Pending: []string{"confirmation"}, ExpectedAnswerFor: "confirmation"}
 	model := scriptedBotModel{decision: botDecision{Intent: "no_reply"}, failDraft: true}

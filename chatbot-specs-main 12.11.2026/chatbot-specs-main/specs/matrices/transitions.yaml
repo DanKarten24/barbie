@@ -311,6 +311,7 @@ spec:
     intent_complaint_postservice: triage_complaint
     unknown: clarify_intent
     no_reply: no_reply
+    booking_declined: close_booking_search
     handoff: handoff
   purpose:
     description: Transition Matrix v2 — сводный артефакт маршрутизации, который фиксирует

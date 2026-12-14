@@ -292,7 +292,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	}
 	for _, module := range transitions.Spec.IntentCatalog.Modules {
 		if module.TargetModuleID == "" || slices.Contains(bundle.intents, module.TargetModuleID) ||
-			module.TargetModuleID == "handoff" || module.TargetModuleID == "unknown" || module.TargetModuleID == "no_reply" {
+			module.TargetModuleID == "handoff" || module.TargetModuleID == "unknown" || module.TargetModuleID == "no_reply" || module.TargetModuleID == "booking_declined" {
 			return nil, errors.New("invalid or duplicate transition matrix intent")
 		}
 		bundle.intents = append(bundle.intents, module.TargetModuleID)
@@ -300,7 +300,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if len(bundle.intents) == 0 {
 		return nil, errors.New("empty transition matrix intent catalog")
 	}
-	bundle.intents = append(bundle.intents, "handoff", "unknown", "no_reply")
+	bundle.intents = append(bundle.intents, "handoff", "unknown", "no_reply", "booking_declined")
 	bundle.intentActions = transitions.Spec.Actions
 	if len(bundle.intentActions) != len(bundle.intents) {
 		return nil, errors.New("incomplete or unknown intents in " + draftIntentActionsRuleID)
@@ -337,12 +337,16 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 			if intent != "intent_branch_hours" {
 				return nil, errors.New("branch information transition incompatible with intent " + intent)
 			}
+		case "close_booking_search":
+			if intent != "booking_declined" {
+				return nil, errors.New("close_booking_search transition incompatible with intent " + intent)
+			}
 		case "no_reply":
 			if intent != "no_reply" {
 				return nil, errors.New("no_reply transition incompatible with intent " + intent)
 			}
 		case "clarify_intent", "handoff":
-			if intent == "no_reply" {
+			if intent == "no_reply" || intent == "booking_declined" {
 				return nil, errors.New("invalid transition action for intent " + intent)
 			}
 		default:
@@ -457,7 +461,7 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 	}{
 		{routerSpecPath, []string{botRouterInstruction, botBranchInstruction, botServiceInstruction, botTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
 		{"specs/core/orchestrator.yaml", []string{"clarify"}},
-		{uxSpecPath, []string{"ux", "clarify_visit_services", "ask_branch_addresses", "booking_confirmation"}},
+		{uxSpecPath, []string{"ux", "clarify_visit_services", "ask_branch_addresses", "booking_confirmation", "close_booking_search"}},
 		{transitionSpecPath, []string{"alternative_expired", "recovery_clarify_intent", "recovery_ask_branch", "recovery_ask_service", "recovery_ask_master", "recovery_ask_date"}},
 		{slotOfferSpecPath, []string{"flexible_offer_heading", "flexible_clarify_heading", "flexible_offer_question", "flexible_single_question", "flexible_empty_range"}},
 		{branchInformationSpecPath, []string{botBranchInformationInstruction}},

@@ -730,6 +730,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if err != nil {
 		return turn
 	}
+	// Only a complete refusal can override a stale booking continuation.
+	if (d.Intent == "intent_booking_create" || d.Intent == "unknown" || d.Intent == "no_reply") &&
+		len(d.Secondary) == 0 && !d.PriceOnly && previous.ConfirmedOfferID == "" &&
+		activeSpecBundle.bookingContext.decline.MatchString(strings.TrimSpace(message)) {
+		d.Intent, d.NewBooking = "booking_declined", false
+		addEvent("orchestrator-route", "ok", "Явный отказ от подбора", time.Now()).Detail = routerSpecPath + " · bot_booking_context.explicit_decline"
+	}
 	turn.Intent = d.Intent
 	if d.Intent == "intent_booking_create" && (d.NewBooking || previous.ConfirmedOfferID != "") {
 		previous = botState{Version: original.Version}
@@ -1256,6 +1263,18 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		case "answer_branch_information":
 			draft.Action = "answer_branch_information"
 			turn.Reply = strings.Join(lines, "\n")
+		}
+		return turn
+	case "close_booking_search":
+		// End only the local search. No appointment is modified.
+		if state.Intent == "intent_booking_create" || state.Intent == "" {
+			*state = botState{Version: state.Version, SpecsVersion: state.SpecsVersion, Mode: state.Mode}
+		}
+		draft.Action = action
+		turn.Reply = botPrompt(action)
+		addEvent("conversation-ux", "ok", action, time.Now()).Detail = uxSpecPath + " · " + action
+		if detailed {
+			traceLog.data(d.Intent, turn.Reply)
 		}
 		return turn
 	case "no_reply":
@@ -2185,11 +2204,14 @@ func botValidate(in botModelInput, d botDecision) error {
 			}
 		}
 	}
+	if d.Intent == "booking_declined" && (len(d.Secondary) > 0 || d.NewBooking || d.PriceOnly) {
+		return errors.New("conflicting_booking_decline")
+	}
 	if d.Intent == "no_reply" && (len(d.Secondary) > 0 || d.NewBooking || d.PriceOnly) {
 		return errors.New("conflicting_no_reply")
 	}
 	for i, intent := range d.Secondary {
-		if intent == "no_reply" || intent == d.Intent || slices.Contains(d.Secondary[:i], intent) || !slices.Contains(botAllowedIntents(), intent) {
+		if intent == "no_reply" || intent == "booking_declined" || intent == d.Intent || slices.Contains(d.Secondary[:i], intent) || !slices.Contains(botAllowedIntents(), intent) {
 			return errors.New("invalid_secondary_intent")
 		}
 	}
@@ -2230,6 +2252,7 @@ func (turn botTurn) ReplyActionLabel() string {
 }
 
 var botActionLabels = map[string]string{
+	"close_booking_search": "Завершить подбор",
 	"no_reply":               "Ответ не требуется",
 	"clarify_intent":         "Уточнить запрос клиента",
 	"clarify_slot":           "Уточнить выбранное время",
@@ -2251,6 +2274,7 @@ var botActionLabels = map[string]string{
 }
 
 var botActionReasons = map[string]string{
+	"close_booking_search": "Клиент отказался от новой записи без запроса других вариантов",
 	"ask_date_month":         "Из запроса и истории неясно, о каком месяце речь",
 	"ask_date_days":          "Месяц известен, но подходящий диапазон не определён",
 	"no_slots_in_range":      "В проверенном диапазоне свободных окон нет",
@@ -2291,6 +2315,7 @@ var debugStages = map[string]string{
 }
 
 var debugReasons = map[string]string{
+	"booking_declined": "Отказ от новой записи",
 	"compound_booking": "Для нескольких клиентов или услуг нужно проверить совместимость записи с оператором",
 	"alternative_plan_ready": "Определили, какие филиалы и дни проверить",
 	"alternative_day_checked": "Проверили расписание по условиям варианта",

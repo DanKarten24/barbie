@@ -20,6 +20,8 @@ type bookingPreferences struct {
 type bookingContextPolicy struct {
 	HistoryHours int               `yaml:"history_hours"`
 	Levels       map[string]string `yaml:"master_levels"`
+	Decline      string `yaml:"explicit_decline"`
+	decline      *regexp.Regexp
 	patterns     map[string]*regexp.Regexp
 }
 
@@ -30,6 +32,11 @@ func (p *bookingContextPolicy) compile(source string) error {
 	if p.HistoryHours < 1 || p.HistoryHours > 168 || len(p.Levels) == 0 {
 		return fmt.Errorf("%s: invalid bot_booking_context", routerSpecPath)
 	}
+	decline, err := regexp.Compile(`\A(?:` + p.Decline + `)\z`)
+	if err != nil || decline.MatchString("") || decline.MatchString("нет") {
+		return fmt.Errorf("%s: invalid explicit_decline", routerSpecPath)
+	}
+	p.decline = decline
 	p.patterns = make(map[string]*regexp.Regexp)
 	for level, pattern := range p.Levels {
 		re, err := regexp.Compile(pattern)
