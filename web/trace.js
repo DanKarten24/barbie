@@ -262,17 +262,10 @@ function prepareBarbieTrace(root) {
     }
   }
 
-  function linkTo(row, prefix = "", suffix = "") {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "trace-link";
-    button.textContent = prefix + row.button.querySelector("strong").textContent + suffix;
-    button.addEventListener("click", () => {
-      if (row.element.hasAttribute("data-technical")) technical.checked = true;
-      applyFilter("main", row);
-      row.button.focus();
-    });
-    return button;
+  function stepLabel(row, prefix = "", suffix = "") {
+    const label = document.createElement("span");
+    label.textContent = prefix + row.button.querySelector("strong").textContent + suffix;
+    return label;
   }
 
   function renderLinks(row) {
@@ -283,11 +276,11 @@ function prepareBarbieTrace(root) {
       const parent = rows.find(candidate => candidate !== row && (
         candidate.element.dataset.step === parentID ||
         candidate.calls.some(call => call.dataset.step === parentID)));
-      if (parent) links.append(linkTo(parent, "Вызван из шага «", "»"));
+      if (parent) links.append(stepLabel(parent, "Вызван из шага «", "»"));
     }
     const next = rows.slice(rows.indexOf(row) + 1).find(candidate => !candidate.element.hasAttribute("data-technical"));
     if (next) {
-      const button = linkTo(next, "Следующий шаг · ");
+      const button = stepLabel(next, "Следующий шаг · ");
       links.append(button);
     }
     links.hidden = !links.children.length;
@@ -365,7 +358,7 @@ function prepareBarbieTrace(root) {
         const item = document.createElement("li");
         const values = document.createElement("p");
         values.textContent = traceValue(change.before) + " → " + traceValue(change.after);
-        item.append(linkTo(row), values);
+        item.append(stepLabel(row), values);
         list.append(item);
       }
       section.append(title, list);
@@ -379,15 +372,7 @@ function prepareBarbieTrace(root) {
   root.addEventListener("click", async event => {
     const button = event.target.closest("button");
     if (!button) return;
-    if (button.hasAttribute("data-trace-jump")) {
-      const row = rows.find(candidate => candidate.element.dataset.index === button.dataset.traceJump);
-      if (!row) return;
-      if (row.element.hasAttribute("data-technical")) technical.checked = true;
-      applyFilter("main", row);
-      const failed = row.calls.find(call => call.querySelector("[data-error]"));
-      if (failed) failed.open = true;
-      row.button.focus();
-    } else if (button.hasAttribute("data-trace-filter")) {
+    if (button.hasAttribute("data-trace-filter")) {
       applyFilter(button.dataset.traceFilter);
     } else if (button.hasAttribute("data-trace-select")) {
       select(rows.find(row => row.button === button));

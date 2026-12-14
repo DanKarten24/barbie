@@ -338,6 +338,7 @@ nav .settings { margin-top: auto; }
 .trace-button[aria-pressed="true"] { border-color: #3b69a1; background: #eef5fc; color: #174875; font-weight: 650; }
 .trace-button:hover { border-color: #64748b; }
 .trace-technical-control { display: inline-flex; gap: 5px; align-items: center; color: #475569; font-size: 13px; }
+.trace-technical-control input { flex: none; width: 14px; height: 14px; margin: 0; }
 .trace-layout { display: grid; grid-template-columns: minmax(215px, 31%) minmax(0, 1fr); gap: 12px; align-items: start; }
 .trace-layout.trace-history-view { grid-template-columns: minmax(0, 1fr); }
 .trace-navigation { max-height: 48dvh; overflow-y: auto; padding: 3px; }
@@ -369,7 +370,6 @@ nav .settings { margin-top: auto; }
 .trace-pane-heading p strong { margin-right: 4px; }
 .trace-subtitle { color: #52657b; font-size: 12px; }
 .trace-links { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 12px; margin: 8px 0 0; }
-.trace-link { text-align: left; padding: 2px 0; border: 0; background: none; color: #215496; font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
 .trace-data { display: grid; gap: 8px; margin: 10px 0; }
 .trace-data-block, .trace-exchange { min-width: 0; padding: 8px; border: 1px solid #e4e9f1; border-radius: 6px; }
 .trace-data pre {

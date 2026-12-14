@@ -13,7 +13,7 @@
   {{range .Turn.DebugFindings $rows}}
   <section class="trace-finding"{{if .Recovered}} data-recovered{{end}}>
     <h3>{{.Heading}}</h3>
-    <p><button type="button" class="trace-link" data-trace-jump="{{.Step.Index}}">{{.Step.OperationLabel}}</button> · {{.Cause}}</p>
+    <p>{{.Step.OperationLabel}} · {{.Cause}}</p>
     {{if .Attempts}}
     <ul>
       {{range .Attempts}}
@@ -34,7 +34,7 @@
       <button type="button" class="trace-button" data-trace-filter="model" aria-pressed="false">Вызовы LLM <span data-trace-model-count></span></button>
       <button type="button" class="trace-button" data-trace-filter="parameters" aria-pressed="false">История параметров</button>
     </div>
-    <label class="trace-technical-control"><input type="checkbox" data-trace-technical> Служебные шаги</label>
+    <label class="trace-technical-control"><input type="checkbox" data-trace-technical><span>Служебные шаги</span></label>
   </div>
   <div class="trace-layout">
     <nav class="trace-navigation" aria-label="Шаги обработки">
