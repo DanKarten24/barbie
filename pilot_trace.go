@@ -34,6 +34,8 @@ func (e pilotEvent) ActorLabel() string {
 		return "Правила YAML"
 	}
 	switch e.Component {
+	case "conversation-memory", "Память диалога":
+		return "Память диалога"
 	case "router", "Router":
 		return "Маршрутизатор"
 	case "booking-extraction", "Нормализация":
@@ -53,6 +55,8 @@ func (e pilotEvent) ActorLabel() string {
 
 func (e pilotEvent) OperationLabel() string {
 	switch e.Component {
+	case "conversation-memory":
+		return "Память диалога"
 	case "alternative-plan":
 		return "Составить план поиска"
 	case "alternative-search":
@@ -426,6 +430,28 @@ func (t *pilotTrace) observe(i int) {
 			}
 		}
 		p.Changes = traceJSON(changes)
+	}
+}
+
+func (t *pilotTrace) memory(result memoryResult) {
+	if !t.debug {
+		return
+	}
+	t.data(map[string]any{"PreviousMemory": result.Before}, map[string]any{"ConversationMemory": result.After})
+	changes := map[string]map[string]string{}
+	for field, label := range map[string]string{
+		"Service": "Услуги", "Master": "Мастер", "Level": "Уровень мастера",
+		"Branch": "Филиал", "Schedule": "Дата и время", "Wishes": "Пожелания",
+	} {
+		before, after := result.Before[field], result.After[field]
+		if before.Value != after.Value {
+			changes["Память · "+label] = map[string]string{"before": before.Value, "after": after.Value}
+		}
+	}
+	if len(changes) > 0 {
+		i := len(t.turn.Events) - 1
+		t.turn.Events[i].HasChanges = true
+		t.payload(i).Changes = traceJSON(changes)
 	}
 }
 

@@ -59,6 +59,34 @@ function traceChangeList(document, changes) {
   return list;
 }
 
+function traceRenderMemory(container, facts) {
+  if (!facts || typeof facts !== "object") return;
+  const labels = {
+    Service: "Услуги", Master: "Мастер", Level: "Уровень мастера",
+    Branch: "Филиал", Schedule: "Дата и время", Wishes: "Пожелания",
+  };
+  const doc = container.ownerDocument;
+  const list = doc.createElement("ul");
+  list.className = "trace-change-list";
+  for (const [field, label] of Object.entries(labels)) {
+    const fact = facts[field];
+    if (!fact?.Value) continue;
+    const item = doc.createElement("li");
+    const name = doc.createElement("strong");
+    name.textContent = label;
+    const source = doc.createElement("p");
+    source.className = "trace-subtitle";
+    const date = new Date(fact.SentAt).toLocaleString("ru-RU", {
+      timeZone: "Europe/Moscow", dateStyle: "short", timeStyle: "short",
+    });
+    source.textContent = "Сообщение клиента №" + fact.Source + " · " + date + " МСК";
+    item.append(name, " ", fact.Value, source);
+    list.append(item);
+  }
+  if (list.childElementCount) container.append(list);
+  else container.append("Сохранённых параметров нет");
+}
+
 function traceRenderMessages(container, requestText) {
   const messages = traceJSON(requestText)?.messages;
   if (!Array.isArray(messages)) {
@@ -84,6 +112,15 @@ function traceRenderMessages(container, requestText) {
       ? tracePretty(message.content)
       : JSON.stringify(message.content ?? message, null, 2);
     details.append(summary, content);
+    if (message.role === "user") {
+      const memory = traceJSON(message.content)?.ConversationMemory;
+      if (memory) {
+        const heading = document.createElement("strong");
+        heading.textContent = "Память, переданная модели";
+        container.append(heading);
+        traceRenderMemory(container, memory);
+      }
+    }
     container.append(details);
   }
 }
@@ -164,6 +201,15 @@ function traceRenderPayload(group, payload, copyValues) {
     data.hidden = false;
     const output = block.querySelector("pre");
     output.textContent = tracePretty(text);
+    if (field === "Input" || field === "Output") {
+      const value = traceJSON(text);
+      const memory = field === "Input" ? value?.PreviousMemory : value?.ConversationMemory;
+      if (memory) {
+        block.querySelector("h4").textContent = field === "Input" ? "До обновления" : "Память диалога";
+        output.hidden = true;
+        traceRenderMemory(block, memory);
+      }
+    }
     const copy = block.querySelector("[data-trace-copy]");
     if (copy) copyValues.set(copy, text);
     if (field === "Rule") traceRenderRule(block.querySelector("[data-trace-rule]"), text);

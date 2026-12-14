@@ -436,6 +436,28 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		draft.Action = "awaiting_operator"
 		return turn
 	}
+	req, useMemory := ctx.Value(memoryRequestKey{}).(memoryRequest)
+	extractor, supportsMemory := model.(memoryExtractor)
+	if useMemory && supportsMemory {
+		start := time.Now()
+		memoryCtx, cancel := context.WithTimeout(ctx, time.Duration(activeSpecBundle.modelLimits.TurnComponentTimeoutSeconds)*time.Second)
+		memory, err := req.resolve(memoryCtx, extractor, &turn)
+		cancel()
+		if err != nil {
+			event := addEvent("conversation-memory", "error", "Не удалось обновить память диалога", start)
+			event.Detail = "Обновление памяти · " + safeCause(err)
+		} else {
+			ctx = context.WithValue(ctx, memoryFactsKey{}, memory.After)
+			ctx = context.WithValue(ctx, dialogPreviewContextKey{}, memory.Recent)
+			reason := "Использованы сохранённые параметры"
+			if memory.Processed > 0 {
+				reason = "Обновлены параметры диалога"
+			}
+			event := addEvent("conversation-memory", "ok", reason, start)
+			event.Detail = fmt.Sprintf("Новых сообщений: %d · параметров: %d", memory.Processed, len(memory.After))
+			traceLog.memory(memory)
+		}
+	}
 	contextEvent := addEvent("orchestrator-start", "ok", "prepare_context", started)
 	contextEvent.Why = "Учесть историю и текущий шаг"
 	if detailed {
@@ -559,7 +581,10 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		previous = pilotState{Version: original.Version}
 		*state = pilotState{Version: state.Version, SpecsVersion: pilotSpecsVersion, Mode: "draft_only"}
 		in.State = previous
-		ctx = context.WithValue(ctx, dialogPreviewContextKey{}, []dialogPreviewLine(nil))
+		// Shared preferences survive switching tasks. Old offers and confirmations do not.
+		if !useMemory || ctx.Value(memoryFactsKey{}) != nil {
+			ctx = context.WithValue(ctx, dialogPreviewContextKey{}, []dialogPreviewLine(nil))
+		}
 		addEvent("orchestrator-route", "ok", "new_booking_task", time.Now())
 	}
 	secondary := d.Secondary
@@ -1101,10 +1126,13 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	if err != nil {
 		return turn
 	}
+	memoryDefaults(ctx, &d)
 	if len(d.Participants)>0 {
 		state.Participants=d.Participants
 		if len(d.Participants)>1||len(d.Participants[0].Services)>1 {
 			state.clearOffer()
+			state.RequestedService = strings.Join(d.Participants[0].Services, ", ")
+			state.RequestedMaster = modelText(d.RequestedMaster)
 			handoff("compound_booking")
 			return turn
 		}

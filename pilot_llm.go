@@ -436,6 +436,13 @@ var errStructuredModelReply = errors.New("LLM structured result invalid")
 var errIncompleteModelReply = errors.New("LLM response incomplete")
 
 func (m polzaModel) complete(ctx context.Context, component, model, instruction string, input, dest any) (usage pilotUsage, err error) {
+	if facts, ok := ctx.Value(memoryFactsKey{}).(conversationFacts); ok {
+		instruction += "\n" + pilotPrompt("memory_usage")
+		input = struct {
+			ConversationMemory conversationFacts
+			Task               any
+		}{facts, input}
+	}
 	corrected := false
 	contract := makePilotContract(dest)
 	mode := polzaSchemaMode{note: "профиль модели не задан"}
@@ -525,7 +532,7 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 	limits := activeSpecBundle.modelLimits
 	switch component {
 	case "Router":
-	case "Нормализация":
+	case "Нормализация", "Память диалога":
 		if *limits.NormalizationOutputTokens > 0 {
 			request["max_tokens"] = *limits.NormalizationOutputTokens
 		}
