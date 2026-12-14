@@ -123,7 +123,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		}
 		models <- request.Model
 		replies := map[string]string{
-			"text/router":     `{"Intent":"intent_booking_create","NewBooking":false,"Secondary":[]}`,
+			"text/router":     `{"Intent":"intent_booking_create","NewBooking":false,"Secondary":[],"PriceOnly":false}`,
 			"text/extraction": `{"ServiceID":3}`,
 			"text/advisor":    `{"Clarify":true}`,
 			"text/ux":         `{"Text":"Есть окно в 19:00."}`,

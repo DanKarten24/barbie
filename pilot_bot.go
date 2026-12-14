@@ -97,6 +97,7 @@ type pilotDecision struct {
 	ClearAlternatives bool
 	ServiceAmbiguous bool `json:"-"`
 	NewBooking, ResumeBooking, ChangeService bool
+	PriceOnly bool
 	AnyBranch, BranchUnclear, UseLastVisit bool
 	ClearTime, ClearWishes bool
 	RequestedMaster, MasterLevel, Wishes string
@@ -225,9 +226,6 @@ type pilotTurn struct {
 }
 
 var pilotDraftClock = regexp.MustCompile(`\b(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\b`)
-
-// A price-only follow-up can be routed as booking continuation when history contains an active request.
-var pilotPriceOnly = regexp.MustCompile(`(?i)^(?:а\s+)?(?:(?:напишите|подскажите|скажите|сообщите)[,\s]+(?:пожалуйста[,\s]+)?(?:цен[уы]|стоимость|сколько\s+(?:это\s+)?стоит)|(?:сколько\s+(?:это\s+)?стоит|сколько\s+будет\s+стоить|какая\s+цена|цен[ау]|стоимость))(?:[,\s]+пожалуйста)?[?.!\s]*$`)
 
 func catalogPriceText(service BookingService) string {
 	if service.PriceMin == nil || service.PriceMax == nil {
@@ -565,6 +563,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		addEvent("orchestrator-route", "ok", "new_booking_task", time.Now())
 	}
 	secondary := d.Secondary
+	priceOnly := d.PriceOnly
 	action := activeSpecBundle.intentActions[d.Intent]
 	event := addEvent("orchestrator-route", "ok", "draft_intent_transition", time.Now())
 	event.Detail = draftIntentActionsRuleID + "." + d.Intent + " = " + action
@@ -1361,7 +1360,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		ask("service", "ask_service")
 		return turn
 	}
-	if pilotPriceOnly.MatchString(strings.TrimSpace(message)) && state.Service.ID != 0 {
+	if priceOnly && state.Service.ID != 0 {
 		turn.Reply = catalogPriceText(state.Service)
 		if state.Service.PriceMin != nil && state.Service.PriceMax != nil {
 			turn.Reply = modelText(state.Service.Name) + " — " + turn.Reply

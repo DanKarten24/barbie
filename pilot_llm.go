@@ -266,9 +266,11 @@ func (m polzaModel) Route(ctx context.Context, instruction string, in pilotModel
 		Intent     string
 		NewBooking bool
 		Secondary  []string
+		PriceOnly  bool
 	}
+	instruction += "\nSet PriceOnly when the latest message asks only for the cost of a service, including paraphrases and follow-ups whose subject comes from history. Set it to false if the message also asks for availability, a booking action, or another fact. If the customer only asks for the cost, set NewBooking to false."
 	usage, err := m.complete(ctx, "Router", m.config.Router, instruction+pilotModelContextInstruction, pilotModelPayload(ctx, in, pilotAllowedIntents(), pilotRouterInstruction), &result)
-	return pilotDecision{Intent: result.Intent, Secondary: result.Secondary, NewBooking: result.NewBooking}, usage, err
+	return pilotDecision{Intent: result.Intent, Secondary: result.Secondary, NewBooking: result.NewBooking, PriceOnly: result.PriceOnly}, usage, err
 }
 
 func (m polzaModel) Extract(ctx context.Context, instruction string, in pilotModelInput) (pilotDecision, pilotUsage, error) {

@@ -96,7 +96,7 @@ func TestSakkoHaircutTrace(t *testing.T) {
 				var reply string
 				switch {
 				case strings.HasPrefix(instruction, pilotPrompt("router")):
-					reply = `{"Intent":"intent_booking_create","Secondary":[],"NewBooking":false}`
+					reply = `{"Intent":"intent_booking_create","Secondary":[],"NewBooking":false,"PriceOnly":false}`
 				case strings.HasPrefix(instruction, pilotPrompt("branch")):
 					if strings.Contains(payload, "женскую") {
 						reply = fullContractReply(t, instruction, `{"RequestedService":"женская стрижка","ResumeBooking":true}`)

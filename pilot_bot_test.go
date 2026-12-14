@@ -57,7 +57,7 @@ func (m scriptedPilotModel) Draft(_ context.Context, in pilotDraftInput) (string
 }
 
 func (m scriptedPilotModel) Route(_ context.Context, _ string, _ pilotModelInput) (pilotDecision, pilotUsage, error) {
-	return pilotDecision{Intent: m.decision.Intent, Secondary: m.decision.Secondary}, pilotUsage{}, nil
+	return pilotDecision{Intent: m.decision.Intent, Secondary: m.decision.Secondary, PriceOnly: m.decision.PriceOnly}, pilotUsage{}, nil
 }
 
 func (m scriptedPilotModel) Extract(_ context.Context, instruction string, in pilotModelInput) (pilotDecision, pilotUsage, error) {
@@ -102,7 +102,7 @@ func TestPilotBookingPriceAndDateCorrection(t *testing.T) {
 	if state.Date != "2026-12-08" || len(state.Options) != 2 || !strings.Contains(initial.Reply, "18:30 и 19:00") {
 		t.Fatalf("first reply: %+v", initial)
 	}
-	price := talk("Напишите цену", pilotDecision{})
+	price := talk("Во сколько мне это обойдётся?", pilotDecision{PriceOnly: true})
 	if state.OfferID != initial.State.OfferID || state.Step != initial.State.Step || !strings.Contains(price.Reply, "2500") ||
 		slices.ContainsFunc(price.Events, func(event pilotEvent) bool {
 			return event.Component == "master-directory-read" || event.Component == "slot-search"
@@ -134,7 +134,9 @@ func TestPilotPriceAndUnavailableMasterInReplay(t *testing.T) {
 		Intent: "intent_booking_create", BranchID: 1, ServiceID: 1,
 		MasterLevel: "top", Date: "2026-12-30", Time: "16:00",
 	}}
-	price := pilotRun(context.Background(), pilotFixture{}, model, pilotState{}, "Напишите цену", pilotID(), now, false)
+	priceModel := model
+	priceModel.decision.PriceOnly = true
+	price := pilotRun(context.Background(), pilotFixture{}, priceModel, pilotState{}, "Какой бюджет заложить на эту услугу?", pilotID(), now, false)
 	if price.DraftFailed || price.ReplyActionLabel() != "Сообщить стоимость" || !strings.Contains(price.Reply, "2500 ₽") {
 		t.Fatalf("expected catalog price in replay: %+v", price)
 	}
