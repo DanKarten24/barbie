@@ -17,7 +17,7 @@
     {{if .Attempts}}
     <ul>
       {{range .Attempts}}
-      <li><strong>Попытка {{.Attempt}}</strong> · <span>{{.TraceResult}}</span>{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}
+      <li><strong>Попытка {{.Attempt}}</strong>{{if ne .TraceResult "ok"}} · <span>{{.TraceResult}}</span>{{end}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}
         {{if and .HasPayload (ne .Result "ok")}}<div data-trace-diagnosis="{{.Index}}"></div>{{end}}
       </li>
       {{end}}
@@ -47,7 +47,7 @@
               {{if $step.DurationMS}}<span>{{$step.DurationMS}} мс</span>{{end}}
             </span>
             <strong>{{$step.OperationLabel}}</strong>
-            <span class="trace-step-result" {{if eq $step.Result "error"}}data-error{{end}}>{{$step.TraceResult}}</span>
+            {{if ne $step.TraceResult "ok"}}<span class="trace-step-result" {{if eq $step.Result "error"}}data-error{{end}}>{{$step.TraceResult}}</span>{{end}}
           </button>
         </li>
       {{end}}
@@ -62,7 +62,7 @@
             <p class="trace-subtitle">{{$step.ActorLabel}}</p>
             <h3>{{$step.OperationLabel}}</h3>
             {{if $step.Why}}<p><strong>Зачем</strong> {{$step.Why}}</p>{{end}}
-            {{if or (ne $step.Component "conversation-memory") (ne $step.TraceResult "ok")}}
+            {{if ne $step.TraceResult "ok"}}
               <p><strong>Результат</strong> {{$step.TraceResult}}</p>
             {{end}}
             {{if $step.Detail}}<p>{{$step.Detail}}</p>{{end}}
@@ -74,7 +74,9 @@
               <summary>
                 <span>{{if .Attempt}}Попытка {{.Attempt}} · {{end}}{{if .Model}}{{.Model}}{{else}}{{.ActorLabel}} · {{.Reason}}{{end}}</span>
                 <span class="trace-call-status" {{if or (eq .Result "error") (ge .HTTPStatus 400) (and .Attempt (ne .Result "ok"))}}data-error{{end}}>
-                  {{.TraceResult}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}{{if .DurationMS}} · {{.DurationMS}} мс{{end}}
+                  {{$showResult := ne .TraceResult "ok"}}{{if $showResult}}{{.TraceResult}}{{end}}
+                  {{- if .HTTPStatus}}{{if $showResult}} · {{end}}HTTP {{.HTTPStatus}}{{end}}
+                  {{- if .DurationMS}}{{if or $showResult .HTTPStatus}} · {{end}}{{.DurationMS}} мс{{end}}
                 </span>
               </summary>
               {{with .Tokens}}<p class="trace-subtitle">{{.InputTokens}} токенов на входе · {{.OutputTokens}} на выходе{{with .Cost}} · {{.}} ₽{{end}}</p>{{end}}
