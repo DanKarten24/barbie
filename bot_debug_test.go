@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -12,6 +13,8 @@ import (
 func TestBotDebugGroupsCallsWithOutcomesAndPayloads(t *testing.T) {
 	turn := botTurn{
 		TraceID: "preview",
+		Intent: "intent_booking_create",
+		State: botState{RequestedService: "наращивание ресниц", Nearest: true},
 		Events: []botEvent{
 			{Component: "Router", Attempt: 1, HTTPStatus: 503, Reason: "Polza.ai · chat/completions", HasPayload: true},
 			{Component: "Router", Attempt: 2, HTTPStatus: 200, Reason: "Polza.ai · chat/completions", HasPayload: true},
@@ -70,10 +73,30 @@ func TestBotDebugGroupsCallsWithOutcomesAndPayloads(t *testing.T) {
 			t.Fatal(err)
 		}
 		body := w.Body.String()
-		if strings.Count(body, "<strong>Определить цель обращения</strong>") != 1 || !strings.Contains(body, "История параметров") ||
+		if strings.Count(body, "<strong>Определить цель обращения</strong>") != 1 || strings.Contains(body, "История параметров") ||
+			!strings.Contains(body, "Что понял бот") || !strings.Contains(body, "<dd>наращивание ресниц</dd>") ||
+			!strings.Contains(body, "<dd>Ближайшая</dd>") ||
 			!strings.Contains(body, template.want) || strings.Contains(body, "Данные модели · шаг") {
 			t.Fatalf("unexpected debug markup for %s", template.name)
 		}
+	}
+}
+
+func TestDebugOverviewUsesFinalValues(t *testing.T) {
+	turn := botTurn{Intent: "intent_booking_create", DebugBranches: []string{"Barbie Studio на Гоголя 33", "Сакко 16"}}
+	turn.State.RequestedService = "стрижка"
+	turn.State.Service = BookingService{ID: 42, Name: "Женская стрижка"}
+	turn.State.RequestedMaster = "Ольга Ф."
+	turn.State.DateFrom, turn.State.DateTo = "2026-12-15", "2026-12-19"
+	turn.State.After, turn.State.AfterExclusive = "14:00", true
+	want := []overviewField{{"Цель", "Новая запись"}, {"Услуга", "Женская стрижка"}, {"Филиал", "Гоголя 33, Сакко 16"},
+		{"Мастер", "Ольга Ф."}, {"Дата", "15 декабря — 19 декабря"}, {"Время", "После 14:00"}}
+	if got := turn.DebugOverview(); !slices.Equal(got, want) {
+		t.Fatalf("overview: %+v", got)
+	}
+	turn.Intent = "intent_appointment_check"
+	if got := turn.DebugOverview(); len(got) != 1 || got[0].Value != "Проверка записи" {
+		t.Fatalf("leaked previous booking: %+v", got)
 	}
 }
 

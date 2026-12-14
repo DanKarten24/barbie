@@ -91,7 +91,33 @@ type botCalendar struct {
 	DayRelations map[string]botDayRelation `yaml:"day_relations"`
 }
 
+type dailyGreetingPolicy struct {
+	Enabled bool `yaml:"enabled"`
+	Periods []struct {
+		FromHour int    `yaml:"from_hour"`
+		Text     string `yaml:"text"`
+	} `yaml:"periods"`
+}
+
+func (p *dailyGreetingPolicy) compile(source string) error {
+	if err := validateSpecSection(source, uxSpecPath, "runtime_contract.daily_greeting", p); err != nil {
+		return err
+	}
+	if len(p.Periods) == 0 || p.Periods[0].FromHour != 0 {
+		return errors.New("daily_greeting must start at midnight")
+	}
+	last := -1
+	for _, period := range p.Periods {
+		if period.FromHour <= last || period.FromHour > 23 || strings.TrimSpace(period.Text) == "" || botDraftClock.MatchString(period.Text) {
+			return errors.New("invalid daily_greeting period")
+		}
+		last = period.FromHour
+	}
+	return nil
+}
+
 type specBundle struct {
+	dailyGreeting dailyGreetingPolicy
 	bookingContext bookingContextPolicy
 	baseServices baseServicePolicy
 	historyOrdinals []string
@@ -401,6 +427,9 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	}
 	bundle.prompts, err = loadBotPrompts(bundle.Sources)
 	if err != nil {
+		return nil, err
+	}
+	if err := bundle.dailyGreeting.compile(bundle.Sources[uxSpecPath]); err != nil {
 		return nil, err
 	}
 	if err := bundle.bookingContext.compile(bundle.Sources[routerSpecPath]); err != nil {

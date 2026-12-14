@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 )
 
 type traceView struct {
@@ -393,22 +394,93 @@ func traceDecisionFields(d botDecision) map[string]any {
 	return result
 }
 
+func (t *botTrace) branchNames() []string {
+	var names []string
+	for _, id := range t.turn.State.BranchChoices {
+		for _, branch := range t.branches {
+			if branch.ID == id {
+				names = append(names, branch.Name)
+				break
+			}
+		}
+	}
+	return names
+}
+
+type overviewField struct{ Label, Value string }
+
+func (turn botTurn) DebugOverview() []overviewField {
+	s := turn.State
+	intent := turn.Intent
+	if intent == "" {
+		intent = s.Intent
+	}
+	var fields []overviewField
+	add := func(label, value string) {
+		if value = strings.TrimSpace(value); value != "" {
+			fields = append(fields, overviewField{label, value})
+		}
+	}
+	add("Цель", debugReasons[intent])
+	// A paused booking may still be in state while the customer asks something else.
+	if intent != "intent_booking_create" || turn.DraftFailed {
+		return fields
+	}
+	service, master := s.Service.Name, s.Master.Name
+	if service == "" {
+		service = s.RequestedService
+	}
+	if master == "" {
+		master = s.RequestedMaster
+	}
+	add("Услуга", service)
+	if len(turn.DebugBranches) > 0 {
+		names := make([]string, 0, len(turn.DebugBranches))
+		for _, name := range turn.DebugBranches {
+			names = append(names, shortBranchName(name))
+		}
+		add("Филиал", strings.Join(names, ", "))
+	} else {
+		add("Филиал", shortBranchName(s.Branch.Name))
+	}
+	add("Мастер", master)
+	day := func(raw string) string {
+		if date, err := time.Parse(time.DateOnly, raw); err == nil {
+			return offerDay(date)
+		}
+		return raw
+	}
+	date, clock := day(s.Date), s.PreferredTime
+	switch {
+	case s.Selected != nil:
+		date, clock = offerDay(s.Selected.StartAt), s.Selected.StartAt.Format("15:04")
+	case date != "":
+	case s.DateFrom != "" && s.DateTo != "" && s.DateFrom != s.DateTo:
+		date = day(s.DateFrom) + " — " + day(s.DateTo)
+	case s.DateFrom != "":
+		date = day(s.DateFrom)
+	case s.DateTo != "":
+		date = "До " + day(s.DateTo)
+	case s.Nearest:
+		date = "Ближайшая"
+	}
+	if clock == "" && s.After != "" {
+		clock = "С " + s.After
+		if s.AfterExclusive {
+			clock = "После " + s.After
+		}
+	}
+	add("Дата", date)
+	add("Время", clock)
+	add("Пожелания", s.Wishes)
+	return fields
+}
+
 func (t *botTrace) observe(i int) {
 	next := traceParameters(t.turn.State)
 	// Flexible searches retain a list of IDs instead of a single Branch.
-	if len(t.turn.State.BranchChoices) > 0 {
-		names := make([]string, 0, len(t.turn.State.BranchChoices))
-		for _, id := range t.turn.State.BranchChoices {
-			for _, branch := range t.branches {
-				if branch.ID == id {
-					names = append(names, branch.Name)
-					break
-				}
-			}
-		}
-		if len(names) > 0 {
-			next["Названия филиалов"] = names
-		}
+	if names := t.branchNames(); len(names) > 0 {
+		next["Названия филиалов"] = names
 	}
 	changes := map[string]map[string]any{}
 	for k, v := range next {

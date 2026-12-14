@@ -223,10 +223,32 @@ type botTurn struct {
 	State       botState
 	Events      []botEvent
 	Usage       botUsage
+	DebugBranches []string `json:",omitempty"`
 	Payloads    []botPayload `json:"-"`
 }
 
 var botDraftClock = regexp.MustCompile(`\b(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\b`)
+
+var openingGreeting = regexp.MustCompile(`(?i)^\s*(?:здравствуйте|здравствуй|привет|доброе утро|добрый день|добрый вечер|доброй ночи|доброго дня|доброго вечера|доброго времени суток)(?:[\s!.,:—-]+|$)`)
+
+func (p dailyGreetingPolicy) render(reply string, at time.Time) string {
+	if !p.Enabled || strings.TrimSpace(reply) == "" {
+		return reply
+	}
+	body := openingGreeting.ReplaceAllString(reply, "")
+	if strings.TrimSpace(body) == "" {
+		return reply
+	}
+	if at.IsZero() {
+		return body
+	}
+	for i := len(p.Periods) - 1; i >= 0; i-- {
+		if at.Hour() >= p.Periods[i].FromHour {
+			return p.Periods[i].Text + " " + body
+		}
+	}
+	return body
+}
 
 func visitDetails(branch BookingBranch, start time.Time, master string, services []BookingService) string {
 	var names []string
@@ -306,6 +328,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}
 	defer func() {
 		if detailed && len(turn.Events) > 0 {
+			turn.DebugBranches = traceLog.branchNames()
 			traceLog.observe(len(turn.Events)-1)
 		}
 	}()
@@ -323,6 +346,27 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		addEvent("orchestrator-dispatch", "ok", action, time.Now()).Why = why
 		if !strings.HasPrefix(action, "Определяю") { traceLog.purpose = why }
 	}
+	// Registered before draft generation so templates and model replies share this step.
+	var greetingAt time.Time
+	var historyLoaded bool
+	defer func() {
+		if !historyLoaded || turn.DraftFailed || turn.NoReply() || turn.State.Handoff != nil || ctx.Err() != nil {
+			return
+		}
+		reply := activeSpecBundle.dailyGreeting.render(turn.Reply, greetingAt)
+		if reply != turn.Reply {
+			turn.Reply = reply
+			event := addEvent("conversation-ux", "ok", "Приветствие за день", time.Now())
+			event.Detail = uxSpecPath + " · daily_greeting"
+			event.Why = "Первый ответ салона за день по Москве"
+			if greetingAt.IsZero() {
+				event.Why = "Салон уже отвечал сегодня"
+			}
+			if detailed {
+				traceLog.data(event.Why, reply)
+			}
+		}
+	}()
 	var in botModelInput
 	draft := botDraftInput{Message: modelText(message)}
 	var serviceQuestion string
@@ -536,6 +580,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		memoryCtx, cancel := context.WithTimeout(ctx, time.Duration(activeSpecBundle.modelLimits.TurnComponentTimeoutSeconds)*time.Second)
 		memory, err := req.resolve(memoryCtx, extractor, &turn)
 		cancel()
+		greetingAt, historyLoaded = memory.greetingAt, memory.historyLoaded
 		if err != nil {
 			event := addEvent("conversation-memory", "error", "Не удалось обновить память диалога", start)
 			event.Detail = "Обновление памяти · " + safeCause(err)

@@ -29,6 +29,7 @@ type memoryRequest struct {
 	version        int64
 	last, message  string
 	clientName     string
+	replay         bool
 }
 
 type memoryLine struct {
@@ -254,7 +255,27 @@ type memoryExtractor interface {
 	remember(context.Context, memoryInput) (memoryPatch, botUsage, error)
 }
 
+func firstReplyTime(lines []memoryLine, now time.Time, replay bool) time.Time {
+	if len(lines) == 0 || lines[len(lines)-1].Role != "client" {
+		return time.Time{}
+	}
+	if replay {
+		now = lines[len(lines)-1].SentAt
+	}
+	local := now.In(dialogTimeZone)
+	year, month, day := local.Date()
+	midnight := time.Date(year, month, day, 0, 0, 0, 0, dialogTimeZone)
+	for _, line := range lines {
+		if line.Role == "operator" && !line.SentAt.Before(midnight) && !line.SentAt.After(now) {
+			return time.Time{}
+		}
+	}
+	return local
+}
+
 type memoryResult struct {
+	greetingAt    time.Time
+	historyLoaded bool
 	digest string
 	Before, After, Prior conversationFacts
 	Processed     int
@@ -284,6 +305,9 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	if err != nil {
 		return result, err
 	}
+	// Use the full, cursor-bounded history even on a memory cache hit.
+	result.historyLoaded = true
+	result.greetingAt = firstReplyTime(lines, turn.CreatedAt, r.replay)
 	name := memoryClientName(r.clientName)
 	if r.botID == "" {
 		var displayName string

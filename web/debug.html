@@ -32,10 +32,15 @@
     <div role="group" aria-label="Вид разбора">
       <button type="button" class="trace-button" data-trace-filter="main" aria-pressed="true">Цепочка</button>
       <button type="button" class="trace-button" data-trace-filter="model" aria-pressed="false">Вызовы LLM <span data-trace-model-count></span></button>
-      <button type="button" class="trace-button" data-trace-filter="parameters" aria-pressed="false">История параметров</button>
     </div>
     <label class="trace-technical-control"><input type="checkbox" data-trace-technical><span>Служебные шаги</span></label>
   </div>
+  {{with .Turn.DebugOverview}}
+  <section class="trace-overview" data-trace-overview>
+    <h3>Что понял бот</h3>
+    <dl>{{range .}}<div><dt>{{.Label}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>
+  </section>
+  {{end}}
   <div class="trace-layout">
     <nav class="trace-navigation" aria-label="Шаги обработки">
       <ol>
@@ -86,11 +91,6 @@
           {{end}}
         </section>
       {{end}}
-      <section class="trace-pane" data-trace-parameters hidden>
-        <h3>История параметров</h3>
-        <p data-trace-history-status class="trace-notice" role="status"></p>
-        <div data-trace-history></div>
-      </section>
     </div>
   </div>
   {{else}}<p class="trace-notice">Шаги обработки не записаны.</p>{{end}}
@@ -108,7 +108,7 @@
 
 {{define "trace-payload"}}
 {{$inline := or .Payload.Input .Payload.Output .Payload.Rule .Payload.Changes .Payload.Request .Payload.Response .Payload.ProviderResponse .Payload.SchemaMode .Payload.FormatIssue .Payload.ExpectedFields .Payload.UnexpectedFields}}
-<div class="trace-payload" data-trace-payload="{{.Index}}"{{if .HasChanges}} data-trace-has-changes{{end}}{{if $inline}} data-inline{{end}}>
+<div class="trace-payload" data-trace-payload="{{.Index}}"{{if $inline}} data-inline{{end}}>
   <p class="trace-notice" data-trace-load-status role="status" hidden></p>
   {{if $inline}}
   <template data-trace-source>

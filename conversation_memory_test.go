@@ -10,6 +10,43 @@ import (
 	"time"
 )
 
+func TestDailyGreeting(t *testing.T) {
+	policy := activeSpecBundle.dailyGreeting
+	at := func(hour int) time.Time {
+		return time.Date(2026, 12, 14, hour, 0, 0, 0, dialogTimeZone).UTC()
+	}
+	lines := []memoryLine{
+		{"1", "operator", "До встречи!", at(-1)},
+		{"2", "client", "здравствуйте", at(12)},
+		{"3", "client", "хочу записаться на наращивание ресниц", at(12)},
+		{"4", "client", "уголков", at(12)},
+	}
+	body := strings.ReplaceAll(botPrompt("ask_branch_addresses"), "{addresses}", "Сакко 16, Гоголя 33, Говорова 50/1")
+	for hour, want := range map[int]string{0: "Здравствуйте!", 6: "Доброе утро!", 12: "Добрый день!", 18: "Добрый вечер!", 23: "Здравствуйте!"} {
+		stamp := firstReplyTime(lines, at(hour+24), false)
+		if got := policy.render("Здравствуйте! "+body, stamp); got != want+" "+body {
+			t.Fatalf("hour %d: %s", hour, got)
+		}
+	}
+	stamp := firstReplyTime(lines, at(20), true)
+	if policy.render(body, stamp) != "Добрый день! "+body || policy.render("", stamp) != "" {
+		t.Fatal("replay greeting or empty response")
+	}
+	lines = append(lines, memoryLine{"5", "operator", body, at(13)}, memoryLine{"6", "client", "Гоголя", at(14)})
+	stamp = firstReplyTime(lines, at(20), false)
+	if !stamp.IsZero() || policy.render("Добрый вечер! Выберите время.", stamp) != "Выберите время." {
+		t.Fatal("repeat greeting")
+	}
+	if policy.render(body, firstReplyTime(lines, at(24), false)) != "Здравствуйте! "+body {
+		t.Fatal("new Moscow day")
+	}
+	source := activeSpecBundle.Sources[uxSpecPath]
+	var invalid dailyGreetingPolicy
+	if invalid.compile(strings.Replace(source, "from_hour: 12", "from_hour: 6", 1)) == nil {
+		t.Fatal("duplicate period accepted")
+	}
+}
+
 func TestHaircutMemory(t *testing.T) {
 	now := time.Now()
 	input := memoryInput{ClientName: "Анна", New: []memoryLine{{"1", "client", "Стрижка", now}}}

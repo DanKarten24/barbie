@@ -243,10 +243,8 @@ function prepareBarbieTrace(root) {
 
   const filterButtons = [...root.querySelectorAll("[data-trace-filter]")];
   const technical = root.querySelector("[data-trace-technical]");
-  const navigation = root.querySelector(".trace-navigation");
-  const layout = root.querySelector(".trace-layout");
+  const overview = root.querySelector("[data-trace-overview]");
   const empty = root.querySelector("[data-trace-empty]");
-  const historyPane = root.querySelector("[data-trace-parameters]");
   const payloads = new WeakMap();
   const copyValues = new WeakMap();
   const modelCount = rows.reduce((count, row) => count + row.models.length, 0);
@@ -254,7 +252,6 @@ function prepareBarbieTrace(root) {
 
   let mode = "main";
   let selected;
-  let historyTask;
 
   function readPayload(group) {
     if (!payloads.has(group)) {
@@ -344,69 +341,16 @@ function prepareBarbieTrace(root) {
 
   function applyFilter(value, target = selected) {
     mode = value;
-    const history = mode === "parameters";
     for (const button of filterButtons) button.setAttribute("aria-pressed", String(button.dataset.traceFilter === mode));
     technical.closest("label").hidden = mode !== "main";
-    navigation.hidden = history;
-    layout.classList.toggle("trace-history-view", history);
-    historyPane.hidden = !history;
+    if (overview) overview.hidden = mode !== "main";
     for (const row of rows) {
       row.element.hidden = mode === "model" ? row.models.length === 0 :
         row.element.hasAttribute("data-technical") && !technical.checked;
     }
     const first = rows.find(row => !row.element.hidden);
-    empty.hidden = Boolean(first) || history;
-    select(history ? undefined : (target && !target.element.hidden ? target : first));
-    if (history && !historyTask) historyTask = renderHistory();
-  }
-
-  async function renderHistory() {
-    const status = historyPane.querySelector("[data-trace-history-status]");
-    const content = historyPane.querySelector("[data-trace-history]");
-    const events = rows.flatMap(row => [...row.pane.querySelectorAll("[data-trace-has-changes]")].map(group => ({row, group})));
-    if (!events.length) {
-      status.textContent = "Изменения параметров не записаны для этого хода.";
-      return;
-    }
-    status.textContent = "Загружаем изменения…";
-    const fields = new Map();
-    let unavailable = false;
-    for (const {row, group} of events) {
-      try {
-        const payload = await readPayload(group);
-        const changes = traceJSON(payload.Changes);
-        if (!changes || typeof changes !== "object" || Array.isArray(changes)) {
-          unavailable = true;
-          continue;
-        }
-        for (const [field, change] of Object.entries(changes)) {
-          if (!change || typeof change !== "object") continue;
-          if (!fields.has(field)) fields.set(field, []);
-          fields.get(field).push({row, change});
-        }
-      } catch {
-        unavailable = true;
-      }
-    }
-    for (const [field, entries] of fields) {
-      const section = document.createElement("section");
-      section.className = "trace-history-field";
-      const title = document.createElement("h4");
-      title.textContent = field;
-      const list = document.createElement("ol");
-      for (const {row, change} of entries) {
-        const item = document.createElement("li");
-        const values = document.createElement("p");
-        values.textContent = traceValue(change.before) + " → " + traceValue(change.after);
-        item.append(stepLabel(row), values);
-        list.append(item);
-      }
-      section.append(title, list);
-      content.append(section);
-    }
-    status.textContent = unavailable
-      ? "Часть данных недоступна или срок их хранения истёк."
-      : fields.size ? "" : "Параметры на записанных шагах не изменились.";
+    empty.hidden = Boolean(first);
+    select(target && !target.element.hidden ? target : first);
   }
 
   root.addEventListener("click", async event => {
