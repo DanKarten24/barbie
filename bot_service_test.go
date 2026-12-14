@@ -35,6 +35,43 @@ func (sakkoCatalog) SearchAvailableSlots(_ context.Context, q BookingSlotQuery) 
 	return slots, nil
 }
 
+type lashCatalog struct{ sakkoCatalog }
+
+func (lashCatalog) GetServices(context.Context, int64) ([]BookingService, error) {
+	return []BookingService{{ID: 11, Name: "Наращивание уголков - Объемное"}, {ID: 12, Name: "Классическое наращивание уголков"}, {ID: 13, Name: "Классическое наращивание ресниц 1D"}}, nil
+}
+
+func (lashCatalog) GetMasters(_ context.Context, _, service int64) ([]BookingMaster, error) {
+	return []BookingMaster{{ID: 1, Name: "Анна", ServiceIDs: []int64{service}}}, nil
+}
+
+func TestLashCornerBranchReply(t *testing.T) {
+	now := time.Date(2026, 12, 14, 8, 44, 0, 0, time.UTC)
+	for raw, id := range map[string]int64{"наращивание ресниц, уголков": 12, "наращивание уголков ресниц": 12, "объёмное наращивание уголков": 11} {
+		facts := conversationFacts{"Service": {Value: raw, Source: "4", SentAt: now}}
+		normalizeServiceFact(facts)
+		if id == 12 && (facts["Service"].Value != "наращивание уголков ресниц" || facts["Service"].Source != "4") {
+			t.Fatal(facts)
+		}
+		ctx := context.WithValue(context.Background(), memoryFactsKey{}, facts)
+		m := alternativeFixtureModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}, botDecision{BranchIDs: []int64{2}, ResumeBooking: true}}
+		turn := botRun(ctx, lashCatalog{}, m, botState{}, "Гоголя 33", botID(), now, true)
+		if len(turn.State.Options) < 2 || !strings.Contains(turn.Reply, "Анна") {
+			t.Fatalf("%s: %q, step %s, options %v", raw, turn.Reply, turn.State.Step, turn.State.Options)
+		}
+		for _, option := range turn.State.Options {
+			if option.BranchID != 2 || option.ServiceID != id {
+				t.Fatalf("wrong scope %v", option)
+			}
+		}
+	}
+	for _, raw := range []string{"маникюр, педикюр", "наращивание ресниц", "наращивание уголков и снятие"} {
+		if got, nearest := activeSpecBundle.baseServices.normalize(raw); got != raw || nearest {
+			t.Fatal(raw)
+		}
+	}
+}
+
 func TestBaseServiceCatalogPolicy(t *testing.T) {
 	services, _ := (sakkoCatalog{}).GetServices(context.Background(), 1)
 	for _, tc := range []struct {

@@ -11,6 +11,8 @@ import (
 const servicePolicyPath = "specs/modules/shared/service-normalization.yaml"
 
 type baseServiceRule struct {
+	Canonical   string            `yaml:"canonical"`
+	OfferNearest bool             `yaml:"offer_nearest"`
 	ID          string            `yaml:"id"`
 	Phrases     []string          `yaml:"phrases"`
 	CatalogName string            `yaml:"catalog_name"`
@@ -41,6 +43,9 @@ func (p *baseServicePolicy) compile(source string, levels map[string]string) err
 		if !decisionIDPattern.MatchString(r.ID) || ids[r.ID] || len(r.Phrases) == 0 || serviceKey(r.CatalogName) == "" || strings.TrimSpace(r.Question) == "" || utf8.RuneCountInString(r.Question) > 500 || botDraftClock.MatchString(r.Question) {
 			return fmt.Errorf("%s: invalid bot_base_services.rules[%d]", servicePolicyPath, i)
 		}
+		if r.Canonical != "" && !slices.Contains(r.Phrases, r.Canonical) {
+			return fmt.Errorf("%s: canonical name must be a phrase of %s", servicePolicyPath, r.ID)
+		}
 		ids[r.ID] = true
 		for level, name := range r.ByLevel {
 			if levels[level] == "" || serviceKey(name) == "" {
@@ -64,6 +69,18 @@ func (p *baseServicePolicy) compile(source string, levels map[string]string) err
 		}
 	}
 	return nil
+}
+
+func (p baseServicePolicy) normalize(wording string) (string, bool) {
+	i, ok := p.lookup[serviceKey(wording)]
+	if !ok {
+		return wording, false
+	}
+	r := p.Rules[i]
+	if r.Canonical != "" {
+		wording = r.Canonical
+	}
+	return wording, r.OfferNearest
 }
 
 func (r baseServiceRule) target(level string) string {

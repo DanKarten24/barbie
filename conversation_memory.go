@@ -179,6 +179,13 @@ func haircutChoice(text string) string {
 	return "женский"
 }
 
+func normalizeServiceFact(facts conversationFacts) {
+	if fact, ok := facts["Service"]; ok && activeSpecBundle != nil {
+		fact.Value, _ = activeSpecBundle.baseServices.normalize(fact.Value)
+		facts["Service"] = fact
+	}
+}
+
 func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, error) {
 	next := maps.Clone(input.Previous)
 	if patch.Reset || next == nil {
@@ -242,6 +249,7 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 			next["Level"].Value != input.Previous["Level"].Value) {
 		delete(next, "Branch")
 	}
+	normalizeServiceFact(next)
 	return next, nil
 }
 
@@ -339,6 +347,7 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 		branch.SentAt.In(dialogTimeZone).Format(time.DateOnly) != turn.CreatedAt.In(dialogTimeZone).Format(time.DateOnly) {
 		delete(facts, "Branch")
 	}
+	normalizeServiceFact(facts)
 	result.Before = facts
 	for offset < len(lines) {
 		end := offset
@@ -377,6 +386,7 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 		if err := json.Unmarshal(raw, &facts); err != nil {
 			return result, err
 		}
+		normalizeServiceFact(facts)
 		result.Processed += end - offset
 		offset = end
 	}

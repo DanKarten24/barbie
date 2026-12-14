@@ -1511,6 +1511,15 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		state.clearOffer()
 	}
 	mergePreferences(state, d)
+	wording, offerNearest := activeSpecBundle.baseServices.normalize(d.RequestedService)
+	d.RequestedService = wording
+	if offerNearest && (d.BranchID != 0 || state.Branch.ID != 0 || len(branches) == 1) &&
+		!d.DateNeedsClarification && !d.Confirm && !d.BranchUnclear && !d.UseLastVisit && !d.ClearTime &&
+		d.Date == "" && d.DateFrom == "" && d.DateTo == "" && d.Month == "" && d.Time == "" &&
+		state.Date == "" && state.DateFrom == "" && state.DateTo == "" && len(state.Alternatives) == 0 &&
+		state.OfferID == "" && snapshot.After["Schedule"].Value == "" {
+		d.Nearest = true
+	}
 	if d.Date != "" {
 		state.Date, state.DateFrom, state.DateTo, state.Nearest = d.Date, "", "", false
 	} else if d.DateFrom != "" || d.DateTo != "" {
