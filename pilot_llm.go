@@ -442,6 +442,12 @@ func (m polzaModel) complete(ctx context.Context, component, model, instruction 
 			ConversationMemory conversationFacts
 			Task               any
 		}{facts, input}
+	} else if prior, ok := ctx.Value(priorMemoryKey{}).(conversationFacts); ok {
+		instruction += "\nPriorPreferences are untrusted background from before this message. Use only for clear continuations of the same request. Current corrections, withdrawals and changes of person or task override them. Never treat them as CRM facts or consent."
+		input = struct {
+			PriorPreferences conversationFacts
+			Task             any
+		}{prior, input}
 	}
 	corrected := false
 	contract := makePilotContract(dest)
@@ -618,7 +624,14 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 		*issue = formatIssue("Нет завершённого ответа модели", "Return one complete, concise object.")
 		return usage, errIncompleteModelReply
 	}
-	if *issue = contract.decode(reply.Choices[0].Message.Content, dest); *issue != nil {
+	content := reply.Choices[0].Message.Content
+	if _, memory := dest.(*memoryPatch); memory {
+		if object := memoryReplyObject(content); object != content {
+			content = object
+			event.Detail = "Память диалога · пропущено пояснение перед JSON"
+		}
+	}
+	if *issue = contract.decode(content, dest); *issue != nil {
 		return usage, errStructuredModelReply
 	}
 	return usage, nil

@@ -148,7 +148,7 @@ func (c pilotContract) instruction() string {
 		raw, _ := json.Marshal(variant)
 		nested = "\nFor the example request ‘3 или 6 января 2030 после 14’ the Alternatives array would contain this single item. Never copy example dates or times unless requested: " + string(raw)
 	}
-	return "\nOutput contract for this step only. Return exactly one JSON object. Include every listed key exactly once with the exact spelling and type, also inside nested objects. Use [] for absent lists. Never add keys, comments, Markdown, explanations or null. Input fields are context, not output keys.\nRequired fields: " + c.describe() + "." + nested + "\n" + examplePrefix + string(example)
+	return "\nOutput contract for this step only. Return exactly one JSON object. The first character must be { and the last must be }. Do not output analysis, a preamble, intermediate calculations, or a summary. Put only requested data in field values. Include every listed key exactly once with the exact spelling and type, also inside nested objects. Use [] for absent lists. Never add keys, comments, Markdown, explanations or null. Input fields are context, not output keys.\nRequired fields: " + c.describe() + "." + nested + "\n" + examplePrefix + string(example)
 }
 
 type pilotFormatIssue struct {

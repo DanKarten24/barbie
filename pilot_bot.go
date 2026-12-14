@@ -446,6 +446,11 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		if err != nil {
 			event := addEvent("conversation-memory", "error", "Не удалось обновить память диалога", start)
 			event.Detail = "Обновление памяти · " + safeCause(err)
+			if len(memory.Prior) > 0 {
+				ctx = context.WithValue(ctx, priorMemoryKey{}, memory.Prior)
+				event.Detail += " · предыдущие предпочтения переданы как контекст"
+				traceLog.data(map[string]any{"PriorPreferences": memory.Prior}, nil)
+			}
 		} else {
 			ctx = context.WithValue(ctx, memoryFactsKey{}, memory.After)
 			ctx = context.WithValue(ctx, dialogPreviewContextKey{}, memory.Recent)

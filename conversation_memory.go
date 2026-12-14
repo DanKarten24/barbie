@@ -19,6 +19,18 @@ import (
 
 type memoryRequestKey struct{}
 type memoryFactsKey struct{}
+type priorMemoryKey struct{}
+
+// A provider may prepend prose to the single complete memory object.
+// Never search inside a malformed object, an array or a second answer.
+func memoryReplyObject(content string) string {
+	text := strings.TrimSpace(content)
+	i := strings.IndexAny(text, "{}[]")
+	if i > 0 && text[i] == '{' && strings.HasSuffix(strings.TrimRight(text[:i], " \t"), "\n") && json.Valid([]byte(text[i:])) {
+		return text[i:]
+	}
+	return content
+}
 
 type memoryRequest struct {
 	db             *sql.DB
@@ -179,7 +191,7 @@ type memoryExtractor interface {
 }
 
 type memoryResult struct {
-	Before, After conversationFacts
+	Before, After, Prior conversationFacts
 	Processed     int
 	Recent        []dialogPreviewLine
 }
@@ -230,6 +242,12 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 			end++
 		}
 		input := memoryInput{facts, lines[max(0, offset-4):offset], lines[offset:end]}
+		// Only expose previous preferences as background if the sole missing
+		// message is the current one. Never default from an unverified update.
+		if end == len(lines) && end-offset == 1 {
+			result.Prior = maps.Clone(facts)
+			delete(result.Prior, "Schedule")
+		}
 		patch, usage, err := model.remember(ctx, input)
 		turn.Usage.add(usage)
 		if err != nil {
