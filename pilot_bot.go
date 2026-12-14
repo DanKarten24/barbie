@@ -1126,6 +1126,14 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			d.Date,d.BranchIDs,d.BranchID="",nil,0
 		}
 	}
+	if !d.ClearAlternatives && len(d.Alternatives) > 0 {
+		prepared, rejected := prepareBookingAlternatives(d.Alternatives, branches)
+		if rejected != nil {
+			event := addEvent("alternative-plan", "error", "invalid_alternative_skipped", time.Now())
+			event.Detail = fmt.Sprintf("%s · сохранено %d из %d", rejected, len(prepared), len(d.Alternatives))
+		}
+		d.Alternatives = prepared
+	}
 	if err := updateAlternatives(state, &d, branches); err != nil {
 		reason := pilotFailureReason("booking-extraction", "branch_parameters_checked", err.Error())
 		addEvent("alternative-plan", "error", reason, time.Now()).Detail = err.Error()

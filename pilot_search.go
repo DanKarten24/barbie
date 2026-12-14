@@ -19,6 +19,7 @@ type alternativeDay struct {
 	Variants  []int // one-based indices in the customer's request and in Debug
 	candidate pilotFlexibleBranch
 	start     time.Time
+	priority  bool
 }
 
 func allowsID(id int64, required, excluded []int64) bool {
@@ -64,6 +65,13 @@ func alternativePlan(candidates []pilotFlexibleBranch, state pilotState, recheck
 	byKey := map[key]int{}
 	dates := map[string]bool{}
 	var plan []alternativeDay
+	// A day explicitly separated from "other days" takes precedence in balanced offers.
+	exceptions := map[string]bool{}
+	for _, a := range state.Alternatives {
+		for _, date := range a.ExcludedDates {
+			exceptions[date] = true
+		}
+	}
 	for i, a := range state.Alternatives {
 		known := map[int64]bool{}
 		hasBranch, hasMaster := false, false
@@ -114,6 +122,9 @@ func alternativePlan(candidates []pilotFlexibleBranch, state pilotState, recheck
 						byKey[k] = idx
 						plan = append(plan, alternativeDay{candidate: c, start: day, Query: BookingSlotQuery{BranchID: k.branch, ServiceID: k.service, Date: k.date}})
 					}
+					if exceptions[date] && r.From == r.To && policy.Strategy == "balanced" {
+						plan[idx].priority = true
+					}
 					if !slices.Contains(plan[idx].Variants, i+1) {
 						plan[idx].Variants = append(plan[idx].Variants, i+1)
 					}
@@ -154,6 +165,12 @@ func alternativePlan(candidates []pilotFlexibleBranch, state pilotState, recheck
 		}
 	}
 	slices.SortStableFunc(plan, func(a, b alternativeDay) int {
+		if a.priority != b.priority {
+			if a.priority {
+				return -1
+			}
+			return 1
+		}
 		return a.start.Compare(b.start)
 	})
 	return plan, nil
@@ -169,13 +186,14 @@ func alternativeTime(a BookingAlternative, state pilotState, clock string) bool 
 }
 
 type alternativeMatch struct {
-	Slot    BookingSlot
-	Variant int
-	Score   int
+	Slot     BookingSlot
+	Variant  int
+	Score    int
+	Priority bool
 }
 
 func (d alternativeDay) match(s BookingSlot, state pilotState) alternativeMatch {
-	best := alternativeMatch{Slot: s}
+	best := alternativeMatch{Slot: s, Priority: d.priority}
 	for _, v := range d.Variants {
 		a := state.Alternatives[v-1]
 		if !allowsID(s.MasterID, a.MasterIDs, a.ExcludedMasterIDs) || !alternativeTime(a, state, s.StartAt.Format("15:04")) {
@@ -200,6 +218,12 @@ func (d alternativeDay) match(s BookingSlot, state pilotState) alternativeMatch 
 // variants. Best-match offers maximize satisfied preferences before time.
 func rankAlternativeMatches(matches []alternativeMatch, strategy string, limit int) []BookingSlot {
 	slices.SortStableFunc(matches, func(a, b alternativeMatch) int {
+		if a.Priority != b.Priority {
+			if a.Priority {
+				return -1
+			}
+			return 1
+		}
 		if strategy != "first_available" && a.Score != b.Score {
 			return b.Score - a.Score
 		}

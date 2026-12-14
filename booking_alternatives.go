@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Participants keep services for different people separate, without personal data.
@@ -56,6 +57,47 @@ func alternativeDates(alts []BookingAlternative) bool {
 
 func alternativeMasters(a BookingAlternative) bool {
 	return len(a.MasterNames)+len(a.PreferredMasterNames)+len(a.ExcludedMasterNames)+len(a.MasterIDs)+len(a.PreferredMasterIDs)+len(a.ExcludedMasterIDs) > 0
+}
+
+// The model can leave the end of "other days" open. Bound it once, so a
+// follow-up or slot recheck cannot silently move the original search window.
+func prepareBookingAlternatives(input []BookingAlternative, branches []BookingBranch) ([]BookingAlternative, error) {
+	policy := activeSpecBundle.searchPolicy
+	if len(input) == 0 || len(input) > policy.MaxAlternatives {
+		return input, nil
+	}
+	days := min(activeSpecBundle.readLimits.NearestDays, policy.MaxSearchDays)
+	var valid []BookingAlternative
+	var rejected error
+	for _, a := range input {
+		a.DateRanges = slices.Clone(a.DateRanges)
+		for i, r := range a.DateRanges {
+			if r.To != "" {
+				continue
+			}
+			start, err := time.Parse(time.DateOnly, r.From)
+			if err != nil {
+				continue // validation below rejects the entire option
+			}
+			end := start.AddDate(0, 0, days-1).Format(time.DateOnly)
+			a.DateRanges[i].To = end
+			if len(a.DateRanges) == 1 {
+				// An explicit exception beyond the bounded window is already out of scope.
+				a.ExcludedDates = slices.DeleteFunc(slices.Clone(a.ExcludedDates), func(date string) bool {
+					return validBookingRange(date, date, 0) && (date < r.From || date > end)
+				})
+			}
+		}
+		if err := policy.validate([]BookingAlternative{a}, branches); err != nil {
+			rejected = err
+			continue
+		}
+		valid = append(valid, a)
+	}
+	if len(valid) == 0 {
+		return input, nil // preserve the normal failure and clarification path
+	}
+	return valid, rejected
 }
 
 func updateAlternatives(state *pilotState, d *pilotDecision, branches []BookingBranch) error {

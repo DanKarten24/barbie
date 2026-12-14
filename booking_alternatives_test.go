@@ -87,3 +87,44 @@ func TestBookingScalarReplacesDates(t *testing.T) {
 		t.Fatal(err, s)
 	}
 }
+
+type eveningCatalog struct{ planCatalog }
+
+func (b *eveningCatalog) SearchAvailableSlots(_ context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
+	b.queries = append(b.queries, q)
+	day, _ := time.Parse(time.DateOnly, q.Date)
+	var slots []BookingSlot
+	for _, hour := range []int{9, 18, 19} {
+		start := day.Add(time.Duration(hour) * time.Hour)
+		slots = append(slots, BookingSlot{q.BranchID, q.ServiceID, 1, start, start.Add(time.Hour)})
+	}
+	return slots, nil
+}
+
+func TestNamedDayAndOtherEvenings(t *testing.T) {
+	f, branches, _, _ := planFixture()
+	catalog := &eveningCatalog{}
+	f.Booking = catalog
+	const named = "2026-12-20"
+	input := []BookingAlternative{
+		{DateRanges: []BookingDateRange{{named, named}}},
+		{DateRanges: []BookingDateRange{{"2026-12-14", ""}}, ExcludedDates: []string{named},
+			TimeWindows: []BookingTimeWindow{{From: "18:00", FromExclusive: true}}},
+	}
+	alts, err := prepareBookingAlternatives(input, nil)
+	if err != nil || len(alts) != 2 || alts[1].DateRanges[0].To != named || input[1].DateRanges[0].To != "" {
+		t.Fatalf("unexpected normalized alternatives: %+v %v", alts, err)
+	}
+	slots, err := f.searchAlternatives(branches[:1], pilotState{Alternatives: alts}, nil)
+	if err != nil || len(catalog.queries) != 7 || catalog.queries[0].Date != named || len(slots) < 2 {
+		t.Fatalf("queries=%v slots=%v err=%v", catalog.queries, slots, err)
+	}
+	if slots[0].StartAt.Format("02 15:04") != "20 09:00" || slots[1].StartAt.Hour() != 19 {
+		t.Fatalf("named day or exclusive evening lost: %+v", slots)
+	}
+	input[1].DateRanges[0].From = "2026-02-30"
+	alts, err = prepareBookingAlternatives(input, nil)
+	if err == nil || len(alts) != 1 || alts[0].DateRanges[0].From != named {
+		t.Fatal("invalid fallback must not erase the named day")
+	}
+}
