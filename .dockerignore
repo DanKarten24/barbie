@@ -45,5 +45,6 @@
 !booking_alternatives.go
 !pilot_policy.go
 !pilot_search.go
+!slot_choice.go
 !dialog_identity.go
 !conversation_memory.go
