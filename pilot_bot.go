@@ -437,6 +437,8 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 		draft.Action = "awaiting_operator"
 		return turn
 	}
+	var snapshot memoryResult
+	memoryIndex := -1
 	req, useMemory := ctx.Value(memoryRequestKey{}).(memoryRequest)
 	extractor, supportsMemory := model.(memoryExtractor)
 	if useMemory && supportsMemory {
@@ -461,6 +463,7 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 			}
 			event := addEvent("conversation-memory", "ok", reason, start)
 			event.Detail = fmt.Sprintf("Новых сообщений: %d · параметров: %d", memory.Processed, len(memory.After))
+			snapshot, memoryIndex = memory, len(turn.Events)-1
 			traceLog.memory(memory)
 		}
 	}
@@ -1262,6 +1265,50 @@ func pilotRun(ctx context.Context, booking BookingCatalog, model pilotModel, pre
 	if d.BranchUnclear {
 		draft.Action = "ask_branch"
 		return turn
+	}
+	if len(branches) > 1 && len(d.BranchIDs) == 0 && d.BranchID == 0 &&
+		state.Branch.ID == 0 && len(state.BranchChoices) == 0 && state.RequestedMaster != "" &&
+		!d.AnyMaster && !d.UseLastVisit && !slices.ContainsFunc(state.Alternatives, alternativeMasters) {
+		saved := snapshot.After["Branch"]
+		for _, branch := range branches {
+			if saved.Source == fmt.Sprintf("staff:%d", branch.ID) && saved.Value == shortBranchName(branch.Name) &&
+				serviceKey(snapshot.After["Master"].Value) == serviceKey(state.RequestedMaster) {
+				d.BranchIDs, d.BranchID = []int64{branch.ID}, branch.ID
+			}
+		}
+		if d.BranchID == 0 && saved.Value == "" {
+			started := time.Now()
+			name := state.RequestedMaster
+			if prior := snapshot.After["Master"].Value; len(catalogWords(name)) == 1 && len(catalogWords(prior)) == 2 &&
+				slices.Contains(catalogWords(prior), catalogWords(name)[0]) {
+				name = prior
+			}
+			match, lookupErr := findStaffBranch(ctx, booking, branches, name, state.RequestedService)
+			if lookupErr != nil {
+				addEvent("master-directory-read", "error", "masters_unavailable", started)
+			} else if match.branch.ID != 0 {
+				d.BranchIDs, d.BranchID = []int64{match.branch.ID}, match.branch.ID
+				d.RequestedMaster, state.RequestedMaster = match.master.Name, match.master.Name
+				in.State = *state
+				event := addEvent("master-directory-read", "ok", "Филиал определён по мастеру", started)
+				event.Detail = shortBranchName(match.branch.Name)
+				if detailed {
+					traceLog.data(match.master.Name, match.branch.Name)
+				}
+				if memoryIndex >= 0 && staffNameMatches(snapshot.After["Master"].Value, match.master.Name) {
+					if err := req.rememberStaffBranch(ctx, snapshot, match, now); err != nil {
+						addEvent("conversation-memory", "error", "Не удалось сохранить филиал мастера", started)
+					} else {
+						turn.Events[memoryIndex].Detail = fmt.Sprintf("Новых сообщений: %d · параметров: %d", snapshot.Processed, len(snapshot.After))
+						if detailed {
+							traceLog.payload(memoryIndex).Output = traceJSON(map[string]any{"ConversationMemory": snapshot.After})
+						}
+					}
+				}
+			} else {
+				addEvent("master-directory-read", "ok", "Нет однозначного филиала мастера", started)
+			}
+		}
 	}
 	if question := decide("after_initial_parameters", map[string]bool{
 		"date_context_resolved": !d.DateNeedsClarification,

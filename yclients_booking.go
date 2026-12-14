@@ -320,6 +320,12 @@ func (b yclientsBooking) masters(ctx context.Context, companyID, serviceID int64
 	return result, nil
 }
 
+// Branch discovery needs names and specialties only. Do not fetch
+// service bindings for every member of staff in the network.
+func (b yclientsBooking) branchStaff(ctx context.Context, branch BookingBranch) ([]BookingMaster, error) {
+	return b.masters(ctx, branch.CompanyID, 0, false)
+}
+
 func (b yclientsBooking) GetMasters(ctx context.Context, id, serviceID int64) ([]BookingMaster, error) {
 	branch, err := b.branch(ctx, id)
 	if err != nil {

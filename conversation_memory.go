@@ -166,6 +166,11 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 		seen[change.Field] = true
 		next[change.Field] = memoryFact{value, line.ID, line.SentAt}
 	}
+	if strings.HasPrefix(next["Branch"].Source, "staff:") &&
+		(next["Master"].Value != input.Previous["Master"].Value || next["Service"].Value != input.Previous["Service"].Value ||
+			next["Level"].Value != input.Previous["Level"].Value) {
+		delete(next, "Branch")
+	}
 	return next, nil
 }
 
@@ -180,6 +185,7 @@ type memoryExtractor interface {
 }
 
 type memoryResult struct {
+	digest string
 	Before, After, Prior conversationFacts
 	Processed     int
 	Recent        []dialogPreviewLine
@@ -222,6 +228,10 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return result, err
 	}
+	if branch := facts["Branch"]; strings.HasPrefix(branch.Source, "staff:") &&
+		branch.SentAt.In(dialogTimeZone).Format(time.DateOnly) != turn.CreatedAt.In(dialogTimeZone).Format(time.DateOnly) {
+		delete(facts, "Branch")
+	}
 	result.Before = facts
 	for offset < len(lines) {
 		end := offset
@@ -263,6 +273,7 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 		result.Processed += end - offset
 		offset = end
 	}
+	result.digest = digests[len(digests)-1]
 	result.After = maps.Clone(facts)
 	// Keep future explicit dates across midnight, expire stale relative requests.
 	if schedule, ok := facts["Schedule"]; ok && !schedule.current(turn.CreatedAt) {
@@ -306,6 +317,106 @@ func collapseSharedMaster(d *pilotDecision) {
 	for i := range d.Alternatives {
 		d.Alternatives[i].MasterNames = nil
 	}
+}
+
+type staffBranchMatch struct {
+	branch BookingBranch
+	master BookingMaster
+}
+
+var staffWords = regexp.MustCompile(`[а-яa-z]+`)
+
+func catalogWords(text string) []string {
+	return staffWords.FindAllString(strings.ReplaceAll(strings.ToLower(text), "ё", "е"), -1)
+}
+
+func staffNameMatches(request, name string) bool {
+	if serviceKey(request) == serviceKey(name) && len(catalogWords(request)) > 0 {
+		return true
+	}
+	want, got := catalogWords(request), catalogWords(name)
+	if len(got) > 2 && (got[2] == "топ" || got[2] == "мастер" || got[2] == "эксперт") {
+		got = got[:2]
+	}
+	if len(want) == 1 && len(got) > 0 {
+		return len([]rune(want[0])) > 1 && slices.Contains(got, want[0])
+	}
+	if len(want) != 2 || len(got) != 2 {
+		return len(want) > 2 && slices.Equal(want, got)
+	}
+	part := func(a, b string) bool {
+		return a == b || len([]rune(a)) == 1 && strings.HasPrefix(b, a) ||
+			len([]rune(b)) == 1 && strings.HasPrefix(a, b)
+	}
+	return (len([]rune(want[0])) > 1 || len([]rune(want[1])) > 1) &&
+		(part(want[0], got[0]) && part(want[1], got[1]) || part(want[0], got[1]) && part(want[1], got[0]))
+}
+
+// Specialties can distinguish namesakes, but never establish availability.
+func staffSpecialtyMatches(service, specialty string) bool {
+	words := catalogWords(specialty)
+	matched := false
+	for _, word := range catalogWords(service) {
+		if len([]rune(word)) < 4 {
+			continue
+		}
+		stem := strings.TrimRight(word, "аеиоуыюя")
+		if len([]rune(stem)) < 3 || !slices.ContainsFunc(words, func(w string) bool {
+			return strings.TrimRight(w, "аеиоуыюя") == stem
+		}) {
+			return false
+		}
+		matched = true
+	}
+	return matched
+}
+
+func findStaffBranch(ctx context.Context, catalog BookingCatalog, branches []BookingBranch, name, service string) (staffBranchMatch, error) {
+	var matches []staffBranchMatch
+	for _, branch := range branches {
+		var staff []BookingMaster
+		var err error
+		if directory, ok := catalog.(interface {
+			branchStaff(context.Context, BookingBranch) ([]BookingMaster, error)
+		}); ok {
+			staff, err = directory.branchStaff(ctx, branch)
+		} else {
+			staff, err = catalog.GetMasters(ctx, branch.ID, 0)
+		}
+		if err != nil {
+			return staffBranchMatch{}, err
+		}
+		for _, m := range staff {
+			if m.ID > 0 && staffNameMatches(name, m.Name) {
+				matches = append(matches, staffBranchMatch{branch, m})
+			}
+		}
+	}
+	if len(matches) > 1 && service != "" && !slices.ContainsFunc(matches, func(m staffBranchMatch) bool {
+		return strings.TrimSpace(m.master.Specialization) == ""
+	}) {
+		matches = slices.DeleteFunc(matches, func(m staffBranchMatch) bool {
+			return !staffSpecialtyMatches(service, m.master.Specialization)
+		})
+	}
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	return staffBranchMatch{}, nil
+}
+
+func (r memoryRequest) rememberStaffBranch(ctx context.Context, memory memoryResult, match staffBranchMatch, now time.Time) error {
+	fact := memoryFact{shortBranchName(match.branch.Name), fmt.Sprintf("staff:%d", match.branch.ID), now}
+	raw, err := json.Marshal(fact)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.ExecContext(ctx, `UPDATE conversation_memory SET facts=jsonb_set(facts,'{Branch}',$4::jsonb)
+ WHERE tenant_id=$1 AND scope=$2 AND digest=$3 AND (NOT (facts ? 'Branch') OR facts->'Branch'->>'Source' LIKE 'staff:%')`, r.tenant, r.scope(), memory.digest, raw)
+	if err == nil {
+		memory.After["Branch"] = fact
+	}
+	return err
 }
 
 func memoryDefaults(ctx context.Context, d *pilotDecision) {
