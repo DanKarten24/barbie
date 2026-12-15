@@ -220,7 +220,7 @@ func showJudge(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acco
 		rows, err := db.QueryContext(r.Context(), `SELECT j.ordinal,j.stage,j.verdict,j.detail,array_to_json(j.requests) FROM judge_results j
     JOIN bot_debug_traces d USING(tenant_id,trace_id)
     JOIN tenant_debug_settings s USING(tenant_id)
-    WHERE j.tenant_id=$1 AND j.trace_id=$2 AND d.login=$3 AND s.enabled AND d.expires_at>now() ORDER BY j.ordinal`, t.ID, trace, u.Login)
+    WHERE j.tenant_id=$1 AND j.trace_id=$2 AND d.login=$3 AND s.enabled AND j.expires_at>now() AND d.expires_at>now() ORDER BY j.ordinal`, t.ID, trace, u.Login)
 		if err != nil {
 			panelError(w, "Не удалось загрузить проверку", 503)
 			return
@@ -229,6 +229,7 @@ func showJudge(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acco
 		type item struct {
 			Ordinal                int
 			Stage, Verdict, Detail string
+			Passed                 bool
 			Requests               json.RawMessage
 		}
 		items := []item{}
@@ -239,6 +240,7 @@ func showJudge(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acco
 				return
 			}
 			v.Stage = judgeLabel(v.Stage)
+			v.Passed = v.Verdict == "pass"
 			v.Verdict = map[string]string{"pass": "В порядке", "fail": "Замечание", "uncertain": "Недостаточно данных", "error": "Сбой проверки"}[v.Verdict]
 			items = append(items, v)
 		}
@@ -256,6 +258,10 @@ func showJudge(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acco
 func showQuality(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, account) {
 	return func(w http.ResponseWriter, r *http.Request, t tenant, u account) {
 		w.Header().Set("Cache-Control", "no-store")
+		if trace := r.URL.Query().Get("trace"); trace != "" {
+			showQualityTrace(w, r, db, t, u, trace)
+			return
+		}
 		rows, err := db.QueryContext(r.Context(), `SELECT stage,count(*),count(*) FILTER(WHERE verdict='pass'),count(*) FILTER(WHERE verdict='fail'),
     count(*) FILTER(WHERE verdict='uncertain'),count(*) FILTER(WHERE verdict='error')
     FROM judge_results WHERE tenant_id=$1 AND created_at>=now()-interval '7 days' GROUP BY stage ORDER BY stage='final' DESC,stage`, t.ID)
@@ -265,13 +271,15 @@ func showQuality(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, ac
 		}
 		defer rows.Close()
 		type row struct {
-			Stage                                string
+			ID, Stage                            string
 			Total, Pass, Fail, Uncertain, Errors int
 		}
 		page := struct {
 			Navigation panelPage
 			Total      int
 			Rows       []row
+			Filter     string
+			Issues     []qualityIssue
 		}{Navigation: panelPage{Settings: true, Admin: true, Login: u.Login}}
 		for rows.Next() {
 			var v row
@@ -279,6 +287,7 @@ func showQuality(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, ac
 				panelError(w, "Ошибка чтения статистики", 503)
 				return
 			}
+			v.ID = v.Stage
 			v.Stage = judgeLabel(v.Stage)
 			page.Total += v.Total
 			page.Rows = append(page.Rows, v)
@@ -287,6 +296,81 @@ func showQuality(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, ac
 			panelError(w, "Ошибка чтения статистики", 503)
 			return
 		}
+		if stage := r.URL.Query().Get("issues"); stage != "" {
+			page.Filter = "Все этапы"
+			if stage != "all" {
+				page.Filter = judgeLabel(stage)
+				if page.Filter == stage {
+					http.NotFound(w, r)
+					return
+				}
+			}
+			page.Issues, err = qualityIssues(r.Context(), db, t.ID, u.Login, stage)
+			if err != nil {
+				panelError(w, "Не удалось загрузить замечания", 503)
+				return
+			}
+		}
 		renderChecked(w, "quality.html", page)
 	}
+}
+
+type qualityIssue struct {
+	Trace, Stage, Detail, Date string
+	Available                  bool
+}
+
+func qualityIssues(ctx context.Context, db *sql.DB, tenantID int64, login, stage string) ([]qualityIssue, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT j.trace_id, j.stage, j.created_at, d.trace_id IS NOT NULL,
+		       CASE WHEN d.trace_id IS NOT NULL THEN j.detail ELSE '' END
+		FROM judge_results j
+		LEFT JOIN bot_debug_traces d ON d.tenant_id=j.tenant_id AND d.trace_id=j.trace_id
+		    AND d.login=$2 AND d.expires_at>now() AND j.expires_at>now()
+		    AND EXISTS (SELECT 1 FROM tenant_debug_settings s WHERE s.tenant_id=j.tenant_id AND s.enabled)
+		WHERE j.tenant_id=$1 AND j.verdict='fail' AND j.created_at>=now()-interval '7 days'
+		    AND ($3='all' OR j.stage=$3)
+		ORDER BY j.created_at DESC, j.trace_id, j.ordinal`, tenantID, login, stage)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var issues []qualityIssue
+	for rows.Next() {
+		var issue qualityIssue
+		var created time.Time
+		if err := rows.Scan(&issue.Trace, &issue.Stage, &created, &issue.Available, &issue.Detail); err != nil {
+			return nil, err
+		}
+		issue.Date = created.In(dialogTimeZone).Format("02.01 15:04")
+		issue.Stage = judgeLabel(issue.Stage)
+		issues = append(issues, issue)
+	}
+	return issues, rows.Err()
+}
+
+func showQualityTrace(w http.ResponseWriter, r *http.Request, db *sql.DB, t tenant, u account, trace string) {
+	if !validBotID(trace) {
+		http.NotFound(w, r)
+		return
+	}
+	var raw, payloads []byte
+	err := db.QueryRowContext(r.Context(), `
+		SELECT d.turn, d.payloads FROM bot_debug_traces d
+		JOIN tenant_debug_settings s USING(tenant_id)
+		WHERE d.tenant_id=$1 AND d.login=$2 AND d.trace_id=$3 AND s.enabled AND d.expires_at>now()
+		AND EXISTS (SELECT 1 FROM judge_results j WHERE j.tenant_id=d.tenant_id AND j.trace_id=d.trace_id
+		    AND j.verdict='fail' AND j.expires_at>now())`, t.ID, u.Login, trace).Scan(&raw, &payloads)
+	if err == sql.ErrNoRows {
+		http.NotFound(w, r)
+		return
+	}
+	var turn botTurn
+	if err != nil || json.Unmarshal(raw, &turn) != nil || json.Unmarshal(payloads, &turn.Payloads) != nil {
+		panelError(w, "Не удалось прочитать архив Debug", 503)
+		return
+	}
+	// The JSON redactor can mistake runs of digits in a trace ID for a phone number.
+	turn.TraceID = trace
+	renderChecked(w, "preview-debug", turn)
 }

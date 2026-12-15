@@ -113,3 +113,23 @@ test("trace shows the actual contract, keeping untrusted field names as text", (
     "Лишние поля · Date, <untrusted>", "Режим ответа · json_object",
   ]);
 });
+
+test("quality highlights only all-pass results and routes calls outside the verdict", async () => {
+  const script = fs.readFileSync(require.resolve("./web/trace.js"), "utf8");
+  for (const passed of [true, false]) {
+    const items = [true, passed].map((Passed, Ordinal) => ({Ordinal, Passed, Requests: ["request"]}));
+    const document = {querySelectorAll: () => [], createElement: () => ({remove() {}})};
+    const context = vm.createContext({document, fetch: async () => ({ok: true, json: async () => items})});
+    vm.runInContext(script, context);
+    let green;
+    const calls = [];
+    const box = {
+      ownerDocument: document, dataset: {count: "2"}, isConnected: true,
+      replaceChildren() {}, append() {},
+      closest: () => ({toggleAttribute(name, on) { green = on; }}),
+    };
+    await context.loadJudge(box, item => calls.push(item.Ordinal));
+    assert.equal(green, passed);
+    assert.deepEqual(calls, [0, 1]);
+  }
+});

@@ -7,20 +7,11 @@ import (
 	"time"
 )
 
-func TestBotDebugExpiryUsesMoscowMidnight(t *testing.T) {
-	anchor := time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		now, day, expiry time.Time
-	}{
-		{anchor.Add(-time.Nanosecond), anchor.AddDate(0, 0, -1), anchor},
-		{anchor, anchor, anchor.AddDate(0, 0, 1)},
-		{anchor.Add(time.Hour), anchor, anchor.AddDate(0, 0, 1)},
-	} {
-		if got := botDebugDay(tc.now); !got.Equal(tc.day) {
-			t.Errorf("for %v got cleanup cutoff %v, want %v", tc.now, got, tc.day)
-		}
-		if got := botDebugExpiry(tc.now); !got.Equal(tc.expiry) {
-			t.Errorf("for %v got expiry %v, want %v", tc.now, got, tc.expiry)
+func TestBotDebugExpiryAfterSevenDays(t *testing.T) {
+	midnight := time.Date(2026, 12, 15, 0, 0, 0, 0, dialogTimeZone)
+	for _, start := range []time.Time{midnight.Add(-time.Second), midnight, midnight.Add(time.Hour)} {
+		if got := botDebugExpiry(start).Sub(start); got != 168*time.Hour {
+			t.Fatalf("lifetime at %v: %v", start, got)
 		}
 	}
 }

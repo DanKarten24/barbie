@@ -35,7 +35,7 @@ func TestDebugArchivePostgres(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
+	now := time.Now().Truncate(time.Microsecond)
 	id, trace := botID(), botID()
 	turn := botTurn{TraceID: trace, CreatedAt: now, Reply: "Сводка", State: botState{Version: 1},
 		Payloads: []botPayload{{Event: 1, Request: strings.Repeat("x", 150000)+"tail", Response: "sample-response"}}}
@@ -80,12 +80,12 @@ func TestDebugArchivePostgres(t *testing.T) {
 	if payload(1, "test") != 200 || payload(2, "test") != 404 || payload(1, "other") != 404 {
 		t.Fatal("unexpected archive access")
 	}
-	if !cleanupBotDebug(ctx, db, botDebugDay(now)) {
+	if !cleanupBotDebug(ctx, db, expires.Add(-time.Microsecond)) {
 		t.Fatal("early cleanup failed")
 	}
 	count("SELECT count(*) FROM bot_debug_traces", 3)
 	if !cleanupBotDebug(ctx, db, expires) {
-		t.Fatal("midnight cleanup failed")
+		t.Fatal("seven-day cleanup failed")
 	}
 	count("SELECT count(*) FROM bot_debug_traces", 0)
 	count("SELECT count(*) FROM pilot_turns", 1)

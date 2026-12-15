@@ -14,6 +14,21 @@
     <div data-judge="{{.Turn.TraceID}}" data-count="{{.Turn.JudgeCount}}">Проверка выполняется…</div>
   </section>
   {{end}}
+  {{if .Turn.JudgeCount}}
+  <template data-judge-step>
+    <li data-trace-item>
+      <button type="button" class="trace-step" data-trace-select>
+        <span class="trace-step-meta">Проверка качества</span>
+        <strong></strong>
+      </button>
+    </li>
+    <section class="trace-pane" data-trace-pane hidden>
+      <div class="trace-pane-heading"><p class="trace-subtitle">Проверка качества</p><h3></h3></div>
+      <div class="trace-links" data-trace-links hidden></div>
+      <details class="trace-call" data-trace-call data-trace-model><summary></summary></details>
+    </section>
+  </template>
+  {{end}}
   {{$rows := .Turn.DebugRows}}
   {{range .Turn.DebugFindings $rows}}
   <section class="trace-finding"{{if .Recovered}} data-recovered{{end}}>
@@ -32,7 +47,7 @@
     {{if .Rule}}<p class="trace-subtitle">Правило YAML · <code>{{.Rule}}</code></p>{{end}}
   </section>
   {{end}}
-  {{if $rows}}
+  {{if or $rows .Turn.JudgeCount}}
   <div class="trace-toolbar">
     <div role="group" aria-label="Вид разбора">
       <button type="button" class="trace-button" data-trace-filter="main" aria-pressed="true">Цепочка</button>
@@ -159,4 +174,14 @@
   </details>
 </div>
 </template>
+{{end}}
+
+{{define "preview-debug"}}
+  <dialog id="preview-debug" class="bot-journal" aria-labelledby="preview-debug-title">
+    <header class="bot-turn-header">
+      <h2 id="preview-debug-title">Debug</h2>
+      <form method="dialog"><button class="test-connection" aria-label="Закрыть" type="submit">×</button></form>
+    </header>
+    {{template "trace" (.DebugView "")}}
+  </dialog>
 {{end}}

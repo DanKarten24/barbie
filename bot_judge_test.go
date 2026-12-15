@@ -100,6 +100,8 @@ func TestJudgePostgres(t *testing.T) {
 		})}}
 		judgeCtx, j := startJudge(ctx, m, botState{})
 		turn := botTurn{TraceID: botID(), Message: "Сколько стоит маникюр?", Reply: "В каком филиале?", CreatedAt: time.Now()}
+		turn.Events = []botEvent{{Component: "Router", Attempt: 1, Model: "test", HasPayload: true, Result: "ok"}}
+		turn.Payloads = []botPayload{{Event: 0, Request: "archive-fixture"}}
 		j.finish(&turn)
 		conversation := botID()
 		turn.State.Version = 1
@@ -132,6 +134,29 @@ func TestJudgePostgres(t *testing.T) {
 		if err := db.QueryRow("SELECT cardinality(requests) FROM judge_results WHERE tenant_id=$1 AND trace_id=$2", id, turn.TraceID).Scan(&requestCount); err != nil || requestCount != 2-int(id) {
 			t.Fatal("unexpected debug requests", requestCount, err)
 		}
+		if id == 1 {
+			if _, err := db.Exec(`UPDATE bot_debug_traces SET turn=jsonb_set(turn,'{TraceID}','"[phone]"') WHERE tenant_id=$1 AND trace_id=$2`, id, turn.TraceID); err != nil {
+				t.Fatal(err)
+			}
+			for _, viewer := range []struct {
+				tenantID int64
+				login    string
+				allowed  bool
+			}{{1, "test", true}, {2, "test", false}, {1, "other", false}} {
+				for _, path := range []string{"issues=final", "issues=all", "trace=" + turn.TraceID} {
+					w := httptest.NewRecorder()
+					showQuality(db)(w, httptest.NewRequest("GET", "/quality?"+path, nil), tenant{ID: viewer.tenantID}, account{Login: viewer.login})
+					html := w.Body.String()
+					if strings.HasPrefix(path, "trace=") {
+						if (w.Code == 200 && strings.Contains(html, "archive-fixture") && strings.Contains(html, "preview-debug") && strings.Contains(html, turn.TraceID)) != viewer.allowed || (!viewer.allowed && w.Code != 404) {
+							t.Fatal("unexpected archive access", viewer, w.Code)
+						}
+					} else if w.Code != 200 || strings.Contains(html, "Лишний вопрос") != viewer.allowed || strings.Contains(html, "data-quality-trace=") != viewer.allowed {
+						t.Fatal("unexpected issue visibility", viewer, path, w.Code)
+					}
+				}
+			}
+		}
 		for _, owner := range []int64{1, 2} {
 			w := httptest.NewRecorder()
 			showJudge(db)(w, httptest.NewRequest("GET", "/bot/judge?trace="+turn.TraceID, nil), tenant{ID: owner}, account{Login: "test"})
@@ -142,6 +167,20 @@ func TestJudgePostgres(t *testing.T) {
 				t.Fatal(w.Code, w.Body.String())
 			}
 		}
+	}
+	if _, err := db.Exec("UPDATE bot_debug_traces SET expires_at=now()+interval '1 hour'; UPDATE judge_results SET expires_at=now()+interval '1 hour'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(debugRetentionMigration); err != nil {
+		t.Fatal(err)
+	}
+	if !cleanupBotDebug(ctx, db, time.Now().Add(6*24*time.Hour)) {
+		t.Fatal("early cleanup failed")
+	}
+	var retained int
+	if err := db.QueryRow(`SELECT count(*) FROM judge_results j JOIN bot_debug_traces d USING(tenant_id,trace_id)
+		WHERE j.expires_at=d.expires_at AND j.detail<>'' AND cardinality(j.requests)>0`).Scan(&retained); err != nil || retained != 2 {
+		t.Fatal("existing checks did not migrate", retained, err)
 	}
 	if !cleanupBotDebug(ctx, db, botDebugExpiry(time.Now())) {
 		t.Fatal("debug cleanup failed")

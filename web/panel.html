@@ -285,13 +285,7 @@
   </article>
   {{end}}
   {{if and .Debug .Turn.TraceID}}
-  <dialog id="preview-debug" class="bot-journal" aria-labelledby="preview-debug-title">
-    <header class="bot-turn-header">
-      <h2 id="preview-debug-title">Debug</h2>
-      <form method="dialog"><button class="test-connection" aria-label="Закрыть" type="submit">×</button></form>
-    </header>
-    {{template "trace" (.Turn.DebugView "")}}
-  </dialog>
+  {{template "preview-debug" .Turn}}
   {{template "trace-data-template"}}
   <script>
     const debugButton = document.getElementById("open-preview-debug");

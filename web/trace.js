@@ -238,7 +238,6 @@ function prepareBarbieTrace(root) {
   if (!root || root.dataset.ready) return;
   root.dataset.ready = "1";
   const judge = root.querySelector("[data-judge]");
-  if (judge) loadJudge(judge);
   const document = root.ownerDocument;
   const panes = new Map([...root.querySelectorAll("[data-trace-pane]")].map(pane => [pane.dataset.tracePane, pane]));
   const rows = [...root.querySelectorAll("[data-trace-item]")].map(element => {
@@ -247,7 +246,7 @@ function prepareBarbieTrace(root) {
     const models = calls.filter(call => call.hasAttribute("data-trace-model"));
     return {element, pane, button: element.querySelector("button"), calls, models};
   });
-  if (!rows.length) return;
+  if (!rows.length && !judge) return;
 
   const filterButtons = [...root.querySelectorAll("[data-trace-filter]")];
   const technical = root.querySelector("[data-trace-technical]");
@@ -255,7 +254,7 @@ function prepareBarbieTrace(root) {
   const empty = root.querySelector("[data-trace-empty]");
   const payloads = new WeakMap();
   const copyValues = new WeakMap();
-  const modelCount = rows.reduce((count, row) => count + row.models.length, 0);
+  let modelCount = rows.reduce((count, row) => count + row.models.length, 0);
   root.querySelector("[data-trace-model-count]").textContent = String(modelCount);
 
   let mode = "main";
@@ -390,8 +389,38 @@ function prepareBarbieTrace(root) {
       for (const group of event.target.querySelectorAll("[data-trace-payload]")) showPayload(group);
     }
   }, true);
+  function addJudgeStep(item) {
+    if (!item.Requests?.length) return;
+    const fragment = document.importNode(root.querySelector("[data-judge-step]").content, true);
+    const element = fragment.querySelector("li");
+    const button = element.querySelector("button");
+    const pane = fragment.querySelector("section");
+    const key = "quality-" + item.Ordinal;
+    element.dataset.index = button.dataset.traceSelect = pane.dataset.tracePane = key;
+    button.querySelector("strong").textContent = pane.querySelector("h3").textContent = item.Stage;
+    const sample = pane.querySelector("details");
+    sample.remove();
+    const calls = item.Requests.map((request, index) => {
+      const call = sample.cloneNode(true);
+      const attempt = item.Requests.length > 1 ? "Попытка " + (index + 1) + " · " : "";
+      call.querySelector("summary").textContent = attempt + (traceJSON(request)?.model || "LLM");
+      call.addEventListener("toggle", () => {
+        if (call.open && call.childElementCount === 1) traceRenderPayload(call, {Request: request}, copyValues);
+      });
+      pane.append(call);
+      return call;
+    });
+    root.querySelector(".trace-navigation ol").append(element);
+    root.querySelector(".trace-main").append(pane);
+    rows.push({element, pane, button, calls, models: calls});
+    modelCount += calls.length;
+    root.querySelector("[data-trace-model-count]").textContent = String(modelCount);
+    applyFilter(mode);
+  }
+
   applyFilter("main");
   renderDiagnoses();
+  if (judge) loadJudge(judge, addJudgeStep);
 }
 
 for (const button of document.querySelectorAll("[data-journal]")) {
@@ -402,7 +431,7 @@ for (const button of document.querySelectorAll("[data-journal]")) {
   });
 }
 
-async function loadJudge(box) {
+async function loadJudge(box, addJudgeStep) {
   const doc = box.ownerDocument;
   const line = text => {
     const p = doc.createElement("p");
@@ -423,32 +452,10 @@ async function loadJudge(box) {
         if (shown.has(item.Ordinal)) continue;
         shown.add(item.Ordinal);
         line(item.Stage + " · " + item.Verdict + (item.Detail ? " — " + item.Detail : ""));
-        for (const [index, request] of (item.Requests || []).entries()) {
-          const block = doc.createElement("details");
-          block.className = "trace-exchange";
-          const title = doc.createElement("summary");
-          title.textContent = "Запрос на проверку качества · " + (traceJSON(request)?.model || "LLM") +
-            (item.Requests.length > 1 ? " · попытка " + (index + 1) : "");
-          block.append(title);
-          block.addEventListener("toggle", () => {
-            if (!block.open || block.childElementCount > 1) return;
-            const data = doc.createElement("div");
-            data.className = "trace-data";
-            const messages = doc.createElement("div");
-            const raw = doc.createElement("details");
-            const label = doc.createElement("summary");
-            label.textContent = "Тело запроса JSON";
-            const text = doc.createElement("pre");
-            text.textContent = tracePretty(request);
-            raw.append(label, text);
-            data.append(messages, raw);
-            block.append(data);
-            traceRenderMessages(messages, request);
-          });
-          box.append(block);
-        }
+        addJudgeStep(item);
       }
       if (items.length >= Number(box.dataset.count)) {
+        box.closest(".trace-finding").toggleAttribute("data-recovered", items.every(item => item.Passed));
         status.remove();
         return;
       }
@@ -462,4 +469,32 @@ async function loadJudge(box) {
   }
   status.remove();
   line("Проверка ещё не завершена или прервана. Обновите страницу.");
+}
+
+for (const button of document.querySelectorAll("[data-quality-trace]")) {
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    const cell = button.closest("td");
+    cell.querySelector("[role=status]")?.remove();
+    try {
+      const response = await fetch("/quality?trace=" + encodeURIComponent(button.dataset.qualityTrace), {cache: "no-store"});
+      if (!response.ok || response.redirected) throw new Error();
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      const dialog = document.importNode(page.querySelector("#preview-debug"), true);
+      document.body.append(dialog);
+      dialog.addEventListener("close", () => {
+        dialog.remove();
+        button.focus();
+      }, {once: true});
+      prepareBarbieTrace(dialog.querySelector("[data-trace]"));
+      dialog.showModal();
+    } catch {
+      const status = document.createElement("p");
+      status.setAttribute("role", "status");
+      status.textContent = "Не удалось открыть Debug.";
+      cell.append(status);
+    } finally {
+      button.disabled = false;
+    }
+  });
 }

@@ -9,13 +9,8 @@ import (
 	"time"
 )
 
-func botDebugDay(now time.Time) time.Time {
-	local := now.In(dialogTimeZone)
-	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, dialogTimeZone)
-}
-
 func botDebugExpiry(now time.Time) time.Time {
-	return botDebugDay(now).AddDate(0, 0, 1)
+	return now.Add(7 * 24 * time.Hour)
 }
 
 func storeBotDebugTrace(ctx context.Context, db *sql.DB, enabled bool, tenantID int64, source, login, conversationID string, through int64, turn botTurn) {
@@ -118,14 +113,11 @@ func cleanupBotDebug(ctx context.Context, db *sql.DB, cutoff time.Time) bool {
 func runBotDebugCleanup(ctx context.Context, db *sql.DB) {
 	for ctx.Err() == nil {
 		now := time.Now()
-		next := botDebugExpiry(now)
-		if !cleanupBotDebug(ctx, db, botDebugDay(now)) {
-			retry := time.Now().Add(time.Minute)
-			if retry.Before(next) {
-				next = retry
-			}
+		delay := 5 * time.Minute
+		if !cleanupBotDebug(ctx, db, now) {
+			delay = time.Minute
 		}
-		timer := time.NewTimer(time.Until(next))
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
