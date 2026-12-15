@@ -63,7 +63,7 @@ function traceRenderMemory(container, facts) {
   if (!facts || typeof facts !== "object") return;
   const labels = {
     Service: "Услуги", Master: "Мастер", Level: "Уровень мастера",
-    GenderHint: "Пол (предположение)", OtherRecipient: "Запись не для себя",
+    GenderHint: "Пол", OtherRecipient: "Запись не для себя",
     Branch: "Филиал", Schedule: "Дата и время", Wishes: "Пожелания",
   };
   const doc = container.ownerDocument;
@@ -76,7 +76,7 @@ function traceRenderMemory(container, facts) {
     const name = doc.createElement("strong");
     name.textContent = label;
     item.append(name, " ", fact.Value);
-    if (field === "GenderHint") item.append(fact.Source?.startsWith("haircut:") ? " · по выбору стрижки" : " · по имени");
+    if (field === "GenderHint" && fact.Source?.startsWith("haircut:")) item.append(" · по выбору стрижки");
     list.append(item);
   }
   if (list.childElementCount) container.append(list);
