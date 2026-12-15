@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"net/http"
 	"strconv"
-	"strings"
 )
 
 type popularityBranch struct {
@@ -13,15 +12,12 @@ type popularityBranch struct {
 	CanRefresh                     bool
 }
 type popularityRow struct {
-	Branch, Title                                              string
-	ID, Bookings, Attended, Missed, Confirmed, Deleted, Online int64
-	Price                                                      string
+	Branch, Title string
+	Bookings      int64
 }
 type popularityPage struct {
 	Navigation panelPage
 	Days, Hour int
-	Branch     int64
-	Search     string
 	Branches   []popularityBranch
 	Rows       []popularityRow
 }
@@ -42,12 +38,11 @@ func showPopularity(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant,
 				panelError(w, "Не удалось поставить обновление в очередь", 500)
 				return
 			}
-			http.Redirect(w, r, "/popularity?branch="+strconv.FormatInt(branch, 10), 303)
+			http.Redirect(w, r, "/popularity", 303)
 			return
 		}
 		p := activeSpecBundle.baseServices.Popularity
-		page := popularityPage{Navigation: panelPage{Settings: true, Admin: true, Login: u.Login}, Days: p.Days, Hour: p.Hour, Search: strings.TrimSpace(r.URL.Query().Get("q"))}
-		page.Branch, _ = strconv.ParseInt(r.URL.Query().Get("branch"), 10, 64)
+		page := popularityPage{Navigation: panelPage{Settings: true, Admin: true, Login: u.Login}, Days: p.Days, Hour: p.Hour}
 		rows, err := db.QueryContext(ctx, `SELECT b.id,coalesce(nullif(s.branch_name,''),'Филиал '||b.id),
 CASE WHEN started_at IS NOT NULL AND retry_at>now() THEN 'Обновляется' WHEN retry_at IS NOT NULL THEN 'Ожидает повтора' WHEN requested_at IS NOT NULL THEN 'В очереди' WHEN through_day IS NULL THEN 'Ожидает загрузки' WHEN updated_at<now()-interval '72 hours' THEN 'Данные устарели' ELSE 'Готово' END,
 coalesce(to_char(through_day,'DD.MM.YYYY'),'—'),coalesce(to_char(updated_at AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI'),'—'),
@@ -70,9 +65,9 @@ FROM yclients_branches b LEFT JOIN service_popularity_sync s ON s.tenant_id=b.te
 			panelError(w, "Ошибка чтения филиалов", 500)
 			return
 		}
-		rows, err = db.QueryContext(ctx, `SELECT s.branch_name,p.title,p.service_id,p.bookings,p.attended,p.missed,p.confirmed,p.deleted,p.online,round(p.price_total,2)::text
+		rows, err = db.QueryContext(ctx, `SELECT s.branch_name,p.title,p.bookings
 FROM service_popularity p JOIN service_popularity_sync s USING(tenant_id,branch_id)
-WHERE p.tenant_id=$1 AND ($2::bigint=0 OR p.branch_id=$2) ORDER BY p.bookings DESC,p.title,s.branch_name`, t.ID, page.Branch)
+WHERE p.tenant_id=$1 ORDER BY p.bookings DESC,p.title,s.branch_name`, t.ID)
 		if err != nil {
 			panelError(w, "Ошибка статистики", 500)
 			return
@@ -80,13 +75,11 @@ WHERE p.tenant_id=$1 AND ($2::bigint=0 OR p.branch_id=$2) ORDER BY p.bookings DE
 		defer rows.Close()
 		for rows.Next() {
 			var v popularityRow
-			if rows.Scan(&v.Branch, &v.Title, &v.ID, &v.Bookings, &v.Attended, &v.Missed, &v.Confirmed, &v.Deleted, &v.Online, &v.Price) != nil {
+			if rows.Scan(&v.Branch, &v.Title, &v.Bookings) != nil {
 				panelError(w, "Ошибка чтения услуги", 500)
 				return
 			}
-			if strings.Contains(strings.ToLower(v.Title), strings.ToLower(page.Search)) {
-				page.Rows = append(page.Rows, v)
-			}
+			page.Rows = append(page.Rows, v)
 		}
 		if rows.Err() != nil {
 			panelError(w, "Ошибка чтения статистики", 500)

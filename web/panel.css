@@ -2,14 +2,12 @@
 .panel main.pop-main { max-height:calc(100dvh - 88px); overflow:auto; }
 .pop-report p { color:#576478; margin:8px 0 0; }
 .pop-report h2 { margin:32px 0 0; font-size:20px; }
-.pop-branches,.pop-filters { display:flex; flex-wrap:wrap; gap:16px; margin:20px 0; }
-.pop-filters input { flex:1 1 240px; min-width:0; }
+.pop-branches { display:flex; flex-wrap:wrap; gap:16px; margin:20px 0; }
 .pop-branches section { display:flex; flex-direction:column; flex:1 1 250px; padding:20px; background:white; border:1px solid #dfe4eb; border-radius:12px; }
 .pop-branches form { margin-top:auto; padding-top:20px; }
 .pop-branches form button { background:white; color:#234f91; }
-.pop-report :is(input,select,button) { padding:9px 14px; border:1px solid #cbd4df; border-radius:8px; background:white; font:inherit; }
-.pop-report button { background:#234f91; color:white; cursor:pointer; }
-.pop-grid { overflow:auto; max-height:62vh; }
+.pop-report button { padding:9px 14px; border:1px solid #cbd4df; border-radius:8px; }
+.pop-grid { overflow:auto; max-height:62vh; margin-top:20px; }
 .pop-grid table { background:white; border-spacing:0; width:100%; font-size:14px; font-variant-numeric:tabular-nums; }
 .pop-grid :is(th,td) { text-align:right; padding:10px; white-space:nowrap; border-bottom:1px solid #e8ebee; }
 .pop-grid :is(th,td):nth-child(-n+2) { white-space:normal; overflow-wrap:anywhere; text-align:left; }
@@ -116,6 +114,7 @@ nav .settings { margin-top: auto; }
 }
 
 .integration-settings { max-width: 640px; padding: 24px; }
+.standalone-nav { flex-direction: row; flex-wrap: wrap; margin: 0 0 16px; }
 .integration-form {
   display: grid;
   padding: 18px;
@@ -130,7 +129,7 @@ nav .settings { margin-top: auto; }
 .integration-form select { min-height: 38px; font: inherit; }
 .field-status { margin: 0 0 14px; color: #536175; font-size: 13px; }
 .integration-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.integration-actions button { padding: 8px 14px; }
+.integration-actions :is(a,button) { padding: 8px 14px; text-decoration: none; }
 .test-connection { color: inherit; background: #fff; border: 1px solid #c5ceda; border-radius: 6px; }
 .test-connection:hover { background: #eef1f7; }
 .connection-result { margin: 10px 0 0; }

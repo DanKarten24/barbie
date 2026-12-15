@@ -11,17 +11,8 @@
 {{template "panel-navigation" .Navigation}}
 <main class="pop-main" aria-label="Популярность услуг">
 <section class="pop-report">
-  <a href="/settings">← Настройки</a>
   <h1>Популярность услуг</h1>
   <p>Если под запрос клиента подходят несколько услуг, бот использует рейтинг филиала, чтобы выбрать наиболее популярную.</p>
-  <form class="pop-filters" action="/popularity">
-    <select name="branch" aria-label="Филиал">
-      <option value="0">Все филиалы</option>
-      {{range .Branches}}<option value="{{.ID}}" {{if eq $.Branch .ID}}selected{{end}}>{{.Name}}</option>{{end}}
-    </select>
-    <input name="q" aria-label="Название услуги" placeholder="Поиск по услуге" value="{{.Search}}">
-    <button>Показать</button>
-  </form>
   <div class="pop-grid">
     <table>
       <thead><tr><th>Услуга</th><th>Филиал</th><th aria-sort="descending">Записей</th></tr></thead>
@@ -29,7 +20,7 @@
         {{range .Rows}}
         <tr><td>{{.Title}}</td><td>{{.Branch}}</td><td><strong>{{.Bookings}}</strong></td></tr>
         {{else}}
-        <tr><td colspan="3">Нет данных для выбранных условий</td></tr>
+        <tr><td colspan="3">Данных о записях пока нет</td></tr>
         {{end}}
       </tbody>
     </table>

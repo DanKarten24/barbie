@@ -145,7 +145,12 @@ func TestPopularityPostgres(t *testing.T) {
 	}
 	for _, id := range []int64{1, 2} {
 		w := httptest.NewRecorder()
-		showPopularity(db)(w, httptest.NewRequest("GET", "/popularity", nil), tenant{ID: id}, account{})
+		showPopularity(db)(w, httptest.NewRequest("GET", "/popularity?branch=999&q=unused", nil), tenant{ID: id}, account{})
+		for _, removed := range []string{"pop-filters", "← Настройки", "<select", `name="q"`} {
+			if strings.Contains(w.Body.String(), removed) {
+				t.Fatalf("unexpected control %q", removed)
+			}
+		}
 		if !strings.Contains(w.Body.String(), "sidebar-menu") || strings.Count(w.Body.String(), "</th>") != 3 || !strings.Contains(w.Body.String(), "рейтинг филиала") {
 			t.Fatal("missing menu, heading or three-column table")
 		}
