@@ -345,7 +345,7 @@ var decisionCapabilities = map[string]decisionCapability{
 		fallback: "start_without_saved_parameters",
 	},
 	"flexible_before_search": {
-		facts: []string{"master_missing", "branch_missing", "service_missing", "date_missing"},
+		facts: []string{"master_missing", "named_master", "branch_missing", "service_missing", "date_missing"},
 		requiredByAction: map[string][]string{
 			"handoff":            {},
 			"master_unavailable": {"master_missing"},

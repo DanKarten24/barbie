@@ -374,6 +374,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	var in botModelInput
 	draft := botDraftInput{Message: modelText(message)}
 	var serviceQuestion string
+	var namedMasterConflict bool
 	var recoveryPrompt string
 	failureAction := func(reason string) string {
 		action := activeSpecBundle.failureActions[reason]
@@ -386,6 +387,21 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}
 	defer func() {
 		if state.Handoff != nil || turn.Reply != "" || turn.NoReply() || ctx.Err() != nil {
+			return
+		}
+		if state.RequestedMaster != "" && (namedMasterConflict || draft.Action == "no_slots" || draft.Action == "no_slots_in_range") {
+			key := "named_master_empty"
+			if namedMasterConflict {
+				key = "named_master_service"
+			}
+			turn.Reply = renderBotPrompt(key, "{master}", modelText(state.RequestedMaster))
+			if draft.DiscussPrice && state.Service.ID != 0 && !namedMasterConflict {
+				turn.Reply = catalogPriceText(state.Service) + "\n" + turn.Reply
+			}
+			addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = slotOfferSpecPath + " · " + key
+			if detailed {
+				traceLog.data(traceParameters(*state), turn.Reply)
+			}
 			return
 		}
 		if draft.Action == "no_slots" {
@@ -1799,6 +1815,14 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				}
 			}
 		case botTimingInstruction:
+			// Only the preference extraction stage may release an explicit choice.
+			// Re-resolve on this branch even if timing returned a different ID.
+			if branchChoice.AnyMaster {
+				choice.AnyMaster, choice.MasterID = true, 0
+			} else if name := input.State.RequestedMaster; name != "" {
+				choice.AnyMaster = false
+				choice.MasterID = uniqueMemoryMaster(memoryFact{Value: name}, branch, input.Masters).ID
+			}
 			fact := facts["Master"]
 			master := uniqueMemoryMaster(fact, branch, input.Masters)
 			if master.ID == 0 || choice.AnyMaster || branchChoice.AnyMaster ||
@@ -1819,6 +1843,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		flex := botFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: choice,
 			Previous: flexiblePrevious(previous, *state), Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: normalizeBooking, Fail: fail, Handoff: handoff, Decide: decide, CatalogSource: catalogSource}
 		flex.run(&turn, &draft)
+		namedMasterConflict = flex.namedMasterConflict
 		if turn.Reply != "" {
 			addEvent("conversation-ux", "ok", draft.Action, time.Now())
 			if detailed {
@@ -1877,6 +1902,18 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	ask := func(step, action string) {
 		state.Step, state.Pending = step, []string{step}
 		draft.Action = action
+	}
+	masterMissing := func() {
+		state.Master = BookingMaster{}
+		action := decide("flexible_before_search", map[string]bool{
+			"master_missing": true, "named_master": state.RequestedMaster != "", "service_missing": true,
+		})
+		if action == "handoff" {
+			handoff(state.Intent)
+			return
+		}
+		namedMasterConflict = action == "ask_service" && state.RequestedMaster != ""
+		ask(activeSpecBundle.bookingSteps[action], action)
 	}
 	resetOffer := state.clearOffer
 	if state.OfferID != "" && (now.Before(state.OfferAt) || now.Sub(state.OfferAt) > botOfferTTL()) {
@@ -1969,7 +2006,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if state.MasterLevel != "" && len(masters) == 0 {
 		resetOffer()
 		state.Master = BookingMaster{}
-		ask("master", "master_unavailable")
+		masterMissing()
 		return turn
 	}
 	in.Masters = masters
@@ -2012,9 +2049,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		state.RequestedMaster, state.MasterLevel = "", ""
 		d.MasterID = 0
 	}
-	if state.RequestedMaster != "" && d.MasterID == 0 && state.Master.ID == 0 {
+	if state.RequestedMaster != "" && d.MasterID == 0 {
 		resetOffer()
-		ask("master", "master_unavailable")
+		masterMissing()
 		return turn
 	}
 	switch decide("master_source", map[string]bool{"explicit_master": d.MasterID != 0, "any_master": d.AnyMaster}) {
@@ -2028,7 +2065,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		if index < 0 {
 			state.Master = BookingMaster{}
 			resetOffer()
-			ask("master", "master_unavailable")
+			masterMissing()
 			return turn
 		}
 		state.Master = masters[index]
@@ -2776,6 +2813,7 @@ type botBranchBooking struct {
 }
 
 type botFlexibleInput struct {
+	namedMasterConflict bool
 	nearby        *nearbySearch
 	Context       context.Context
 	Booking       BookingCatalog
@@ -2803,7 +2841,7 @@ type botFlexibleBranch struct {
 	Today   time.Time
 }
 
-func (f botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
+func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 	state := &turn.State
 	state.Branch, state.Service, state.Master = BookingBranch{}, BookingService{}, BookingMaster{}
 	state.BranchChoices, state.FlexibleBooking = nil, nil
@@ -2871,6 +2909,7 @@ func (f botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 	}
 	clearOffer := state.clearOffer
 	if action := f.Decide("flexible_before_search", map[string]bool{
+		"named_master": state.RequestedMaster != "",
 		"master_missing": len(candidates) == 0 && masterNotFound,
 		"branch_missing": len(candidates) == 0 && len(state.BranchChoices) == 0,
 		"service_missing": len(candidates) == 0,
@@ -2881,6 +2920,7 @@ func (f botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 			f.Handoff(state.Intent)
 			return
 		}
+		f.namedMasterConflict = action == "ask_service" && masterNotFound && state.RequestedMaster != ""
 		ask(activeSpecBundle.bookingSteps[action], action)
 		return
 	}
@@ -3043,7 +3083,7 @@ func (f botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 			return
 		}
 		ask(activeSpecBundle.bookingSteps[action], action)
-		if action == "no_slots_in_range" {
+		if action == "no_slots_in_range" && state.RequestedMaster == "" {
 			turn.Reply = botPrompt("flexible_empty_range")
 		}
 		return
@@ -3210,15 +3250,15 @@ func (f botFlexibleInput) resolveBranch(branch BookingBranch) (botFlexibleBranch
 	if err != nil {
 		return candidate, false, false
 	}
+	if in.State.RequestedMaster != "" && d.MasterID == 0 && !d.AnyMaster {
+		return candidate, true, true
+	}
 	var masterID int64
 	switch f.Decide("master_source", map[string]bool{"explicit_master": d.MasterID != 0, "any_master": d.AnyMaster}) {
 	case "use_explicit_master":
 		masterID = d.MasterID
 	case "validate_saved_master":
 		masterID = in.State.Master.ID
-	}
-	if masterID == 0 && in.State.RequestedMaster != "" && !d.AnyMaster {
-		return candidate, true, true
 	}
 	if masterID != 0 {
 		index = slices.IndexFunc(candidate.Masters, func(master BookingMaster) bool { return master.ID == masterID })

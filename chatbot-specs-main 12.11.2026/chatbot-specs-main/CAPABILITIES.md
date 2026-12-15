@@ -466,7 +466,7 @@
 
 ## flexible_before_search
 
-Доступные факты — `master_missing`, `branch_missing`, `service_missing`, `date_missing`.
+Доступные факты — `master_missing`, `named_master`, `branch_missing`, `service_missing`, `date_missing`.
 
 | Условное действие | Обязательны все | Нужен хотя бы один |
 |---|---|---|

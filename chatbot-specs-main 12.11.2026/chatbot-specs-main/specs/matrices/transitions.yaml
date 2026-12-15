@@ -259,6 +259,7 @@ spec:
     - {id: branch_snapshot_available, all: [branch_snapshot_available], action: use_branch_snapshot}
     - {id: fallback, action: start_without_saved_parameters}
     flexible_before_search:
+    - {id: named_master_service, all: [master_missing, named_master, service_missing], action: ask_service}
     - {id: master_missing, all: [master_missing], action: master_unavailable}
     - {id: branch_missing, all: [branch_missing], action: ask_branch}
     - {id: service_missing, all: [service_missing], action: ask_service}
