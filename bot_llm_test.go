@@ -184,6 +184,7 @@ func TestLLMSpecRequiresPromptsAndBounds(t *testing.T) {
 		value          any
 	}{
 		{"bot_prompts", "quality_check", " "},
+		{"bot_model_limits", "normalization_identical_repeats", 2},
 		{"bot_model_limits", "quality_concurrency", 0},
 		{"bot_model_limits", "quality_concurrency", 2.5},
 		{"bot_model_limits", "memory_batch_messages", 0},
@@ -843,5 +844,65 @@ func TestBotAlternativeScopeAndTransfer(t *testing.T) {
 	}
 	if _, _, err = m.Extract(ctx, botTimingInstruction, in); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBranchRepeatedField(t *testing.T) {
+	previous := activeSpecBundle
+	defer func() { activeSpecBundle = previous }()
+	for _, tc := range []struct {
+		name, duplicate string
+		limit, calls    int
+	}{
+		{"same flag", `"BranchUnclear":false`, 1, 1},
+		{"same text", `"Wishes":""`, 1, 1},
+		{"different", `"BranchUnclear":true`, 1, 2},
+		{"array", `"BranchIDs":[]`, 1, 2},
+		{"extra", `"BranchUnclear":false,"BadKey":false`, 1, 2},
+		{"multiple", `"BranchUnclear":false,"ClearWishes":false`, 1, 2},
+		{"disabled", `"BranchUnclear":false`, 0, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			activeSpecBundle = previous
+			if tc.limit == 0 {
+				sources := maps.Clone(previous.Sources)
+				setSpecTestValue(t, sources, "specs/core/orchestrator.yaml", 0, "bot_model_limits", "normalization_identical_repeats")
+				bundle, err := compileSpecBundle(specBundle{Sources: sources})
+				if err != nil {
+					t.Fatal(err)
+				}
+				activeSpecBundle = bundle
+			}
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				var req struct{ Messages []struct{ Content string } }
+				if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Messages) != 2 {
+					t.Error("bad request")
+					return
+				}
+				prompt := req.Messages[0].Content
+				_, shape, _ := strings.Cut(prompt, botPrompt("example_prefix")+" ")
+				if !strings.HasPrefix(shape, `{"After":`) || !strings.Contains(prompt, botPrompt("output_contract")+" {After (") {
+					t.Error("branch template and required fields disagree")
+				}
+				reply := fullContractReply(t, prompt, "{}")
+				if calls == 1 {
+					reply = strings.TrimSuffix(reply, "}") + "," + tc.duplicate + "}"
+				}
+				json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": reply}}}})
+			}))
+			defer server.Close()
+			turn := botTurn{}
+			ctx := context.WithValue(context.Background(), botTraceContextKey{}, &botTrace{turn: &turn, debug: true})
+			m := polzaModel{config: botModelConfig{Extraction: "test"}, client: server.Client(), endpoint: server.URL}
+			d, _, err := m.Extract(ctx, botBranchInstruction, botModelInput{})
+			if err != nil || d.BranchUnclear || calls != tc.calls || len(turn.Events) != tc.calls {
+				t.Fatalf("calls=%d err=%v events=%v", calls, err, turn.Events)
+			}
+			if tc.calls == 1 && (turn.Events[0].Result != "ok" || turn.Payloads[0].FormatIssue == "") {
+				t.Fatal("local repair missing from debug")
+			}
+		})
 	}
 }

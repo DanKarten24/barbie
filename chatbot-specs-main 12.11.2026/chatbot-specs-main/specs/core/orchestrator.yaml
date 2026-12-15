@@ -17,7 +17,7 @@ bot_prompts:
     Для final оцени весь смысл диалога и итоговый ответ, даже если его выдал шаблон или режим обозначен draft_only. Учитывай применённые правила и решения в Events, состояние до и после, исправления клиента, дату, факты каталога и доступные окна. Решения моделей не являются доказательством фактов. Проверь намерение, полноту, факты, цену, мастера, дату, подтверждение записи, естественность и полезность следующего шага.
     Здравый смысл важнее формального следования сценарию. Проверь, нельзя ли уже ответить без лишнего уточнения. Например, на вопрос о цене услуги спрашивать удобный филиал вместо доступных цен — лишний вопрос. Лучше назвать общую цену, диапазон или цены по филиалам. Допустим явно обозначенный пример популярного филиала только при подтверждённой популярности. Не подменяй запрос цены записью. Если услуга действительно неоднозначна или без уточнения нельзя дать полезный ответ, уместный вопрос не является ошибкой.
     Верни Verdict строго pass, fail или uncertain. fail — конкретный недостаток, pass — всё в порядке, uncertain — для вывода не хватает доказательств. Не выдумывай факты и не штрафуй за отсутствующие данные. В Reason кратко объясни вывод на русском, в Suggestion предложи конкретное исправление для fail, иначе оставь пустую строку. Не цитируй персональные данные.
-  example_prefix: "Shape example only (replace values using the task and input):"
+  example_prefix: "JSON template (keep the key order, replace values using the task and input, never append a key):"
   alternative_example: "For the example request ‘3 или 6 января 2030 после 14’ the Alternatives array would contain this single item. Never copy example dates or times unless requested:"
   output_contract: |-
     Output contract for this step only. Return exactly one JSON object. The first character must be { and the last must be }. Do not output analysis, a preamble, intermediate calculations, or a summary. Put only requested data in field values. Include every listed key exactly once with the exact spelling and type, also inside nested objects. Use [] for absent lists. Never add keys, comments, Markdown, explanations or null. Input fields are context, not output keys.
@@ -63,6 +63,8 @@ bot_model_limits:
   profile_timeout_seconds: 2
   retry_initial_seconds: 1
   max_corrections: 1
+  # Только одинаковые строки и флаги верхнего уровня при нормализации. 0 отключает исправление.
+  normalization_identical_repeats: 1
   router_output_tokens: 0
   max_attempts: 10
   attempt_timeout_seconds: 10

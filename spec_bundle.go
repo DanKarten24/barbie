@@ -75,6 +75,7 @@ type botModelLimits struct {
 	ProfileTimeoutSeconds int `yaml:"profile_timeout_seconds"`
 	RetryInitialSeconds int `yaml:"retry_initial_seconds"`
 	MaxCorrections int `yaml:"max_corrections"`
+	NormalizationIdenticalRepeats *int `yaml:"normalization_identical_repeats"`
 	RouterOutputTokens *int `yaml:"router_output_tokens"`
 	MaxAttempts int `yaml:"max_attempts"`
 	AttemptTimeoutSeconds int `yaml:"attempt_timeout_seconds"`
@@ -448,6 +449,9 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	}
 	if limits.RetryInitialSeconds < 1 || limits.RetryInitialSeconds > 120 {
 		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.retry_initial_seconds")
+	}
+	if n := limits.NormalizationIdenticalRepeats; n == nil || *n < 0 || *n > 1 {
+		return nil, errors.New(orchestratorPath + ": invalid bot_model_limits.normalization_identical_repeats")
 	}
 	if limits.MaxCorrections < 1 || limits.MaxCorrections > 10 {
 		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.max_corrections")

@@ -48,6 +48,8 @@ func contractNode(t reflect.Type, key string) *botContract {
 			c.children[f.Name] = child
 			example[f.Name] = child.example
 		}
+		// Match the key order used by encoding/json for the template and schema.
+		slices.Sort(c.fields)
 		c.example = example
 	case reflect.Slice:
 		c.kind = "array"
@@ -192,6 +194,12 @@ func modelReplyObject(content string) string {
 }
 
 func (c botContract) decode(content string, dest any) *botFormatIssue {
+	return c.decodeWithRepeat(content, dest, nil)
+}
+
+// Only the root decoder can opt into a single byte-identical scalar repeat.
+// Never pass the allowance into arrays or nested objects.
+func (c botContract) decodeWithRepeat(content string, dest any, repeated *string) *botFormatIssue {
 	content = strings.TrimSpace(content)
 	if !strings.HasPrefix(content, "{") {
 		if strings.Contains(content, "{") {
@@ -200,7 +208,7 @@ func (c botContract) decode(content string, dest any) *botFormatIssue {
 		return formatIssue("Ожидался объект JSON", botPrompt("fix_object"))
 	}
 	result := reflect.New(reflect.TypeOf(dest).Elem()).Elem()
-	if issue := c.decodeObject(json.NewDecoder(strings.NewReader(content)), result, ""); issue != nil {
+	if issue := c.decodeObject(json.NewDecoder(strings.NewReader(content)), result, "", repeated); issue != nil {
 		return issue
 	}
 	reflect.ValueOf(dest).Elem().Set(result)
@@ -217,7 +225,7 @@ func (c botContract) decodeValue(raw json.RawMessage, v reflect.Value, path stri
 		if raw[0] != '{' {
 			return wrongType
 		}
-		return c.decodeObject(json.NewDecoder(bytes.NewReader(raw)), v, path+".")
+		return c.decodeObject(json.NewDecoder(bytes.NewReader(raw)), v, path+".", nil)
 	case "array":
 		if raw[0] != '[' {
 			return wrongType
@@ -256,13 +264,13 @@ func (c botContract) decodeValue(raw json.RawMessage, v reflect.Value, path stri
 	return nil
 }
 
-func (c botContract) decodeObject(dec *json.Decoder, result reflect.Value, prefix string) *botFormatIssue {
+func (c botContract) decodeObject(dec *json.Decoder, result reflect.Value, prefix string, repeated *string) *botFormatIssue {
 	_, err := dec.Token()
 	invalid := formatIssue("Некорректный или оборванный JSON", botPrompt("fix_syntax"))
 	if err != nil {
 		return invalid
 	}
-	seen := map[string]bool{}
+	seen := map[string]json.RawMessage{}
 	var extra []string
 	var hidden int
 
@@ -272,18 +280,22 @@ func (c botContract) decodeObject(dec *json.Decoder, result reflect.Value, prefi
 		if err != nil || !ok {
 			return invalid
 		}
-		if seen[key] {
-			if _, known := c.children[key]; known {
-				return formatIssue("Повторяется поле "+prefix+key, renderBotPrompt("fix_repeat", "{field}", prefix+key))
-			}
-			return formatIssue("Повторяется постороннее поле", botPrompt("fix_duplicate"))
-		}
-		seen[key] = true
 		var raw json.RawMessage
 		if dec.Decode(&raw) != nil {
 			return invalid
 		}
 		child, expected := c.children[key]
+		if previous, exists := seen[key]; exists {
+			if expected {
+				if repeated != nil && *repeated == "" && (child.kind == "boolean" || child.kind == "string") && bytes.Equal(previous, raw) {
+					*repeated = key
+					continue
+				}
+				return formatIssue("Повторяется поле "+prefix+key, renderBotPrompt("fix_repeat", "{field}", prefix+key))
+			}
+			return formatIssue("Повторяется постороннее поле", botPrompt("fix_duplicate"))
+		}
+		seen[key] = raw
 		if !expected {
 			if knownOutputKey(key) {
 				extra = append(extra, prefix+key)
@@ -316,7 +328,7 @@ func (c botContract) decodeObject(dec *json.Decoder, result reflect.Value, prefi
 	}
 	var missing []string
 	for _, key := range c.fields {
-		if !seen[key] {
+		if seen[key] == nil {
 			missing = append(missing, prefix+key)
 		}
 	}

@@ -541,7 +541,7 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 	started := time.Now()
 	trace, _ := ctx.Value(botTraceContextKey{}).(*botTrace)
 	event := botEvent{Attempt: number, Component: component, Model: model, Reason: "Polza.ai · chat/completions"}
-	var requestText, responseText string
+	var requestText, responseText, repeated string
 	var providerBody bytes.Buffer
 	if trace != nil {
 		defer func() {
@@ -564,6 +564,9 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 				p := trace.payload(len(trace.turn.Events) - 1)
 				p.ExpectedFields = strings.Join(contract.fields, ", ")
 				p.SchemaMode = mode.label()
+				if event.Detail != "" && repeated != "" && err == nil {
+					p.FormatIssue = event.Detail
+				}
 				if *issue != nil {
 					p.FormatIssue = (*issue).reason
 					p.UnexpectedFields = strings.Join((*issue).extra, ", ")
@@ -680,10 +683,19 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 	}
 	content := reply.Choices[0].Message.Content
 	object := modelReplyObject(content)
-	if *issue = contract.decode(object, dest); *issue != nil {
+	var allowance *string
+	if component == "Нормализация" && *limits.NormalizationIdenticalRepeats == 1 {
+		allowance = &repeated
+	}
+	if *issue = contract.decodeWithRepeat(object, dest, allowance); *issue != nil {
 		return usage, errStructuredModelReply
 	}
-	if object != content {
+	if repeated != "" {
+		event.Detail = "Одинаковый повтор поля " + repeated + " удалён без повторного вызова"
+		if m.db != nil && trace != nil {
+			writeTraceAlert(m.db, m.tenantID, component, event.Detail, caller(0), trace.turn.TraceID)
+		}
+	} else if object != content {
 		event.Detail = "Пропущено пояснение или разметка вокруг JSON"
 	}
 	return usage, nil
