@@ -68,7 +68,7 @@
         {{$step := .Outcome}}
         <li data-trace-item data-index="{{$step.Index}}" data-step="{{$step.StepID}}" data-parent="{{$step.ParentStepID}}" {{if $step.Technical}}data-technical hidden{{end}}>
           <button type="button" class="trace-step" data-trace-select="{{$step.Index}}">
-            <span class="trace-step-meta"><span>{{$step.ActorLabel}}</span>
+            <span class="trace-step-meta">{{if ne $step.Component "conversation-memory"}}<span>{{$step.ActorLabel}}</span>{{end}}
               {{if $step.DurationMS}}<span>{{$step.DurationMS}} мс</span>{{end}}
             </span>
             <strong>{{$step.OperationLabel}}</strong>
@@ -84,13 +84,13 @@
         {{$step := .Outcome}}
         <section class="trace-pane" data-trace-pane="{{$step.Index}}" hidden>
           <div class="trace-pane-heading">
-            <p class="trace-subtitle">{{$step.ActorLabel}}</p>
+            {{if ne $step.Component "conversation-memory"}}<p class="trace-subtitle">{{$step.ActorLabel}}</p>{{end}}
             <h3>{{$step.OperationLabel}}</h3>
             {{if $step.Why}}<p><strong>Зачем</strong> {{$step.Why}}</p>{{end}}
             {{if ne $step.TraceResult "ok"}}
               <p><strong>Результат</strong> {{$step.TraceResult}}</p>
             {{end}}
-            {{if $step.Detail}}<p>{{$step.Detail}}</p>{{end}}
+            {{if and $step.Detail (or (ne $step.Component "conversation-memory") (eq $step.Result "error"))}}<p>{{$step.Detail}}</p>{{end}}
           </div>
           <div class="trace-links" data-trace-links hidden></div>
           {{range .Entries}}

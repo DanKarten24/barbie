@@ -210,7 +210,7 @@ function traceRenderPayload(group, payload, copyValues) {
     if (field === "Output") {
       const memory = traceJSON(text)?.ConversationMemory;
       if (memory) {
-        block.querySelector("h4").textContent = "Память диалога";
+        block.querySelector("h4").remove();
         output.hidden = true;
         traceRenderMemory(block, memory);
       }
