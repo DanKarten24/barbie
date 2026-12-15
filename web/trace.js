@@ -231,6 +231,8 @@ function traceRenderPayload(group, payload, copyValues) {
 function prepareBarbieTrace(root) {
   if (!root || root.dataset.ready) return;
   root.dataset.ready = "1";
+  const judge = root.querySelector("[data-judge]");
+  if (judge) loadJudge(judge);
   const document = root.ownerDocument;
   const panes = new Map([...root.querySelectorAll("[data-trace-pane]")].map(pane => [pane.dataset.tracePane, pane]));
   const rows = [...root.querySelectorAll("[data-trace-item]")].map(element => {
@@ -392,4 +394,29 @@ for (const button of document.querySelectorAll("[data-journal]")) {
     prepareBarbieTrace(dialog.querySelector("[data-trace]"));
     dialog.showModal();
   });
+}
+
+async function loadJudge(box) {
+  const doc = box.ownerDocument;
+  const line = text => {
+    const p = doc.createElement("p");
+    p.textContent = text;
+    box.append(p);
+  };
+  for (let i = 0; i < 50 && box.isConnected; i++) {
+    try {
+      const response = await fetch("/bot/judge?trace=" + encodeURIComponent(box.dataset.judge), {cache: "no-store"});
+      if (!response.ok) throw new Error();
+      const items = await response.json();
+      box.replaceChildren();
+      for (const item of items) line(item.Stage + " · " + item.Verdict + (item.Detail ? " — " + item.Detail : ""));
+      if (items.length >= Number(box.dataset.count)) return;
+      line("Ожидаем результат проверки…");
+    } catch {
+      line("Результат недоступен. Обновите страницу.");
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 3000));
+  }
+  line("Проверка ещё не завершена или прервана. Обновите страницу.");
 }

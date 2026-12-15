@@ -332,6 +332,7 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 		return result, err
 	}
 	// Use the full, cursor-bounded history even on a memory cache hit.
+	if j := currentJudge(ctx); j != nil { j.history(lines) }
 	result.historyLoaded = true
 	result.greetingAt = firstReplyTime(lines, turn.CreatedAt, r.replay)
 	name := memoryClientName(r.clientName)

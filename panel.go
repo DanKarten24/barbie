@@ -102,6 +102,8 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	mux.Handle("POST /booking-check", bookingCheck)
 	diagnostics := requireAccount(db, domain, true, true, showDiagnostics(db))
 	mux.Handle("GET /diagnostics", diagnostics)
+	mux.Handle("GET /quality", requireAccount(db, domain, true, true, showQuality(db)))
+	mux.Handle("GET /bot/judge", requireAccount(db, domain, false, true, showJudge(db)))
 	mux.Handle("POST /diagnostics", diagnostics)
 	mux.Handle("GET /logs", requireAccount(db, domain, true, true, showAlerts(db)))
 	mux.Handle("GET /alerts/unread", requireAccount(db, domain, false, true, alertStatus(db)))

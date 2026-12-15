@@ -170,7 +170,9 @@ func showBot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, 
 			traceCtx = context.WithValue(traceCtx, diagnosticsContextKey{}, detailed)
 			traceCtx = context.WithValue(traceCtx, botPhoneContextKey{}, singleBotPhone(message))
 			traceCtx = withConversationMemory(traceCtx, memoryRequest{db: db, tenant: current.ID, login: user.Login, botID: id, version: version, last: requestID, message: message})
+			traceCtx, judge := startJudge(traceCtx, model, state)
 			turn := botRun(traceCtx, booking, model, state, message, requestID, time.Now(), debug)
+			judge.finish(&turn)
 			defer storeBotDebugTrace(ctx, db, debug, current.ID, "test_panel", user.Login, id, 0, turn)
 			if ctx.Err() != nil {
 				logInterruptedTurn(db, current.ID, turn, ctx.Err())
@@ -191,6 +193,7 @@ func showBot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, 
 				panelError(w, "Не удалось сохранить тестовый диалог", 503)
 				return
 			}
+			if err == nil { judge.run(turn, debug) }
 			http.Redirect(w, r, "/bot?id="+id, http.StatusSeeOther)
 			return
 		}

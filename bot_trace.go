@@ -575,6 +575,7 @@ func (t *botTrace) catalogBranches(branches []BookingBranch) {
 }
 
 func traceCatalog(ctx context.Context, branch int64, services []BookingService) {
+	if j := currentJudge(ctx); j != nil { j.catalog(branch, services) }
 	if t, _ := ctx.Value(botTraceContextKey{}).(*botTrace); t != nil && t.debug {
 		t.data(map[string]int64{"ID филиала": branch}, map[string]any{"Количество": len(services), "Услуги": services})
 	}
@@ -587,6 +588,7 @@ func traceMasters(ctx context.Context, branch, service int64, level string, all,
 }
 
 func traceSlots(ctx context.Context, branch, service, master int64, date string, s botState, all, filtered []BookingSlot, rejected map[string]int) {
+	if j := currentJudge(ctx); j != nil { j.slots(branch, service, master, date, filtered) }
 	if t, _ := ctx.Value(botTraceContextKey{}).(*botTrace); t != nil && t.debug {
 		t.data(map[string]any{"ID филиала": branch, "ID услуги": service, "ID мастера": master, "Дата": date, "После": s.After, "Строго позже": s.AfterExclusive, "Желаемое время": s.PreferredTime}, map[string]any{"Получено": len(all), "Отсеяно": len(all) - len(filtered), "Причины": rejected, "Осталось": len(filtered), "Результат": filtered})
 	}

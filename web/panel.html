@@ -143,7 +143,15 @@
         <div class="model-field"><input id="llm-ux" name="ux" value="{{.LLM.UX}}" maxlength="160" spellcheck="false">
           {{with .LLM.UX}}{{if not $.ModelCatalog}}<span aria-label="Каталог недоступен" title="Каталог Polza.ai недоступен">—</span>{{else if index $.ModelCatalog .}}<span class="model-found" aria-label="Модель найдена" title="Модель найдена в каталоге Polza.ai">✓</span>{{else}}<span class="model-missing" aria-label="Модель не найдена" title="Модель не найдена в каталоге Polza.ai">✕</span>{{end}}{{end}}
         </div>
-        <div class="integration-actions"><button class="submit" type="submit">Сохранить</button></div>
+        <h2>Судья</h2>
+        <label for="llm-judge">ID модели Polza.ai</label>
+        <input id="llm-judge" name="judge" value="{{.LLM.Judge}}" maxlength="160" spellcheck="false">
+        <p>Проверки идут в фоне и не меняют ответ. Каждый отмеченный вызов оплачивается отдельно. Снимите все флажки, чтобы отключить судью.</p>
+        <div class="judge-stages">{{range .LLM.Checks}}
+          <label><input type="checkbox" name="judge_{{.ID}}" {{if .Enabled}}checked{{end}}> {{.Label}}</label>
+        {{end}}</div>
+        <div class="integration-actions"><button class="submit" type="submit">Сохранить</button>
+          <a class="test-connection" href="/quality">Статистика качества</a></div>
       </form>
     </section>
     {{else}}

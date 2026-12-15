@@ -217,6 +217,7 @@ type botEvent struct {
 }
 
 type botTurn struct {
+	JudgeCount int `json:",omitempty"`
 	TraceID     string
 	Message     string
 	Reply       string
@@ -1307,6 +1308,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			ids = []int64{match.ServiceID}
 		}
 		lines, missingPrice, missingDuration := catalog.lines(ids, info)
+		if j := currentJudge(ctx); j != nil { j.Prices = lines }
 		switch decide("consultation_facts", map[string]bool{
 			"service_unresolved": len(ids) == 0,
 			"price_requested": info.PriceRequested,

@@ -1,0 +1,127 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestJudgeScope(t *testing.T) {
+	m := polzaModel{config: botModelConfig{Judge: "test", JudgeStages: ",final,extract,"}}
+	ctx, j := startJudge(context.Background(), m, botState{})
+	if currentJudge(ctx) != j || j == nil {
+		t.Fatal("missing judge")
+	}
+	result := map[string]string{"value": "original"}
+	j.capture("Нормализация", "rules", "input", result)
+	result["value"] = "edited"
+	j.capture("Router", "rules", "input", result)
+	j.capture("Judge", "", "", result)
+	turn := botTurn{Reply: "Цена во всех филиалах"}
+	j.finish(&turn)
+	if turn.JudgeCount != 2 || j.jobs[0].Stage != "extract" || !strings.Contains(string(j.jobs[0].Output), "original") || j.jobs[1].Stage != "final" {
+		t.Fatal(j.jobs)
+	}
+	for _, job := range j.jobs {
+		b, err := json.Marshal(j.input(turn, job))
+		if err != nil || (job.Stage == "final") != bytes.Contains(b, []byte(turn.Reply)) {
+			t.Fatal(string(b), err)
+		}
+	}
+	_, off := startJudge(ctx, polzaModel{}, botState{})
+	off.finish(&turn)
+	if off != nil {
+		t.Fatal("unexpected checks")
+	}
+}
+func TestJudgeVerdict(t *testing.T) {
+	for _, v := range []judgeVerdict{{"fail", "reason", ""}, {"unknown", "reason", ""}, {"pass", "", ""}} {
+		if v.valid() {
+			t.Fatal(v)
+		}
+	}
+	if !(judgeVerdict{"fail", "Лишний вопрос", "Перечислить цены"}).valid() {
+		t.Fatal("valid verdict")
+	}
+}
+func TestJudgeTemplate(t *testing.T) {
+	var buf bytes.Buffer
+	err := panelTemplates.ExecuteTemplate(&buf, "panel.html", panelPage{Admin: true, Settings: true, LLM: botModelConfig{JudgeStages: ",final,"}})
+	if err != nil || !strings.Contains(buf.String(), "judge_final") {
+		t.Fatal(err, "missing settings")
+	}
+}
+
+func TestJudgePostgres(t *testing.T) {
+	if os.Getenv("BARBIE_TEST_JUDGE_DB") != "1" {
+		t.Skip("requires disposable judge_test")
+	}
+	db, err := sql.Open("pgx", "postgres://postgres@127.0.0.1:5432/judge_test?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err = migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO tenants(slug,name) VALUES ('first','First'),('other','Other'); INSERT INTO tenant_debug_settings(tenant_id,enabled,changed_by) VALUES(1,true,'test'),(2,false,'test')"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{1, 2} {
+		m := polzaModel{tenantID: id, db: db, config: botModelConfig{Judge: "test", JudgeStages: ",final,"}, endpoint: "https://example.invalid", client: &http.Client{Transport: attemptTransport(func(r *http.Request) (*http.Response, error) {
+			if r.Method == "GET" {
+				return &http.Response{StatusCode: 404, Body: http.NoBody}, nil
+			}
+			v := judgeVerdict{"fail", "Лишний вопрос", "Перечислить цены"}
+			if id == 2 {
+				v.Verdict = "invalid"
+			}
+			b, _ := json.Marshal(v)
+			data, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": string(b)}}}})
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data))}, nil
+		})}}
+		_, j := startJudge(ctx, m, botState{})
+		turn := botTurn{TraceID: botID(), Message: "Сколько стоит маникюр?", Reply: "В каком филиале?", CreatedAt: time.Now()}
+		j.finish(&turn)
+		if err := insertBotDebugTrace(ctx, db, id, "test_panel", "test", botID(), 0, turn); err != nil {
+			t.Fatal(err)
+		}
+		j.run(turn, id == 1)
+		var verdict string
+		for i := 0; i < 100; i++ {
+			err = db.QueryRow("SELECT verdict FROM judge_results WHERE tenant_id=$1 AND trace_id=$2", id, turn.TraceID).Scan(&verdict)
+			if err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if err != nil || verdict != map[int64]string{1: "fail", 2: "error"}[id] {
+			t.Fatal(err, verdict)
+		}
+		for _, owner := range []int64{1, 2} {
+			w := httptest.NewRecorder()
+			showJudge(db)(w, httptest.NewRequest("GET", "/bot/judge?trace="+turn.TraceID, nil), tenant{ID: owner}, account{Login: "test"})
+			if w.Code != 200 || strings.Contains(w.Body.String(), "Лишний вопрос") != (owner == 1 && id == 1) {
+				t.Fatal(w.Code, w.Body.String())
+			}
+		}
+	}
+	var n int
+	if err = db.QueryRow("SELECT count(*) FROM app_alerts WHERE tenant_id=2 AND component='Judge'").Scan(&n); err != nil || n != 1 {
+		t.Fatal(err, n)
+	}
+	w := httptest.NewRecorder()
+	showQuality(db)(w, httptest.NewRequest("GET", "/quality", nil), tenant{ID: 1}, account{Login: "test"})
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Финальный ответ</td><td>1</td>") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}

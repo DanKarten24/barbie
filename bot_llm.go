@@ -30,6 +30,8 @@ type botModelConfig struct {
 	Orchestrator  string
 	UX            string
 	KeyConfigured bool
+	Judge string
+	JudgeStages string
 }
 
 var errBotModelNotConfigured = errors.New("LLM model or key is not configured")
@@ -39,9 +41,9 @@ var modelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$`)
 func (s credentialStore) modelConfig(ctx context.Context, tenantID int64) (botModelConfig, error) {
 	config := botModelConfig{Provider: "polza"}
 	err := s.db.QueryRowContext(ctx, `
-		SELECT provider,router_model,extraction_model,orchestrator_model,ux_model
+		SELECT provider,router_model,extraction_model,orchestrator_model,ux_model,judge_model,judge_stages
 		FROM tenant_llm_settings WHERE tenant_id=$1
-	`, tenantID).Scan(&config.Provider, &config.Router, &config.Extraction, &config.Orchestrator, &config.UX)
+	`, tenantID).Scan(&config.Provider, &config.Router, &config.Extraction, &config.Orchestrator, &config.UX, &config.Judge, &config.JudgeStages)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
@@ -60,6 +62,7 @@ func (s credentialStore) saveLLMSettings(w http.ResponseWriter, r *http.Request,
 	config := botModelConfig{
 		Provider: r.PostForm.Get("provider"), Router: strings.TrimSpace(r.PostForm.Get("router")),
 		Extraction: strings.TrimSpace(r.PostForm.Get("extraction")), Orchestrator: strings.TrimSpace(r.PostForm.Get("orchestrator")),
+		Judge: strings.TrimSpace(r.PostForm.Get("judge")),
 		UX: strings.TrimSpace(r.PostForm.Get("ux")),
 	}
 	if config.Provider != "polza" {
@@ -91,7 +94,20 @@ func (s credentialStore) saveLLMSettings(w http.ResponseWriter, r *http.Request,
 		http.Redirect(w, r, "/settings?saved=1#llm", http.StatusSeeOther)
 		return
 	}
-	for _, value := range []string{config.Router, config.Extraction, config.Orchestrator, config.UX} {
+	var enabledStages []string
+	for _, stage := range judgeStages {
+		if r.PostForm.Has("judge_"+stage.ID) {
+			enabledStages = append(enabledStages, stage.ID)
+		}
+	}
+	if len(enabledStages) > 0 {
+		config.JudgeStages = "," + strings.Join(enabledStages, ",") + ","
+	}
+	if config.JudgeStages != "" && config.Judge == "" {
+		invalid("Укажите модель судьи или снимите флажки проверок.")
+		return
+	}
+	for _, value := range []string{config.Router, config.Extraction, config.Orchestrator, config.UX, config.Judge} {
 		if value != "" && !modelID.MatchString(value) {
 			invalid("Проверьте ID моделей.")
 			return
@@ -114,11 +130,12 @@ func (s credentialStore) saveLLMSettings(w http.ResponseWriter, r *http.Request,
 	}
 	if err == nil {
 		_, err = tx.ExecContext(ctx, `
-			INSERT INTO tenant_llm_settings(tenant_id,provider,router_model,extraction_model,orchestrator_model,ux_model)
-			VALUES ($1,$2,$3,$4,$5,$6)
+			INSERT INTO tenant_llm_settings(tenant_id,provider,router_model,extraction_model,orchestrator_model,ux_model,judge_model,judge_stages)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
 			ON CONFLICT (tenant_id) DO UPDATE SET provider=EXCLUDED.provider,router_model=EXCLUDED.router_model,
-				extraction_model=EXCLUDED.extraction_model,orchestrator_model=EXCLUDED.orchestrator_model,ux_model=EXCLUDED.ux_model
-		`, current.ID, config.Provider, config.Router, config.Extraction, config.Orchestrator, config.UX)
+				extraction_model=EXCLUDED.extraction_model,orchestrator_model=EXCLUDED.orchestrator_model,ux_model=EXCLUDED.ux_model,
+				judge_model=EXCLUDED.judge_model,judge_stages=EXCLUDED.judge_stages
+		`, current.ID, config.Provider, config.Router, config.Extraction, config.Orchestrator, config.UX, config.Judge, config.JudgeStages)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -474,6 +491,13 @@ func (m polzaModel) complete(ctx context.Context, component, model, instruction 
 			Task             any
 		}{prior, input}
 	}
+	if j := currentJudge(ctx); j != nil {
+		defer func() {
+			if err == nil {
+				j.capture(component, instruction, input, dest)
+			}
+		}()
+	}
 	corrected := false
 	contract := makeBotContract(dest)
 	mode := polzaSchemaMode{note: "профиль модели не задан"}
@@ -567,6 +591,8 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 	limits := activeSpecBundle.modelLimits
 	switch component {
 	case "Router":
+	case "Judge":
+		request["max_tokens"] = 1024
 	case "Conversation UX":
 		request["max_tokens"] = limits.DraftOutputTokens
 	case "Нормализация", "Память диалога":

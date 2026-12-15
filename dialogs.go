@@ -504,6 +504,10 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		state = previous
 		ctx = context.WithValue(ctx, botCancelPhoneContextKey{}, phone)
 	}
+	var judge *judgeSession
+	if through == 0 {
+		ctx, judge = startJudge(ctx, model, state)
+	}
 	page.Turn = botRun(ctx, credentials.booking(current.ID), model, state, modelText(last.Text), trace, time.Now(), page.Debug && user.Role == "admin")
 	if page.Turn.State.Intent == "intent_booking_create" && page.Turn.State.Handoff == nil && !page.Turn.DraftFailed && !page.Turn.NoReply() {
 		if state.Intent == "intent_booking_create" {
@@ -521,6 +525,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		page.Turn.State.CancelQuestionSource = last.Local
 		page.Turn.State.CancelQuestionHash = previewReplyHash(page.Turn.Reply)
 	}
+	judge.finish(&page.Turn)
 	source := "dialog_preview"
 	if through != 0 {
 		source = "dialog_replay"
@@ -554,6 +559,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		page.Error = "Не удалось сохранить пример в истории. Откройте диалог повторно."
 		return
 	}
+	judge.run(page.Turn, page.Debug && user.Role == "admin")
 	if page.Turn.DraftFailed {
 		page.Error = "Модель не сформировала подходящий черновик."
 	}

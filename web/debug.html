@@ -9,6 +9,11 @@
       {{else}}<p>{{.Turn.Reply}}</p>{{end}}
     </section>
   </div>
+  {{if .Turn.JudgeCount}}
+  <section class="trace-finding"><h3>Судья</h3>
+    <div data-judge="{{.Turn.TraceID}}" data-count="{{.Turn.JudgeCount}}">Проверка выполняется…</div>
+  </section>
+  {{end}}
   {{$rows := .Turn.DebugRows}}
   {{range .Turn.DebugFindings $rows}}
   <section class="trace-finding"{{if .Recovered}} data-recovered{{end}}>
