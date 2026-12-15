@@ -284,7 +284,7 @@ func (c consultationCatalog) lines(ids []int64, info botConsultation) (lines []s
 					missingDuration = true
 					continue
 				}
-				parts = append(parts, fmt.Sprintf("%d мин.", (s.DurationSeconds+59)/60))
+				parts = append(parts, renderBotPrompt("duration_minutes", "{minutes}", fmt.Sprint((s.DurationSeconds+59)/60)))
 			}
 			value := strings.Join(parts, " — ")
 			if _, ok := locations[value]; !ok {
@@ -304,9 +304,9 @@ func (c consultationCatalog) lines(ids []int64, info botConsultation) (lines []s
 					}
 				}
 			}
-			line := name + " — " + value
+			line := renderBotPrompt("service_details", "{service}", name, "{details}", value)
 			if len(labels) > 0 {
-				line = strings.Join(labels, ", ") + " — " + line
+				line = renderBotPrompt("branch_details", "{branches}", strings.Join(labels, ", "), "{details}", line)
 			}
 			lines = append(lines, line)
 		}

@@ -6,12 +6,15 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func init() {
@@ -39,6 +42,159 @@ func init() {
 	activeSpecBundle, err = compileSpecBundle(specBundle{Sources: sources, SHA256: "test-spec-bundle"})
 	if err != nil {
 		panic(err)
+	}
+}
+
+func setSpecTestValue(t *testing.T, sources map[string]string, path string, value any, keys ...string) {
+	t.Helper()
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(sources[path]), &doc); err != nil {
+		t.Fatal(err)
+	}
+	node := doc.Content[0]
+	for _, k := range keys {
+		var child *yaml.Node
+		for i := 0; i < len(node.Content); i += 2 {
+			if node.Content[i].Value == k {
+				child = node.Content[i+1]
+				break
+			}
+		}
+		if child == nil {
+			t.Fatal("missing test key", k)
+		}
+		node = child
+	}
+	if err := node.Encode(value); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := yaml.Marshal(&doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources[path] = string(raw)
+}
+
+func TestEditableDialogPolicy(t *testing.T) {
+	previous := activeSpecBundle
+	defer func() { activeSpecBundle = previous }()
+	sources := maps.Clone(previous.Sources)
+	setSpecTestValue(t, sources, routerSpecPath, false, "bot_dialog_policy", "automatic_visit_branch")
+	setSpecTestValue(t, sources, routerSpecPath, true, "bot_dialog_policy", "nearest_for_open_availability")
+	setSpecTestValue(t, sources, routerSpecPath, []string{"ведущий"}, "bot_language", "master_titles")
+	setSpecTestValue(t, sources, routerSpecPath, "вакансии", "bot_language", "patterns", "open_availability")
+	setSpecTestValue(t, sources, routerSpecPath, []map[string]any{{"rule": "price_only", "from": []string{"unknown"}}}, "bot_language", "route_corrections")
+	setSpecTestValue(t, sources, uxSpecPath, "{amount} руб.", "bot_prompts", "price_exact")
+	bundle, err := compileSpecBundle(specBundle{Sources: sources})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeSpecBundle = bundle
+	amount := 1200.0
+	if *bundle.dialogPolicy.VisitBranch || !staffNameMatches("Анна", "Анна Белова ведущий") ||
+		catalogPriceText(BookingService{PriceMin: &amount, PriceMax: &amount}) != "1200 руб." {
+		t.Fatal("dialog policy or wording ignored")
+	}
+	var d botDecision
+	normalizeAvailability(botModelInput{Message: "вакансии"}, &d)
+	if !d.Nearest {
+		t.Fatal("custom availability rule ignored")
+	}
+	d = botDecision{Intent: "intent_booking_create", PriceOnly: true}
+	if bundle.language.correctRoute(&d, botState{}, "цена") != "" {
+		t.Fatal("rule applied outside its scope")
+	}
+	d.Intent = "unknown"
+	if bundle.language.correctRoute(&d, botState{}, "цена") != "price_only" || d.Intent != "intent_consultation" {
+		t.Fatal("price rule ignored")
+	}
+}
+
+func TestDialogPolicyRejectsInvalidRules(t *testing.T) {
+	for _, tc := range []struct {
+		path, key string
+		value     any
+	}{
+		{"bot_language.patterns", "assigned_master", "("},
+		{"bot_language", "route_corrections", []map[string]any{{"rule": "invalid_action", "from": []string{"unknown"}}}},
+		{"bot_language", "max_participants", 0},
+		{"bot_dialog_policy", "automatic_visit_branch", nil},
+	} {
+		sources := maps.Clone(activeSpecBundle.Sources)
+		setSpecTestValue(t, sources, routerSpecPath, tc.value, append(strings.Split(tc.path, "."), tc.key)...)
+		if _, err := compileSpecBundle(specBundle{Sources: sources}); err == nil || !strings.Contains(err.Error(), tc.key) {
+			t.Fatalf("%s: %v", tc.key, err)
+		}
+	}
+}
+
+func TestMissingComponentModelDoesNotUseRouter(t *testing.T) {
+	m := polzaModel{config: botModelConfig{Router: "test/router"}}
+	if _, _, err := m.Draft(context.Background(), botDraftInput{}); err != errBotModelNotConfigured {
+		t.Fatalf("missing UX model: %v", err)
+	}
+	if _, _, err := m.Extract(context.Background(), botBranchInstruction, botModelInput{}); err != errBotModelNotConfigured {
+		t.Fatalf("missing extraction model: %v", err)
+	}
+}
+
+func TestQualitySpecControlsRequest(t *testing.T) {
+	previous := activeSpecBundle
+	defer func() { activeSpecBundle = previous }()
+	const path = "specs/core/orchestrator.yaml"
+	sources := maps.Clone(previous.Sources)
+	setSpecTestValue(t, sources, path, "TEST_RULE", "bot_prompts", "quality_check")
+	setSpecTestValue(t, sources, path, 777, "bot_model_limits", "quality_output_tokens")
+	setSpecTestValue(t, sources, path, 2, "bot_model_limits", "quality_history_messages")
+	setSpecTestValue(t, sources, path, 3, "bot_model_limits", "quality_concurrency")
+	sources["extra.yaml"] = "id: extra\nbot_prompt_bindings: {stages: [quality_check], order: 1, rules: [BOUND_RULE]}"
+	bundle, err := compileSpecBundle(specBundle{Sources: sources})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeSpecBundle = bundle
+	j := &judgeSession{}
+	j.history([]memoryLine{{Text: "old"}, {Text: "recent"}, {Text: "now"}})
+	if !j.HistoryTruncated || len(j.History) != 2 || j.History[0].Text != "recent" || cap(bundle.qualityCapacity) != 3 {
+		t.Fatal("quality limits not applied")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct{ Content string }
+			Tokens   int `json:"max_tokens"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) != 2 || req.Tokens != 777 ||
+			!strings.HasPrefix(req.Messages[0].Content, "TEST_RULE") || !strings.Contains(req.Messages[0].Content, "BOUND_RULE") {
+			t.Error("spec did not reach provider")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": `{"Verdict":"pass","Reason":"ok","Suggestion":""}`}}}})
+	}))
+	defer server.Close()
+	model := polzaModel{endpoint: server.URL, client: server.Client()}
+	var result judgeVerdict
+	if _, err := model.complete(context.Background(), "Проверка качества", "test", botPrompt("quality_check"), nil, &result); err != nil || !result.valid() {
+		t.Fatal("quality request failed", err)
+	}
+}
+
+func TestLLMSpecRequiresPromptsAndBounds(t *testing.T) {
+	const path = "specs/core/orchestrator.yaml"
+	for _, tc := range []struct {
+		section, field string
+		value          any
+	}{
+		{"bot_prompts", "quality_check", " "},
+		{"bot_model_limits", "quality_concurrency", 0},
+		{"bot_model_limits", "quality_concurrency", 2.5},
+		{"bot_model_limits", "memory_batch_messages", 0},
+		{"bot_model_limits", "quality_output_tokens", 9000},
+		{"bot_prompts", "fix_missing", "invalid"},
+	} {
+		sources := maps.Clone(activeSpecBundle.Sources)
+		setSpecTestValue(t, sources, path, tc.value, tc.section, tc.field)
+		if _, err := compileSpecBundle(specBundle{Sources: sources}); err == nil || !strings.Contains(err.Error(), tc.field) {
+			t.Errorf("%s: %v", tc.field, err)
+		}
 	}
 }
 
@@ -136,9 +292,9 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 			t.Error("uncapped normalization request included max_tokens")
 		}
 		if !isRouter && !isExtraction {
-			want := 500
+			want := activeSpecBundle.modelLimits.NonRouterOutputTokens
 			if strings.HasPrefix(request.Messages[0].Content, botPrompt("ux")) {
-				want = 4096
+				want = activeSpecBundle.modelLimits.DraftOutputTokens
 			}
 			if request.MaxTokens == nil || *request.MaxTokens != want {
 				t.Errorf("expected max_tokens=%d for %s", want, request.Model)
@@ -179,13 +335,13 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 	}
 	model.config.UX = ""
 	if _, _, err := model.Draft(ctx, draft); err == nil {
-		t.Fatal("router returned a routing response instead of a draft")
+		t.Fatal("draft without UX model was accepted")
 	}
 	model.config.Router = "text/invalid"
 	if _, _, err = model.Route(ctx, botPrompt(botRouterInstruction), input); err == nil {
 		t.Fatal("unknown structured field accepted")
 	}
-	for _, want := range []string{"text/router", "text/extraction", "text/advisor", "text/ux", "text/router", "text/router", "text/invalid", "text/invalid"} {
+	for _, want := range []string{"text/router", "text/extraction", "text/advisor", "text/ux", "text/invalid", "text/invalid"} {
 		if got := <-models; got != want {
 			t.Fatalf("model=%q want=%q", got, want)
 		}
@@ -200,7 +356,7 @@ func TestBotTracePayloadsRequireDebugAndMaskContacts(t *testing.T) {
 		}))
 		turn := botTurn{}
 		ctx := context.WithValue(context.Background(), botTraceContextKey{}, &botTrace{turn: &turn, debug: debug})
-		model := polzaModel{config: botModelConfig{Router: "test/model"}, token: "secret-test-key", endpoint: server.URL, client: server.Client()}
+		model := polzaModel{config: botModelConfig{UX: "test/model"}, token: "secret-test-key", endpoint: server.URL, client: server.Client()}
 		_, _, err := model.Draft(ctx, botDraftInput{Action: "clarify_intent"})
 		server.Close()
 		if err != nil || len(turn.Events) != 1 || turn.Events[0].Model != "test/model" || turn.Events[0].HTTPStatus != 200 {
@@ -384,7 +540,7 @@ func TestAppointmentPolicyChecksScopeBeforeLookup(t *testing.T) {
 // Negative tests intentionally bypass this helper.
 func fullContractReply(t *testing.T, instruction, reply string) string {
 	t.Helper()
-	_, example, ok := strings.Cut(instruction, examplePrefix)
+	_, example, ok := strings.Cut(instruction, (botPrompt("example_prefix") + " "))
 	fields := map[string]json.RawMessage{}
 	if !ok || json.Unmarshal([]byte(example), &fields) != nil || json.Unmarshal([]byte(reply), &fields) != nil {
 		t.Error("missing or malformed stage example or fixture")
@@ -479,7 +635,7 @@ func TestBotServiceTraceContractAndCorrection(t *testing.T) {
 				return
 			}
 			instruction := req.Messages[0].Content
-			if !strings.Contains(instruction, examplePrefix+"{\"ServiceID\":0}") || strings.Contains(instruction, "DateFrom") || strings.Contains(req.Messages[1].Content, "DateFrom") {
+			if !strings.Contains(instruction, (botPrompt("example_prefix")+" ")+"{\"ServiceID\":0}") || strings.Contains(instruction, "DateFrom") || strings.Contains(req.Messages[1].Content, "DateFrom") {
 				t.Error("wrong service contract or context")
 			}
 			response := "Два варианта. {\"ServiceID\":0} {\"ServiceID\":1}"

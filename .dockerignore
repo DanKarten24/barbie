@@ -29,6 +29,7 @@
 !bot_booking.go
 !diagnostics.go
 !bot_llm.go
+!bot_language.go
 !bot_judge.go
 !bot_contract.go
 !bot_service.go

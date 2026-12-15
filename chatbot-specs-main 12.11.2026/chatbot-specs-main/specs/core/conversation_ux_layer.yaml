@@ -12,6 +12,33 @@ metadata:
   updated: "2026-08-30T00:00:00Z"
 
 bot_prompts:
+  master_unavailable_instruction: "For master_unavailable, ask whether to search other masters without mentioning any clock time, even if the message contains one."
+  response_order: "Preferred response order:"
+  missing_branch_name: "Филиал не указан"
+  missing_master_name: "Мастер не указан"
+  unknown_price: "Точную стоимость по каталогу подсказать не могу."
+  eligibility_note: "У администратора можно уточнить, делают ли процедуру в вашем случае."
+  replacement_slots_found: "Найдены окна для проверки оператором."
+  change_service_reply: "Вижу вашу запись на {day} в {time}. Уточню у администратора, можно ли заменить услугу и сохранить это время 🤍"
+  change_service_summary: "Изменить услугу в записи {details}. Пожелание клиента — {change}. Требуется проверка оператором."
+  cancel_summary: "Запрос на отмену записи в филиале {branch} на {time}. Требуется проверка оператором."
+  reschedule_summary: "Запрос на перенос записи в филиале {branch} с {time} на {target}. Требуется проверка оператором."
+  current_master: "Ваш мастер — {master}."
+  unknown_past_master: "Не удалось уточнить мастера за {day}."
+  same_master: "Да, тот же мастер — {master}."
+  different_master: "Нет, сейчас ваш мастер — {master}."
+  past_master: "{day} — {master}."
+  handoff_summary: "Сценарий {intent}, шаг {step}, филиал {branch}, услуга {service}, дата {date}"
+  price_exact: "{amount} ₽"
+  price_range: "{min}–{max} ₽"
+  duration_minutes: "{minutes} мин."
+  service_details: "{service} — {details}"
+  branch_details: "{branches} — {details}"
+  slot_line: "{branch} · {day} · {time}"
+  slot_master: "{slot} · {master}"
+  day_label: "{day} {month}"
+  visit_time: "{day} в {time}"
+  last_time_pair: "{first} и {last}"
   # Общий формат подтверждения: услуга, филиал, дата, время и мастер из выбранного окна.
   booking_confirmation: |-
     {details}

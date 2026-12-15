@@ -22,7 +22,7 @@ func TestMemoryRecoveryScheduleOnly(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": content}}}})
 	}))
 	defer srv.Close()
-	m := polzaModel{client: srv.Client(), endpoint: srv.URL}
+	m := polzaModel{config: botModelConfig{Extraction: "test/extraction"}, client: srv.Client(), endpoint: srv.URL}
 	input := memoryInput{
 		Previous: conversationFacts{"Service": {Value: "сложное окрашивание"}, "Wishes": {Value: "без смывки"}, "Schedule": {Value: "после 17:00"}},
 		New: []memoryLine{{"42", "client", "В сб есть время ? Можно на утро тогда", time.Now()}},
@@ -61,7 +61,7 @@ func TestMemoryRecoveryBackgroundOnly(t *testing.T) {
 	}))
 	defer srv.Close()
 	ctx := context.WithValue(context.Background(), priorMemoryKey{}, conversationFacts{"Service": {Value: "стрижка"}})
-	m := polzaModel{client: srv.Client(), endpoint: srv.URL}
+	m := polzaModel{config: botModelConfig{Extraction: "test/extraction"}, client: srv.Client(), endpoint: srv.URL}
 	var reply struct{ Text string }
 	var d botDecision
 	memoryDefaults(ctx, &d)

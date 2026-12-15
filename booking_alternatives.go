@@ -16,17 +16,17 @@ type BookingParticipant struct {
 }
 
 func validateParticipants(ps []BookingParticipant) error {
-	if len(ps) > 8 {
+	if len(ps) > activeSpecBundle.language.MaxParticipants {
 		return errors.New("invalid_service_group")
 	}
 	for _, p := range ps {
-		if len(p.Services) == 0 || len(p.Services) > 10 || (p.Match != "all" && p.Match != "any") {
+		if len(p.Services) == 0 || len(p.Services) > activeSpecBundle.language.MaxServices || (p.Match != "all" && p.Match != "any") {
 			return errors.New("invalid_service_group")
 		}
 		seen := map[string]bool{}
 		for _, v := range p.Services {
 			k := serviceKey(v)
-			if k == "" || seen[k] || len(k) > 500 {
+			if k == "" || seen[k] || len(k) > activeSpecBundle.language.MaxServiceBytes {
 				return errors.New("invalid_service_group")
 			}
 			seen[k] = true

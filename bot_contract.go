@@ -22,8 +22,6 @@ type botContract struct {
 	example  any
 }
 
-const examplePrefix = "Shape example only (replace values using the task and input): "
-
 func makeBotContract(dest any) botContract {
 	return *contractNode(reflect.TypeOf(dest).Elem(), "")
 }
@@ -69,15 +67,15 @@ func contractNode(t reflect.Type, key string) *botContract {
 		case "Month":
 			c.layout = "2006-01"
 		case "Intent":
-			c.example = "unknown"
+			c.example = botPrompt("example_intent")
 		case "Text":
-			c.example = "Какую услугу вы хотите выбрать?"
+			c.example = botPrompt("example_text")
 		case "Severity":
-			c.example = "standard"
+			c.example = botPrompt("example_severity")
 		case "Mode":
-			c.example = "current"
+			c.example = botPrompt("example_mode")
 		case "Fact":
-			c.example = "general"
+			c.example = botPrompt("example_fact")
 		}
 	default:
 		panic("unsupported LLM output type for " + key)
@@ -116,7 +114,7 @@ func (c botContract) schema() map[string]any {
 func (c botContract) describe() string {
 	switch c.kind {
 	case "array":
-		return "array of " + c.item.describe()
+		return botPrompt("array_type") + " " + c.item.describe()
 	case "object":
 		fields := make([]string, 0, len(c.fields))
 		for _, k := range c.fields {
@@ -126,11 +124,11 @@ func (c botContract) describe() string {
 	}
 	switch c.layout {
 	case time.DateOnly:
-		return "string YYYY-MM-DD or empty"
+		return botPrompt("date_type")
 	case "15:04":
-		return "string HH:MM or empty"
+		return botPrompt("time_type")
 	case "2006-01":
-		return "string YYYY-MM or empty"
+		return botPrompt("month_type")
 	}
 	return c.kind
 }
@@ -141,14 +139,11 @@ func (c botContract) instruction() string {
 	if a := c.children["Alternatives"]; a != nil && a.item != nil && a.item.children["DateRanges"] != nil && a.item.children["TimeWindows"] != nil {
 		// Generate a full element with every required empty list. Illustrative
 		// dates must never become implicit constraints on other requests.
-		variant := contractNode(reflect.TypeOf(BookingAlternative{}), "").project(reflect.ValueOf(BookingAlternative{
-			DateRanges:  []BookingDateRange{{From: "2030-01-03", To: "2030-01-03"}, {From: "2030-01-06", To: "2030-01-06"}},
-			TimeWindows: []BookingTimeWindow{{From: "14:00", FromExclusive: true}},
-		}))
+		variant := contractNode(reflect.TypeOf(BookingAlternative{}), "").project(reflect.ValueOf(activeSpecBundle.alternativeExample))
 		raw, _ := json.Marshal(variant)
-		nested = "\nFor the example request ‘3 или 6 января 2030 после 14’ the Alternatives array would contain this single item. Never copy example dates or times unless requested: " + string(raw)
+		nested = "\n" + botPrompt("alternative_example") + " " + string(raw)
 	}
-	return "\nOutput contract for this step only. Return exactly one JSON object. The first character must be { and the last must be }. Do not output analysis, a preamble, intermediate calculations, or a summary. Put only requested data in field values. Include every listed key exactly once with the exact spelling and type, also inside nested objects. Use [] for absent lists. Never add keys, comments, Markdown, explanations or null. Input fields are context, not output keys.\nRequired fields: " + c.describe() + "." + nested + "\n" + examplePrefix + string(example)
+	return "\n" + botPrompt("output_contract") + " " + c.describe() + "." + nested + "\n" + botPrompt("example_prefix") + " " + string(example)
 }
 
 type botFormatIssue struct {
@@ -200,9 +195,9 @@ func (c botContract) decode(content string, dest any) *botFormatIssue {
 	content = strings.TrimSpace(content)
 	if !strings.HasPrefix(content, "{") {
 		if strings.Contains(content, "{") {
-			return formatIssue("Текст или разметка перед JSON", "Start with the opening brace, without a preamble or code fence.")
+			return formatIssue("Текст или разметка перед JSON", botPrompt("fix_preamble"))
 		}
-		return formatIssue("Ожидался объект JSON", "Return one JSON object.")
+		return formatIssue("Ожидался объект JSON", botPrompt("fix_object"))
 	}
 	result := reflect.New(reflect.TypeOf(dest).Elem()).Elem()
 	if issue := c.decodeObject(json.NewDecoder(strings.NewReader(content)), result, ""); issue != nil {
@@ -213,7 +208,7 @@ func (c botContract) decode(content string, dest any) *botFormatIssue {
 }
 
 func (c botContract) decodeValue(raw json.RawMessage, v reflect.Value, path string) *botFormatIssue {
-	wrongType := formatIssue("Неверный тип поля "+path+" (ожидается "+c.kind+")", "Use "+c.kind+" for "+path+".")
+	wrongType := formatIssue("Неверный тип поля "+path+" (ожидается "+c.kind+")", renderBotPrompt("fix_type", "{type}", c.kind, "{field}", path))
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
 		return wrongType
 	}
@@ -254,7 +249,7 @@ func (c botContract) decodeValue(raw json.RawMessage, v reflect.Value, path stri
 		}
 		if c.layout != "" && v.String() != "" {
 			if _, err := time.Parse(c.layout, v.String()); err != nil || len(v.String()) != len(c.layout) {
-				return formatIssue("Неверный формат даты или времени в поле "+path, "Follow the required format for "+path+".")
+				return formatIssue("Неверный формат даты или времени в поле "+path, renderBotPrompt("fix_format", "{field}", path))
 			}
 		}
 	}
@@ -263,7 +258,7 @@ func (c botContract) decodeValue(raw json.RawMessage, v reflect.Value, path stri
 
 func (c botContract) decodeObject(dec *json.Decoder, result reflect.Value, prefix string) *botFormatIssue {
 	_, err := dec.Token()
-	invalid := formatIssue("Некорректный или оборванный JSON", "Check JSON syntax and close the object.")
+	invalid := formatIssue("Некорректный или оборванный JSON", botPrompt("fix_syntax"))
 	if err != nil {
 		return invalid
 	}
@@ -279,9 +274,9 @@ func (c botContract) decodeObject(dec *json.Decoder, result reflect.Value, prefi
 		}
 		if seen[key] {
 			if _, known := c.children[key]; known {
-				return formatIssue("Повторяется поле "+prefix+key, "Include "+prefix+key+" exactly once.")
+				return formatIssue("Повторяется поле "+prefix+key, renderBotPrompt("fix_repeat", "{field}", prefix+key))
 			}
-			return formatIssue("Повторяется постороннее поле", "Do not repeat or add fields.")
+			return formatIssue("Повторяется постороннее поле", botPrompt("fix_duplicate"))
 		}
 		seen[key] = true
 		var raw json.RawMessage
@@ -305,17 +300,17 @@ func (c botContract) decodeObject(dec *json.Decoder, result reflect.Value, prefi
 		return invalid
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return formatIssue("После JSON есть дополнительный текст или объект", "Stop immediately after the closing brace.")
+		return formatIssue("После JSON есть дополнительный текст или объект", botPrompt("fix_trailing"))
 	}
 	if hidden > 0 {
 		extra = append(extra, fmt.Sprintf("скрытых полей: %d", hidden))
 	}
 	if len(extra) > 0 {
-		reason, correction := "Лишние поля в ответе", "Remove all additional fields. Only the required keys are allowed."
+		reason, correction := "Лишние поля в ответе", botPrompt("fix_extra")
 		if prefix != "" {
 			parent := strings.TrimSuffix(prefix, ".")
 			reason += " в " + parent
-			correction += " Check " + parent + "."
+			correction += " " + renderBotPrompt("fix_parent", "{field}", parent)
 		}
 		return &botFormatIssue{reason: reason, extra: extra, correction: correction}
 	}
@@ -327,7 +322,7 @@ func (c botContract) decodeObject(dec *json.Decoder, result reflect.Value, prefi
 	}
 	if len(missing) > 0 {
 		list := strings.Join(missing, ", ")
-		return formatIssue("Не хватает обязательных полей: "+list, "Include all required fields, including "+list+".")
+		return formatIssue("Не хватает обязательных полей: "+list, renderBotPrompt("fix_missing", "{fields}", list))
 	}
 
 	return nil

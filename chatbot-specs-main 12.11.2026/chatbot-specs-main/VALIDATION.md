@@ -41,7 +41,7 @@ go run . validate-spec-bundle spec-bundle.check.json
 | `requires a guard` | Закройте указанный набор фактов до последнего исхода. |
 | `must take precedence` | Переместите защитное правило выше действий, способных сработать раньше. |
 | `ask_confirmation requires confirmation` | Восстановите шаг `confirmation` в `draft_only_booking_steps`. |
-| `unsupported pilot_prompt_bindings stage` | Сверьте `stages` с [таблицей этапов](PROMPT_GUIDE.md#этапы). |
+| `unsupported bot_prompt_bindings stage` | Сверьте `stages` с [таблицей этапов](PROMPT_GUIDE.md#этапы). |
 | `checksum mismatch` | Пересоберите JSON из исходных YAML. |
 
 ## Обновление справочника
@@ -57,4 +57,4 @@ go test -run 'TestCapabilitiesDocument|TestSpecDocumentationExamples' -count=1
 
 ## Выпуск
 
-На сервере из корня Compose после сборки образа запускают `sh publish_specs.sh`. Скрипт собирает временный пакет, проверяет его загрузчиком из образа выпуска и заменяет рабочий файл при успехе. Затем пересоздают `app` и сверяют SHA-256 из проверки с `spec bundle loaded` в журнале. Проверяют состояние контейнеров и ответ HTTP 200 на `/healthz`. Для отката нужна совместимая пара образа и пакета. Подробный порядок выпуска описан в `AGENTS.md` проекта.
+В каталоге /opt/barbie запустите `sh publish_specs.sh` после доставки исходников, тестов и спеков. Скрипт проверяет YAML, собирает пакет и запускает Go-тесты в контейнере без внешней сети. Затем он проверяет пакет в образе выпуска, заменяет JSON, пересоздаёт app и проверяет здоровье сервиса. При ошибке тестов или валидации рабочий пакет остаётся на месте. Для отката нужна совместимая пара образа и пакета. Миграции БД выполняются отдельно с резервной копией по AGENTS.md.

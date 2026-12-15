@@ -38,7 +38,7 @@ func TestExistingServiceChange(t *testing.T) {
 	if turn = run(); strings.Contains(turn.Reply, "Вижу") || len(c.history) > 0 {
 		t.Fatal("missing record")
 	}
-	if existingServiceChange.MatchString("Можно поменять покрытие в предложенном варианте?") {
+	if botPattern("existing_service_change").MatchString("Можно поменять покрытие в предложенном варианте?") {
 		t.Fatal("unfinished booking")
 	}
 }

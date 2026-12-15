@@ -233,13 +233,12 @@ type botTurn struct {
 
 var botDraftClock = regexp.MustCompile(`\b(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\b`)
 
-var openingGreeting = regexp.MustCompile(`(?i)^\s*(?:здравствуйте|здравствуй|привет|доброе утро|добрый день|добрый вечер|доброй ночи|доброго дня|доброго вечера|доброго времени суток)(?:[\s!.,:—-]+|$)`)
 
 func (p dailyGreetingPolicy) render(reply string, at time.Time) string {
 	if !p.Enabled || strings.TrimSpace(reply) == "" {
 		return reply
 	}
-	body := openingGreeting.ReplaceAllString(reply, "")
+	body := botPattern("opening_greeting").ReplaceAllString(reply, "")
 	if strings.TrimSpace(body) == "" {
 		return reply
 	}
@@ -254,7 +253,6 @@ func (p dailyGreetingPolicy) render(reply string, at time.Time) string {
 	return body
 }
 
-var existingServiceChange = regexp.MustCompile(`(?i)(?:поменять|изменить|заменить)\s+(?:(?:мою\s+)?запись\s+с\s+[^.!?\n]+\s+на\s+запись\s+с\s+|услуг[уи]\s+в\s+(?:моей\s+)?записи(?:[\s,.!?]|$))`)
 
 func visitDetails(branch BookingBranch, start time.Time, master string, services []BookingService) string {
 	var names []string
@@ -272,23 +270,23 @@ func visitDetails(branch BookingBranch, start time.Time, master string, services
 		address = shortBranchName(branch.Address)
 	}
 	if address == "" {
-		address = "Филиал не указан"
+		address = botPrompt("missing_branch_name")
 	}
 	if strings.TrimSpace(master) == "" {
-		master = "Мастер не указан"
+		master = botPrompt("missing_master_name")
 	}
-	parts = append(parts, modelText(address), offerDay(start)+" в "+start.Format("15:04"), modelText(master))
+	parts = append(parts, modelText(address), renderBotPrompt("visit_time", "{day}", offerDay(start), "{time}", start.Format("15:04")), modelText(master))
 	return strings.Join(parts, " · ")
 }
 
 func catalogPriceText(service BookingService) string {
 	if service.PriceMin == nil || service.PriceMax == nil {
-		return "Точную стоимость по каталогу подсказать не могу."
+		return botPrompt("unknown_price")
 	}
 	if *service.PriceMin == *service.PriceMax {
-		return fmt.Sprintf("%g ₽", *service.PriceMin)
+		return renderBotPrompt("price_exact", "{amount}", fmt.Sprintf("%g", *service.PriceMin))
 	}
-	return fmt.Sprintf("%g–%g ₽", *service.PriceMin, *service.PriceMax)
+	return renderBotPrompt("price_range", "{min}", fmt.Sprintf("%g", *service.PriceMin), "{max}", fmt.Sprintf("%g", *service.PriceMax))
 }
 
 func draftValidationFailure(reply string, times []string, err error) string {
@@ -416,7 +414,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 					addresses = append(addresses, address)
 				}
 			}
-			if len(addresses) > 1 {
+			if *activeSpecBundle.dialogPolicy.BranchAddresses && len(addresses) > 1 {
 				turn.Reply = strings.ReplaceAll(botPrompt("ask_branch_addresses"), "{addresses}", strings.Join(addresses, ", "))
 				event := addEvent("conversation-ux", "ok", draft.Action, time.Now())
 				event.Detail = uxSpecPath + " · ask_branch_addresses"
@@ -524,7 +522,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}()
 	handoff := func(reason string) {
 		dispatch("Запускаю Handoff", debugReasons[reason])
-		state.Handoff = &botHandoff{reason, fmt.Sprintf("Сценарий %s, шаг %s, филиал %s, услуга %s, дата %s", state.Intent, state.Step, state.Branch.Name, state.Service.Name, state.Date), slices.Clone(state.Pending), ""}
+		state.Handoff = &botHandoff{reason, renderBotPrompt("handoff_summary", "{intent}", state.Intent, "{step}", state.Step, "{branch}", state.Branch.Name, "{service}", state.Service.Name, "{date}", state.Date), slices.Clone(state.Pending), ""}
 		state.Step, state.Mode = "handoff", "test_handoff"
 		draft.Action = "test_handoff"
 		addEvent("handoff", "requested", reason, time.Now())
@@ -782,26 +780,14 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if err != nil {
 		return turn
 	}
-	if (d.Intent == "intent_booking_create" || d.Intent == "intent_consultation" || d.Intent == "unknown") &&
-		assignedMasterQuestion(message) && !d.PriceOnly {
-		d = botDecision{Intent: "intent_appointment_check"}
-		addEvent("orchestrator-route", "ok", "Вопрос о назначенном мастере", time.Now()).Detail = routerSpecPath + " · intent_appointment_check"
-	}
-	if (d.Intent == "intent_booking_create" || d.Intent == "intent_consultation" || d.Intent == "unknown") &&
-		!d.PriceOnly && existingServiceChange.MatchString(message) {
-		d = botDecision{Intent: "intent_booking_reschedule"}
-		addEvent("orchestrator-route", "ok", "Изменение услуги в существующей записи", time.Now())
-	}
-	// Only a complete refusal can override a stale booking continuation.
-	if (d.Intent == "intent_booking_create" || d.Intent == "unknown" || d.Intent == "no_reply") &&
-		len(d.Secondary) == 0 && !d.PriceOnly && previous.ConfirmedOfferID == "" &&
-		activeSpecBundle.bookingContext.decline.MatchString(strings.TrimSpace(message)) {
-		d.Intent, d.NewBooking = "booking_declined", false
-		addEvent("orchestrator-route", "ok", "Явный отказ от подбора", time.Now()).Detail = routerSpecPath + " · bot_booking_context.explicit_decline"
-	}
-	if d.PriceOnly && (d.Intent == "intent_booking_create" || d.Intent == "unknown") &&
-		(previous.Intent != "intent_booking_create" || previous.Branch.ID == 0) {
-		d.Intent, d.NewBooking = "intent_consultation", false
+	if correction := activeSpecBundle.language.correctRoute(&d, previous, message); correction != "" {
+		reason := map[string]string{
+			"assigned_master": "Вопрос о назначенном мастере",
+			"existing_service_change": "Изменение услуги в существующей записи",
+			"explicit_decline": "Явный отказ от подбора",
+			"price_only": "Вопрос только о цене",
+		}[correction]
+		addEvent("orchestrator-route", "ok", reason, time.Now()).Detail = routerSpecPath + " · bot_language.route_corrections." + correction
 	}
 	turn.Intent = d.Intent
 	if d.Intent == "intent_booking_create" && (d.NewBooking || previous.ConfirmedOfferID != "") {
@@ -1087,9 +1073,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			state.clearOffer()
 			state.Pending = nil
 			handoff(d.Intent)
-			state.Handoff.Summary = fmt.Sprintf("Изменить услугу в записи %s. Пожелание клиента — %s. Требуется проверка оператором.",
-				visitDetails(branch, start, item.MasterName, item.Services), change)
-			turn.Reply = "Вижу вашу запись на " + offerDay(start) + " в " + start.Format("15:04") + ". Уточню у администратора, можно ли заменить услугу и сохранить это время 🤍"
+			state.Handoff.Summary = renderBotPrompt("change_service_summary",
+				"{details}", visitDetails(branch, start, item.MasterName, item.Services), "{change}", change)
+			turn.Reply = renderBotPrompt("change_service_reply", "{day}", offerDay(start), "{time}", start.Format("15:04"))
 			return turn
 		}
 		if mutation {
@@ -1118,14 +1104,14 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				handoff(d.Intent)
 			case "prepare_cancel_handoff":
 				handoff(d.Intent)
-				state.Handoff.Summary = fmt.Sprintf("Запрос на отмену записи в филиале %s на %s. Требуется проверка оператором.",
-					modelText(shortBranchName(branch.Name)), items[0].StartAt.In(today.Location()).Format("02.01.2006 в 15:04"))
+				state.Handoff.Summary = renderBotPrompt("cancel_summary",
+					"{branch}", modelText(shortBranchName(branch.Name)), "{time}", items[0].StartAt.In(today.Location()).Format("02.01.2006 в 15:04"))
 			case "check_replacement_slots":
 				item := items[0]
 				target := request.AppointmentRequest.TargetDate
 				handoff(d.Intent)
-				state.Handoff.Summary = fmt.Sprintf("Запрос на перенос записи в филиале %s с %s на %s. Требуется проверка оператором.",
-					modelText(shortBranchName(branch.Name)), item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04"), target)
+				state.Handoff.Summary = renderBotPrompt("reschedule_summary",
+					"{branch}", modelText(shortBranchName(branch.Name)), "{time}", item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04"), "{target}", target)
 				if decide("replacement_search", map[string]bool{
 					"target_in_past": target < today.Format(time.DateOnly),
 					"service_scope_missing": len(item.Services) != 1 || item.Services[0].ID == 0,
@@ -1147,7 +1133,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 					[]BookingMaster{{ID: item.MasterID}}, target, "", false, now)
 				traceSlots(ctx, branch.ID, item.Services[0].ID, item.MasterID, target, botState{}, slots, valid, rejected)
 				if len(valid) != 0 {
-					state.Handoff.Summary += " Найдены окна для проверки оператором."
+					state.Handoff.Summary += " " + botPrompt("replacement_slots_found")
 				}
 			}
 			return turn
@@ -1264,8 +1250,10 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			handoff(d.Intent)
 			return turn
 		}
-		useBookingBranch(&query, previous, branches)
-		if len(query.BranchIDs) == 0 {
+		if *activeSpecBundle.dialogPolicy.ConsultationBooking {
+			useBookingBranch(&query, previous, branches)
+		}
+		if *activeSpecBundle.dialogPolicy.ConsultationMemory && len(query.BranchIDs) == 0 {
 			if id, _ := rememberedBranch(ctx, branches); id != 0 {
 				query.BranchIDs = []int64{id}
 			}
@@ -1326,7 +1314,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				draft.Action = "answer_price"
 			}
 			if info.EligibilityRequested {
-				lines = append(lines, "У администратора можно уточнить, делают ли процедуру в вашем случае.")
+				lines = append(lines, botPrompt("eligibility_note"))
 			}
 			turn.Reply = strings.Join(lines, "\n")
 			addEvent("conversation-ux", "ok", draft.Action, time.Now())
@@ -1482,7 +1470,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		return turn
 	}
 	memoryDefaults(ctx, &d)
-	if !d.ClearTime && !d.DateNeedsClarification && !d.Nearest && !d.Alternative && !d.Confirm &&
+	if *activeSpecBundle.dialogPolicy.RememberedSchedule && !d.ClearTime && !d.DateNeedsClarification && !d.Nearest && !d.Alternative && !d.Confirm &&
 		d.Date == "" && d.DateFrom == "" && d.DateTo == "" && d.Month == "" && len(d.Alternatives) == 0 &&
 		state.Date == "" && state.DateFrom == "" && state.DateTo == "" && len(state.Alternatives) == 0 {
 		if date, clock := rememberedSchedule(ctx, in.Now); date != "" {
@@ -1492,10 +1480,10 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			}
 		}
 	}
-	if strings.Contains(serviceKey(previous.Service.Name), "стрижк") {
+	if strings.Contains(serviceKey(previous.Service.Name), activeSpecBundle.language.HaircutRoot) {
 		if choice := haircutCorrection(message); choice != "" {
 			d.RequestedService, d.ChangeService, d.Confirm = choice, true, false
-			if previous.Step == "confirmation" && previous.Selected != nil && d.Time == "" && d.Date == "" && d.DateFrom == "" && d.DateTo == "" {
+			if *activeSpecBundle.dialogPolicy.KeepSlot && previous.Step == "confirmation" && previous.Selected != nil && d.Time == "" && d.Date == "" && d.DateFrom == "" && d.DateTo == "" {
 				d.Date = previous.Selected.StartAt.Format(time.DateOnly)
 				d.Time = previous.Selected.StartAt.Format("15:04")
 				d.Nearest, d.DateNeedsClarification = false, false
@@ -1593,7 +1581,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			// A visit suggests a location only for the sender. Keep a named
 			// master available for the directory lookup below.
 			saved := facts["Branch"]
-			automatic := (!useMemory || memoryIndex >= 0) && len(state.Alternatives) == 0 &&
+			automatic := *activeSpecBundle.dialogPolicy.VisitBranch && (!useMemory || memoryIndex >= 0) && len(state.Alternatives) == 0 &&
 				(saved.Value == "" || strings.HasPrefix(saved.Source, "visit:")) &&
 				d.RequestedMaster == "" && (state.RequestedMaster == "" || d.AnyMaster)
 			records, readable := booking.(Booking)
@@ -1676,7 +1664,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		draft.Action = "ask_branch"
 		return turn
 	}
-	if len(branches) > 1 && len(d.BranchIDs) == 0 && d.BranchID == 0 &&
+	if *activeSpecBundle.dialogPolicy.StaffBranch && len(branches) > 1 && len(d.BranchIDs) == 0 && d.BranchID == 0 &&
 		state.Branch.ID == 0 && len(state.BranchChoices) == 0 && state.RequestedMaster != "" &&
 		!d.AnyMaster && !d.UseLastVisit && !slices.ContainsFunc(state.Alternatives, alternativeMasters) {
 		saved := snapshot.After["Branch"]
@@ -1955,7 +1943,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if priceOnly && state.Service.ID != 0 {
 		turn.Reply = catalogPriceText(state.Service)
 		if state.Service.PriceMin != nil && state.Service.PriceMax != nil {
-			turn.Reply = modelText(state.Service.Name) + " — " + turn.Reply
+			turn.Reply = renderBotPrompt("service_details", "{service}", modelText(state.Service.Name), "{details}", turn.Reply)
 		}
 		if previous.Intent == "intent_booking_create" {
 			version := state.Version
@@ -2210,19 +2198,16 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	return turn
 }
 
-var assignedMaster = regexp.MustCompile(`(?i)(?:какой (?:будет )?мастер (?:у меня будет|будет у меня|у меня)|какой у меня будет мастер|кто (?:у меня будет мастером|будет (?:моим мастером|меня принимать))|к (?:кому|какому мастеру) (?:я |меня )?записан(?:а|ы)?(?:[^\pL]|$))`)
-var masterChangeRequest = regexp.MustCompile(`(?i)записат|запишите|перезап|поменя|замен|перенес|отмен|свобод|окош|если|хочу|можно ли|стоимост|цен[ауые]|подруг|дочер|сестре|мам[ые]`)
 
 func assignedMasterQuestion(message string) bool {
 	text := serviceKey(message)
-	return assignedMaster.MatchString(text) && !masterChangeRequest.MatchString(text)
+	return botPattern("assigned_master").MatchString(text) && !botPattern("master_change_request").MatchString(text)
 }
 
-var pastMasterReference = regexp.MustCompile(`(?i)(?:был[аи]?|принимал[аи]?|делал[аи]?|ходил[аи]?)\s+(?:у меня\s+)?\d`)
 
 func explicitPastVisit(message string, now time.Time) string {
-	matches := botNamedDay.FindAllStringSubmatch(message, -1)
-	if len(matches) != 1 || !pastMasterReference.MatchString(message) {
+	matches := botPattern("named_day").FindAllStringSubmatch(message, -1)
+	if len(matches) != 1 || !botPattern("past_master_reference").MatchString(message) {
 		return ""
 	}
 	m := matches[0]
@@ -2266,17 +2251,17 @@ func pastMaster(ctx context.Context, records Booking, branches []BookingBranch, 
 }
 
 func masterComparison(current, past BookingAppointment, day time.Time) string {
-	value := "Ваш мастер — " + modelText(current.MasterName) + "."
+	value := renderBotPrompt("current_master", "{master}", modelText(current.MasterName))
 	if strings.TrimSpace(past.MasterName) == "" {
-		return value + " Не удалось уточнить мастера за " + offerDay(day) + "."
+		return value + " " + renderBotPrompt("unknown_past_master", "{day}", offerDay(day))
 	}
 	if current.BranchID == past.BranchID && current.MasterID > 0 && current.MasterID == past.MasterID {
-		return "Да, тот же мастер — " + modelText(current.MasterName) + "."
+		return renderBotPrompt("same_master", "{master}", modelText(current.MasterName))
 	}
 	if current.BranchID == past.BranchID && current.MasterID > 0 && past.MasterID > 0 {
-		value = "Нет, сейчас ваш мастер — " + modelText(current.MasterName) + "."
+		value = renderBotPrompt("different_master", "{master}", modelText(current.MasterName))
 	}
-	return value + " " + offerDay(day) + " — " + modelText(past.MasterName) + "."
+	return value + " " + renderBotPrompt("past_master", "{day}", offerDay(day), "{master}", modelText(past.MasterName))
 }
 
 // Group only rows with the same authoritative visit ID. The input is newest first.
@@ -2323,20 +2308,18 @@ func botHistoryFiltersAllowed(request botDecision) bool {
 
 // Backstop for direct service questions when extraction omits the filter.
 // Calendar expressions and reminders are handled by the appointment extractor.
-var appointmentNamedService = regexp.MustCompile(`(?i)(?:^|[^а-яё])на\s+((?:маникюр|педикюр|стрижк|окрашивани|наращивани|ламинировани|коррекци|укладк)[а-яё]*(?:[ \t]+[а-яё0-9-]+){0,4}?)(?:\s+(?:я\s+)?записан[аы]?|[?!.]|$)`)
 
 func appointmentServiceHint(message string) string {
-	if match := appointmentNamedService.FindStringSubmatch(message); len(match) > 1 {
+	if match := botPattern("appointment_named_service").FindStringSubmatch(message); len(match) > 1 {
 		return match[1]
 	}
 	return ""
 }
 
-var appointmentTerms = regexp.MustCompile(`[а-яa-z0-9]+`)
 
 func appointmentServiceMatches(item BookingAppointment, filter string) bool {
 	terms := func(s string) []string {
-		return appointmentTerms.FindAllString(strings.ReplaceAll(serviceKey(s), "ё", "е"), -1)
+		return botPattern("appointment_terms").FindAllString(strings.ReplaceAll(serviceKey(s), "ё", "е"), -1)
 	}
 	wanted := terms(filter)
 	if len(wanted) == 0 {
@@ -2349,8 +2332,8 @@ func appointmentServiceMatches(item BookingAppointment, filter string) bool {
 				if word == candidate {
 					return true
 				}
-				stem := strings.TrimRight(word, "ауыеиюя")
-				return len([]rune(stem)) >= 4 && stem == strings.TrimRight(candidate, "ауыеиюя")
+				stem := strings.TrimRight(word, activeSpecBundle.language.ServiceEndings)
+				return len([]rune(stem)) >= activeSpecBundle.language.ServiceStem && stem == strings.TrimRight(candidate, activeSpecBundle.language.ServiceEndings)
 			}) {
 				return false
 			}
@@ -3130,9 +3113,9 @@ func (f botFlexibleInput) optionsText(prefix string, slots []BookingSlot, candid
 	for _, slot := range slots {
 		for _, candidate := range candidates {
 			if candidate.Branch.ID == slot.BranchID {
-				line := fmt.Sprintf("%s · %s · %s", shortBranchName(candidate.Branch.Name), offerDay(slot.StartAt), slot.StartAt.Format("15:04"))
+				line := renderBotPrompt("slot_line", "{branch}", shortBranchName(candidate.Branch.Name), "{day}", offerDay(slot.StartAt), "{time}", slot.StartAt.Format("15:04"))
 				if index := slices.IndexFunc(candidate.Masters, func(master BookingMaster) bool { return master.ID == slot.MasterID }); index >= 0 {
-					line += " · " + candidate.Masters[index].Name
+					line = renderBotPrompt("slot_master", "{slot}", line, "{master}", candidate.Masters[index].Name)
 				}
 				lines = append(lines, line)
 				break
@@ -3140,7 +3123,10 @@ func (f botFlexibleInput) optionsText(prefix string, slots []BookingSlot, candid
 		}
 	}
 	if len(slots) == 1 {
-		return strings.Join(append(lines[1:], botPrompt("flexible_single_question")), "\n")
+		if *activeSpecBundle.dialogPolicy.SingleOffer {
+			lines = lines[1:]
+		}
+		return strings.Join(append(lines, botPrompt("flexible_single_question")), "\n")
 	}
 	return strings.Join(append(lines, botPrompt("flexible_offer_question")), "\n")
 }
@@ -3335,14 +3321,10 @@ func sameBotSlot(a, b BookingSlot) bool {
 	return a.BranchID == b.BranchID && a.ServiceID == b.ServiceID && a.MasterID == b.MasterID && a.StartAt.Equal(b.StartAt) && a.EndAt.Equal(b.EndAt)
 }
 
-const botRussianMonthNames = `январ[ьяе]|феврал[ьяе]|март[ае]?|апрел[ьяе]|ма[йяе]|июн[ьяе]|июл[ьяе]|август[ае]?|сентябр[ьяе]|октябр[ьяе]|ноябр[ьяе]|декабр[ьяе]`
 
-var botRussianMonths = regexp.MustCompile(`(?i)(^|[^\p{L}])(` + botRussianMonthNames + `)([^\p{L}]|$)`)
-var botNamedDay = regexp.MustCompile(`(?i)(^|[^\p{L}\d])([0-9]{1,2})(?:-?(?:ое|е|го|й))?\s+(` + botRussianMonthNames + `)(?:\s+([0-9]{4})(?:\s+года)?)?([^\p{L}]|$)`)
-var botOrdinalDay = regexp.MustCompile(`(?i)(^|[^\p{L}\d])(?:(после|до|по|с)\s+)?([0-9]{1,2})(?:-?(?:ое|е|го|й)(?:\s+числ[оае])?|\s+числ[оае])([^\p{L}\d]|$)`)
 
 func resolveBotDay(ctx context.Context, in botModelInput, d *botDecision, decide bookingDecider) string {
-	days := botOrdinalDay.FindAllStringSubmatch(in.Message, -1)
+	days := botPattern("ordinal_day").FindAllStringSubmatch(in.Message, -1)
 	day := 0
 	if len(days) == 1 {
 		day, _ = strconv.Atoi(days[0][3])
@@ -3354,7 +3336,7 @@ func resolveBotDay(ctx context.Context, in botModelInput, d *botDecision, decide
 	}
 	current := time.Date(in.Now.Year(), in.Now.Month(), day, 0, 0, 0, 0, in.Now.Location())
 	action := decide("day_reference", map[string]bool{
-		"explicit_month_present": d.Month != "" || botRussianMonths.MatchString(in.Message),
+		"explicit_month_present": d.Month != "" || botPattern("russian_months").MatchString(in.Message),
 		"ordinal_day_unresolved": day == 0,
 		"conflicting_history": conflict,
 		"valid_history_date": !reference.IsZero(),
@@ -3388,7 +3370,7 @@ func botHistoricalDay(ctx context.Context, now time.Time, day int) (time.Time, b
 	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
 	var reference time.Time
 	for _, line := range history {
-		for _, match := range botNamedDay.FindAllStringSubmatch(line.Text, -1) {
+		for _, match := range botPattern("named_day").FindAllStringSubmatch(line.Text, -1) {
 			namedDay, _ := strconv.Atoi(match[2])
 			if namedDay != day {
 				continue
@@ -3410,29 +3392,20 @@ func botHistoricalDay(ctx context.Context, now time.Time, day int) (time.Time, b
 	return reference, false
 }
 
-func botMonthNumber(name string) time.Month {
-	name = strings.ToLower(name)
-	for index, prefix := range []string{"январ", "феврал", "март", "апрел", "ма", "июн", "июл", "август", "сентябр", "октябр", "ноябр", "декабр"} {
-		if strings.HasPrefix(name, prefix) {
-			return time.Month(index + 1)
-		}
-	}
-	return 0
-}
 
 func botDateClarification(ctx context.Context, message, month string, decide bookingDecider) string {
 	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
 	var known time.Month
 	conflict := false
 	for _, line := range history {
-		for _, match := range botRussianMonths.FindAllStringSubmatch(line.Text, -1) {
+		for _, match := range botPattern("russian_months").FindAllStringSubmatch(line.Text, -1) {
 			month := botMonthNumber(match[2])
 			conflict = conflict || (known != 0 && known != month)
 			known = month
 		}
 	}
 	return decide("date_clarification", map[string]bool{
-		"month_known": month != "" || botRussianMonths.MatchString(message),
+		"month_known": month != "" || botPattern("russian_months").MatchString(message),
 		"history_month_conflict": conflict,
 		"history_month_known": known != 0,
 	})

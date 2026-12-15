@@ -109,7 +109,7 @@ func TestTraceProviderFailureAndIsolation(t *testing.T) {
 	for _, debug := range []bool{false, true} {
 		turn := botTurn{}
 		ctx := context.WithValue(context.Background(), botTraceContextKey{}, &botTrace{turn: &turn, debug: debug})
-		m := polzaModel{config: botModelConfig{Router: "test/model"}, token: "my-secret", endpoint: server.URL, client: server.Client()}
+		m := polzaModel{config: botModelConfig{UX: "test/model"}, token: "my-secret", endpoint: server.URL, client: server.Client()}
 		_, _, err := m.Draft(ctx, botDraftInput{Action: "clarify_intent"})
 		if err == nil || len(turn.Events) != 1 || turn.Events[0].HTTPStatus != 400 || turn.Events[0].Result == "ok" {
 			t.Fatal("missing error event")

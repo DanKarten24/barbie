@@ -2,17 +2,15 @@ package main
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 )
 
-var branchBrand = regexp.MustCompile(`(?i)^barbie\s+studio(?:\s+на)?[\s·,:–—-]+`)
 
 func shortBranchName(name string) string {
 	name = strings.TrimSpace(name)
-	short := strings.TrimSpace(branchBrand.ReplaceAllString(name, ""))
+	short := strings.TrimSpace(botPattern("branch_brand").ReplaceAllString(name, ""))
 	if short == "" || strings.EqualFold(short, "на") {
 		return name
 	}
@@ -20,12 +18,9 @@ func shortBranchName(name string) string {
 }
 
 func offerDay(day time.Time) string {
-	months := [...]string{"", "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"}
-	return fmt.Sprintf("%d %s", day.Day(), months[day.Month()])
+	return renderBotPrompt("day_label", "{day}", fmt.Sprint(day.Day()), "{month}", activeSpecBundle.language.Months[day.Month()-1].Name)
 }
 
-var openAvailability = regexp.MustCompile(`(?i)(?:^|[^а-яё])(?:(?:могу|можно)\s+(?:ли\s+)?(?:я\s+)?записаться|окн[аоуе]|окон|окош[а-яё]*|свободн[а-яё]*\s+(?:врем[яе]|мест[ао]|слот[а-яё]*)|когда\s+(?:можно|есть|свобод[а-яё]*)|какие\s+есть\s+слоты)(?:$|[^а-яё])`)
-var calendarHint = regexp.MustCompile(`(?i)\d|сегодня|завтра|недел|выходн|будн|понедель|вторник|сред[ауые]|четверг|пятниц|суббот|воскресен|месяц|(?:^|[^а-яё])(?:пн|вт|ср|чт|пт|сб|вс|` + botRussianMonthNames + `)(?:$|[^а-яё])`)
 
 func normalizeAvailability(in botModelInput, d *botDecision) {
 	if d.Date != "" || d.DateFrom != "" || d.DateTo != "" || d.Month != "" || d.MonthPart != "" || alternativeDates(d.Alternatives) {
@@ -33,8 +28,8 @@ func normalizeAvailability(in botModelInput, d *botDecision) {
 		d.Nearest = false
 		return
 	}
-	if in.State.Date != "" || in.State.DateFrom != "" || in.State.DateTo != "" || alternativeDates(in.State.Alternatives) ||
-		d.Confirm || d.Time != "" || !openAvailability.MatchString(in.Message) || calendarHint.MatchString(in.Message) {
+	if !*activeSpecBundle.dialogPolicy.Nearest || in.State.Date != "" || in.State.DateFrom != "" || in.State.DateTo != "" || alternativeDates(in.State.Alternatives) ||
+		d.Confirm || d.Time != "" || !botPattern("open_availability").MatchString(in.Message) || botPattern("calendar_hint").MatchString(in.Message) {
 		return
 	}
 	d.Nearest, d.DateNeedsClarification = true, false

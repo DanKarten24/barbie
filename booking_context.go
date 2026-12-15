@@ -132,11 +132,9 @@ func previewBookingContext(stored []byte, version int64, messages []dialogMessag
 	return saved, history
 }
 
-var streetPrefix = regexp.MustCompile(`^(?:на )?(?:(?:улица|ул|переулок|пер|проспект|пр-т)\.? )?`)
-var houseSuffix = regexp.MustCompile(` [0-9]+(?:/[0-9]+)?[а-яa-z]?$`)
 
 func branchKey(s string) string {
-	return streetPrefix.ReplaceAllString(serviceKey(strings.ReplaceAll(shortBranchName(s), ",", " ")), "")
+	return botPattern("street_prefix").ReplaceAllString(serviceKey(strings.ReplaceAll(shortBranchName(s), ",", " ")), "")
 }
 
 // Resolve a remembered address against this tenant's current directory.
@@ -149,7 +147,7 @@ func rememberedBranch(ctx context.Context, branches []BookingBranch) (int64, str
 	want := branchKey(saved.Value)
 	matches := func(name string) bool {
 		key := branchKey(name)
-		return want != "" && (want == key || want == houseSuffix.ReplaceAllString(key, ""))
+		return want != "" && (want == key || want == botPattern("house_suffix").ReplaceAllString(key, ""))
 	}
 	var id int64
 	for _, branch := range branches {

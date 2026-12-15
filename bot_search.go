@@ -236,7 +236,7 @@ func requestedClocks(s botState) []string {
 }
 
 func unavailableText(times []string) string {
-	if len(times) == 0 || len(times) > 3 {
+	if len(times) == 0 || len(times) > activeSpecBundle.language.UnavailableTimes {
 		return ""
 	}
 	for _, clock := range times {
@@ -246,7 +246,7 @@ func unavailableText(times []string) string {
 	}
 	label := times[0]
 	if len(times) > 1 {
-		label = strings.Join(times[:len(times)-1], ", ") + " и " + times[len(times)-1]
+		label = renderBotPrompt("last_time_pair", "{first}", strings.Join(times[:len(times)-1], ", "), "{last}", times[len(times)-1])
 	}
 	return strings.ReplaceAll(botPrompt("unavailable_times"), "{times}", label)
 }
@@ -311,10 +311,10 @@ func (d alternativeDay) match(s BookingSlot, state botState) alternativeMatch {
 		}
 		score := 0
 		if slices.Contains(a.PreferredBranchIDs, s.BranchID) {
-			score++
+			score += activeSpecBundle.dialogPolicy.PreferredBranchWeight
 		}
 		if slices.Contains(a.PreferredMasterIDs, s.MasterID) {
-			score++
+			score += activeSpecBundle.dialogPolicy.PreferredMasterWeight
 		}
 		if best.Variant == 0 || score > best.Score {
 			best.Variant = v

@@ -126,7 +126,7 @@ var memoryNamePattern = regexp.MustCompile(`^[\pL][\pL .'-]{1,63}$`)
 
 func memoryClientName(raw string) string {
 	name := strings.TrimSpace(raw)
-	if !memoryNamePattern.MatchString(name) || len(strings.Fields(name)) > 3 || strings.EqualFold(name, "Клиент") {
+	if !memoryNamePattern.MatchString(name) || len(strings.Fields(name)) > activeSpecBundle.language.NameWords || strings.EqualFold(name, activeSpecBundle.language.DefaultClient) {
 		return ""
 	}
 	return name
@@ -159,27 +159,19 @@ func validMemoryField(field string) bool {
 	return false
 }
 
-var haircutGenderWord = regexp.MustCompile(`(?i)(?:^|[^\pL])(женск|мужск)(?:ую|ая|ой|ие|их)(?:$|[^\pL])`)
 
 func haircutCorrection(text string) string {
-	switch strings.Trim(strings.TrimPrefix(strings.Trim(serviceKey(text), " .!?"), "нет,"), " .!?") {
-	case "мужская", "мужскую", "мужская стрижка", "мужскую стрижку":
-		return "мужская стрижка"
-	case "женская", "женскую", "женская стрижка", "женскую стрижку":
-		return "женская стрижка"
-	}
-	return ""
+	p := activeSpecBundle.language
+	key := strings.Trim(strings.TrimPrefix(strings.Trim(serviceKey(text), " .!?"), p.CorrectionPrefix), " .!?")
+	return p.HaircutCorrections[key]
 }
 
 func haircutChoice(text string) string {
-	matches := haircutGenderWord.FindAllStringSubmatch(text, -1)
+	matches := botPattern("haircut_gender_word").FindAllStringSubmatch(text, -1)
 	if len(matches) != 1 {
 		return ""
 	}
-	if strings.EqualFold(matches[0][1], "мужск") {
-		return "мужской"
-	}
-	return "женский"
+	return activeSpecBundle.language.GenderWords[strings.ToLower(matches[0][1])]
 }
 
 func normalizeServiceFact(facts conversationFacts) {
@@ -213,7 +205,7 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 	for _, change := range patch.Set {
 		line, ok := sources[change.Source]
 		value := strings.TrimSpace(change.Value)
-		if !ok || !validMemoryField(change.Field) || seen[change.Field] || value == "" || utf8.RuneCountInString(value) > 600 || modelText(value) != value || strings.Contains(value, "[phone]") || strings.Contains(value, "[email]") {
+		if !ok || !validMemoryField(change.Field) || seen[change.Field] || value == "" || utf8.RuneCountInString(value) > activeSpecBundle.modelLimits.MemoryValueCharacters || modelText(value) != value || strings.Contains(value, "[phone]") || strings.Contains(value, "[email]") {
 			return nil, errStructuredModelReply
 		}
 		seen[change.Field] = true
@@ -228,7 +220,7 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 		next[change.Field] = memoryFact{Value: value, Source: source, SentAt: line.SentAt}
 	}
 	// A bare correction can follow an offer even when the extractor omits a change.
-	if len(input.New) > 0 && !patch.Reset && !seen["Service"] && strings.Contains(serviceKey(next["Service"].Value), "стрижк") {
+	if len(input.New) > 0 && !patch.Reset && !seen["Service"] && strings.Contains(serviceKey(next["Service"].Value), activeSpecBundle.language.HaircutRoot) {
 		line := input.New[len(input.New)-1]
 		if choice := haircutCorrection(line.Text); line.Role == "client" && choice != "" {
 			next["Service"] = memoryFact{Value: choice, Source: line.ID, SentAt: line.SentAt}
@@ -244,7 +236,7 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 		}
 	} else if service := next["Service"]; seen["Service"] {
 		line := sources[service.Source]
-		if hint := haircutChoice(line.Text); hint != "" && hint == haircutChoice(service.Value) && strings.Contains(serviceKey(service.Value), "стрижк") {
+		if hint := haircutChoice(line.Text); hint != "" && hint == haircutChoice(service.Value) && strings.Contains(serviceKey(service.Value), activeSpecBundle.language.HaircutRoot) {
 			next["GenderHint"] = memoryFact{Value: hint, Source: "haircut:" + line.ID, SentAt: line.SentAt}
 		}
 	}
@@ -368,14 +360,15 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	}
 	normalizeServiceFact(facts)
 	result.Before = facts
+	limits := activeSpecBundle.modelLimits
 	for offset < len(lines) {
 		end := offset
 		size := 0
-		for end < len(lines) && end-offset < 40 && size < 24000 {
+		for end < len(lines) && end-offset < limits.MemoryBatchMessages && size < limits.MemoryBatchBytes {
 			size += len(lines[end].Text)
 			end++
 		}
-		input := memoryInput{ClientName: name, Previous: facts, Context: lines[max(0, offset-4):offset], New: lines[offset:end]}
+		input := memoryInput{ClientName: name, Previous: facts, Context: lines[max(0, offset-limits.MemoryContextMessages):offset], New: lines[offset:end]}
 		// Only expose previous preferences as background if the sole missing
 		// message is the current one. Never default from an unverified update.
 		if end == len(lines) && end-offset == 1 {
@@ -415,7 +408,7 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	if schedule, ok := facts["Schedule"]; ok && !schedule.current(turn.CreatedAt) {
 		delete(result.After, "Schedule")
 	}
-	for _, line := range lines[max(0, len(lines)-7) : len(lines)-1] {
+	for _, line := range lines[max(0, len(lines)-1-limits.RecentMessages) : len(lines)-1] {
 		if line.Text != "" && !line.SentAt.Before(lines[len(lines)-1].SentAt.Add(-time.Duration(activeSpecBundle.bookingContext.HistoryHours)*time.Hour)) {
 			result.Recent = append(result.Recent, dialogPreviewLine{line.Role, line.Text})
 		}
@@ -460,10 +453,9 @@ type staffBranchMatch struct {
 	master BookingMaster
 }
 
-var staffWords = regexp.MustCompile(`[а-яa-z]+`)
 
 func catalogWords(text string) []string {
-	return staffWords.FindAllString(strings.ReplaceAll(strings.ToLower(text), "ё", "е"), -1)
+	return botPattern("staff_words").FindAllString(strings.ReplaceAll(strings.ToLower(text), "ё", "е"), -1)
 }
 
 func staffNameMatches(request, name string) bool {
@@ -471,7 +463,7 @@ func staffNameMatches(request, name string) bool {
 		return true
 	}
 	want, got := catalogWords(request), catalogWords(name)
-	if len(got) > 2 && (got[2] == "топ" || got[2] == "мастер" || got[2] == "эксперт") {
+	if len(got) > 2 && slices.Contains(activeSpecBundle.language.MasterTitles, got[2]) {
 		got = got[:2]
 	}
 	if len(want) == 1 && len(got) > 0 {
@@ -493,12 +485,12 @@ func staffSpecialtyMatches(service, specialty string) bool {
 	words := catalogWords(specialty)
 	matched := false
 	for _, word := range catalogWords(service) {
-		if len([]rune(word)) < 4 {
+		if len([]rune(word)) < activeSpecBundle.language.SpecialtyWord {
 			continue
 		}
-		stem := strings.TrimRight(word, "аеиоуыюя")
-		if len([]rune(stem)) < 3 || !slices.ContainsFunc(words, func(w string) bool {
-			return strings.TrimRight(w, "аеиоуыюя") == stem
+		stem := strings.TrimRight(word, activeSpecBundle.language.SpecialtyEndings)
+		if len([]rune(stem)) < activeSpecBundle.language.SpecialtyStem || !slices.ContainsFunc(words, func(w string) bool {
+			return strings.TrimRight(w, activeSpecBundle.language.SpecialtyEndings) == stem
 		}) {
 			return false
 		}
@@ -567,13 +559,8 @@ func normalizeMemoryValue(field, value string) string {
 	value = strings.Join(strings.Fields(value), " ")
 	switch field {
 	case "Level":
-		switch serviceKey(value) {
-		case "мастер", "обычный мастер", "стандарт", "standard":
-			return "standard"
-		case "топ", "топ-мастер", "топ мастер", "top":
-			return "top"
-		case "эксперт", "мастер-эксперт", "expert":
-			return "expert"
+		if level := activeSpecBundle.language.LevelAliases[serviceKey(value)]; level != "" {
+			return level
 		}
 	case "Schedule":
 		if m := singleSchedule.FindStringSubmatch(value); m != nil && m[2] != "" {

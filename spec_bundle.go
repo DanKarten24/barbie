@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -61,6 +62,20 @@ type botReadLimits struct {
 }
 
 type botModelLimits struct {
+	QualityHistoryMessages int `yaml:"quality_history_messages"`
+	QualityOutputTokens int `yaml:"quality_output_tokens"`
+	QualityConcurrency int `yaml:"quality_concurrency"`
+	QualityBatchSeconds int `yaml:"quality_batch_seconds"`
+	QualityCheckSeconds int `yaml:"quality_check_seconds"`
+	MemoryBatchMessages int `yaml:"memory_batch_messages"`
+	MemoryBatchBytes int `yaml:"memory_batch_bytes"`
+	MemoryContextMessages int `yaml:"memory_context_messages"`
+	MemoryValueCharacters int `yaml:"memory_value_characters"`
+	RecentMessages int `yaml:"recent_messages"`
+	ProfileTimeoutSeconds int `yaml:"profile_timeout_seconds"`
+	RetryInitialSeconds int `yaml:"retry_initial_seconds"`
+	MaxCorrections int `yaml:"max_corrections"`
+	RouterOutputTokens *int `yaml:"router_output_tokens"`
 	MaxAttempts int `yaml:"max_attempts"`
 	AttemptTimeoutSeconds int `yaml:"attempt_timeout_seconds"`
 	RetryDelayCapSeconds int `yaml:"retry_delay_cap_seconds"`
@@ -117,6 +132,10 @@ func (p *dailyGreetingPolicy) compile(source string) error {
 }
 
 type specBundle struct {
+	language languagePolicy
+	dialogPolicy dialogPolicy
+	qualityCapacity chan struct{}
+	alternativeExample BookingAlternative
 	dailyGreeting dailyGreetingPolicy
 	bookingContext bookingContextPolicy
 	baseServices baseServicePolicy
@@ -183,6 +202,10 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 		return nil, err
 	}
 	var err error
+	bundle.prompts, err = loadBotPrompts(bundle.Sources)
+	if err != nil {
+		return nil, err
+	}
 	var router struct {
 		RuntimeContract struct {
 			Validation struct {
@@ -203,7 +226,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if len(context.Rules) == 0 || len(context.Precedence) == 0 {
 		return nil, errors.New("missing " + routerOutboundContextRuleID)
 	}
-	bundle.outboundContextRules = append(slices.Clone(context.Rules), "Context precedence:")
+	bundle.outboundContextRules = append(slices.Clone(context.Rules), bundle.prompts["context_precedence"])
 	bundle.outboundContextRules = append(bundle.outboundContextRules, context.Precedence...)
 	bundle.routerExpectedAnswerRule = router.RuntimeContract.Validation.MessageRelationCheck.ExpectedAnswerRule
 	if bundle.routerExpectedAnswerRule == "" {
@@ -226,7 +249,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 		return nil, errors.New("missing rules in " + uxSpecRuleID)
 	}
 	bundle.uxRules = append(bundle.uxRules, behavior.Rules...)
-	bundle.uxRules = append(bundle.uxRules, "Preferred response order:")
+	bundle.uxRules = append(bundle.uxRules, bundle.prompts["response_order"])
 	bundle.uxRules = append(bundle.uxRules, behavior.ResponseShape.PreferredOrder...)
 	bundle.uxRules = append(bundle.uxRules, behavior.ResponseShape.Rules...)
 	var offer struct {
@@ -362,18 +385,23 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 		return nil, errors.New("invalid draft_only_read_limits in " + transitionSpecPath)
 	}
 	var orchestrator struct {
-		ModelLimits botModelLimits `yaml:"bot_model_limits"`
+		ModelLimits yaml.Node `yaml:"bot_model_limits"`
 	}
-	if err := yaml.Unmarshal([]byte(bundle.Sources["specs/core/orchestrator.yaml"]), &orchestrator); err != nil {
+	const orchestratorPath = "specs/core/orchestrator.yaml"
+	source := bundle.Sources[orchestratorPath]
+	if err := yaml.Unmarshal([]byte(source), &orchestrator); err != nil {
 		return nil, errors.New("invalid bot_model_limits in orchestrator spec")
 	}
-	limits := orchestrator.ModelLimits
-	// Existing bundles use the shared limits until draft overrides are set.
-	if limits.DraftOutputTokens == 0 {
-		limits.DraftOutputTokens = limits.NonRouterOutputTokens
+	node := orchestrator.ModelLimits
+	for i := 0; i < len(node.Content); i += 2 {
+		key := node.Content[i].Value
+		if key != "correction_instruction" && node.Content[i+1].ShortTag() != "!!int" {
+			return nil, errors.New(orchestratorPath + ": expected integer in bot_model_limits." + key)
+		}
 	}
-	if limits.DraftAttemptTimeoutSeconds == 0 {
-		limits.DraftAttemptTimeoutSeconds = limits.AttemptTimeoutSeconds
+	var limits botModelLimits
+	if err := node.Decode(&limits); err != nil {
+		return nil, err
 	}
 	if limits.MaxAttempts < 1 || limits.MaxAttempts > 10 || limits.AttemptTimeoutSeconds < 1 ||
 		limits.AttemptTimeoutSeconds > 120 || limits.RetryDelayCapSeconds < 1 || limits.RetryDelayCapSeconds > 120 ||
@@ -385,7 +413,70 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 		limits.DraftMaxCharacters < 1 || limits.DraftMaxCharacters > 8192 || strings.TrimSpace(limits.CorrectionInstruction) == "" {
 		return nil, errors.New("invalid bot_model_limits in orchestrator spec")
 	}
+	if limits.QualityHistoryMessages < 1 || limits.QualityHistoryMessages > 500 {
+		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.quality_history_messages")
+	}
+	if limits.QualityOutputTokens < 1 || limits.QualityOutputTokens > 8192 {
+		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.quality_output_tokens")
+	}
+	if limits.QualityConcurrency < 1 || limits.QualityConcurrency > 64 {
+		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.quality_concurrency")
+	}
+	if limits.QualityBatchSeconds < 1 || limits.QualityBatchSeconds > 900 {
+		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.quality_batch_seconds")
+	}
+	if limits.QualityCheckSeconds < 1 || limits.QualityCheckSeconds > 300 {
+		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.quality_check_seconds")
+	}
+	if limits.MemoryBatchMessages < 1 || limits.MemoryBatchMessages > 500 {
+		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.memory_batch_messages")
+	}
+	if limits.MemoryBatchBytes < 1 || limits.MemoryBatchBytes > 1000000 {
+		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.memory_batch_bytes")
+	}
+	if limits.MemoryContextMessages < 1 || limits.MemoryContextMessages > 100 {
+		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.memory_context_messages")
+	}
+	if limits.MemoryValueCharacters < 1 || limits.MemoryValueCharacters > 8192 {
+		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.memory_value_characters")
+	}
+	if limits.RecentMessages < 1 || limits.RecentMessages > 500 {
+		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.recent_messages")
+	}
+	if limits.ProfileTimeoutSeconds < 1 || limits.ProfileTimeoutSeconds > 60 {
+		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.profile_timeout_seconds")
+	}
+	if limits.RetryInitialSeconds < 1 || limits.RetryInitialSeconds > 120 {
+		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.retry_initial_seconds")
+	}
+	if limits.MaxCorrections < 1 || limits.MaxCorrections > 10 {
+		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.max_corrections")
+	}
+	if limits.RouterOutputTokens == nil || *limits.RouterOutputTokens < 0 || *limits.RouterOutputTokens > 8192 {
+		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.router_output_tokens")
+	}
+	if limits.QualityCheckSeconds > limits.QualityBatchSeconds || limits.RetryInitialSeconds > limits.RetryDelayCapSeconds || limits.MaxCorrections > limits.MaxAttempts {
+		return nil, errors.New("inconsistent timeouts or retries in orchestrator.bot_model_limits")
+	}
+	bundle.qualityCapacity = make(chan struct{}, limits.QualityConcurrency)
 	bundle.modelLimits = limits
+	var example struct {
+		Dates []string `yaml:"dates"`
+		After string `yaml:"after"`
+	}
+	if err := validateSpecSection(source, orchestratorPath, "bot_alternative_example", &example); err != nil {
+		return nil, err
+	}
+	if _, err := time.Parse("15:04", example.After); err != nil || len(example.Dates) == 0 {
+		return nil, errors.New("invalid bot_alternative_example")
+	}
+	for _, date := range example.Dates {
+		if _, err := time.Parse(time.DateOnly, date); err != nil {
+			return nil, errors.New("invalid bot_alternative_example.dates")
+		}
+		bundle.alternativeExample.DateRanges = append(bundle.alternativeExample.DateRanges, BookingDateRange{From: date, To: date})
+	}
+	bundle.alternativeExample.TimeWindows = []BookingTimeWindow{{From: example.After, FromExclusive: true}}
 	bundle.offerTTLMinutes = transitions.Spec.OfferTTLMinutes
 	if bundle.offerTTLMinutes < 1 || bundle.offerTTLMinutes > 30 {
 		return nil, errors.New("invalid " + draftOfferTTLRuleID + ": expected 1 to 30 minutes")
@@ -429,14 +520,16 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if !slices.Contains(bundle.historyOrdinals, "last") {
 		return nil, errors.New("missing last in appointment history ordinal contract")
 	}
-	bundle.prompts, err = loadBotPrompts(bundle.Sources)
-	if err != nil {
-		return nil, err
-	}
 	if err := bundle.dailyGreeting.compile(bundle.Sources[uxSpecPath]); err != nil {
 		return nil, err
 	}
 	if err := bundle.bookingContext.compile(bundle.Sources[routerSpecPath]); err != nil {
+		return nil, err
+	}
+	if err := bundle.dialogPolicy.compile(bundle.Sources[routerSpecPath]); err != nil {
+		return nil, err
+	}
+	if err := bundle.language.compile(bundle.Sources[routerSpecPath], bundle.bookingContext.Levels); err != nil {
 		return nil, err
 	}
 	if err := bundle.baseServices.compile(bundle.Sources[servicePolicyPath], bundle.bookingContext.Levels); err != nil {
@@ -449,6 +542,10 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 }
 
 
+func renderBotPrompt(key string, fields ...string) string {
+	return strings.NewReplacer(fields...).Replace(botPrompt(key))
+}
+
 func botPrompt(key string) string {
 	return activeSpecBundle.prompts[key]
 }
@@ -459,9 +556,12 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		path string
 		keys []string
 	}{
-		{routerSpecPath, []string{botRouterInstruction, botBranchInstruction, botServiceInstruction, botTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
-		{"specs/core/orchestrator.yaml", []string{"clarify"}},
-		{uxSpecPath, []string{"ux", "clarify_visit_services", "ask_branch_addresses", "booking_confirmation", "close_booking_search"}},
+		{routerSpecPath, []string{botRouterInstruction,
+			"untrusted_context", "price_only", "prior_preferences", "structured_normalization", "calendar_relations", "ordinals", "history_filters", "context_precedence", botBranchInstruction, botServiceInstruction, botTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
+		{"specs/core/orchestrator.yaml", []string{"clarify",
+			"quality_check", "example_prefix", "alternative_example", "output_contract", "array_type", "date_type", "time_type", "month_type", "fix_preamble", "fix_object", "fix_syntax", "fix_duplicate", "fix_trailing", "fix_extra", "fix_incomplete", "fix_type", "fix_format", "fix_repeat", "fix_parent", "fix_missing", "example_intent", "example_text", "example_severity", "example_mode", "example_fact"}},
+		{uxSpecPath, []string{"ux",
+			"master_unavailable_instruction", "response_order", "missing_branch_name", "missing_master_name", "unknown_price", "eligibility_note", "replacement_slots_found", "change_service_reply", "change_service_summary", "cancel_summary", "reschedule_summary", "current_master", "unknown_past_master", "same_master", "different_master", "past_master", "handoff_summary", "price_exact", "price_range", "duration_minutes", "service_details", "branch_details", "slot_line", "slot_master", "day_label", "visit_time", "last_time_pair", "clarify_visit_services", "ask_branch_addresses", "booking_confirmation", "close_booking_search"}},
 		{transitionSpecPath, []string{"alternative_expired", "recovery_clarify_intent", "recovery_ask_branch", "recovery_ask_service", "recovery_ask_master", "recovery_ask_date"}},
 		{slotOfferSpecPath, []string{"flexible_offer_heading", "flexible_clarify_heading", "flexible_offer_question", "flexible_single_question", "flexible_empty_range", "unavailable_times", "unavailable_generic", "nearby_heading", "no_matching_slots", "other_date_question"}},
 		{branchInformationSpecPath, []string{botBranchInformationInstruction}},
@@ -483,6 +583,39 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 				return nil, errors.New("missing bot_prompts." + key + " in " + source.path)
 			}
 			prompts[key] = document.Prompts[key]
+		}
+	}
+	for key, required := range map[string][]string{
+		"fix_type": {"{type}", "{field}"},
+		"fix_format": {"{field}"},
+		"fix_repeat": {"{field}"},
+		"fix_parent": {"{field}"},
+		"fix_missing": {"{fields}"},
+		"change_service_reply": {"{day}", "{time}"},
+		"change_service_summary": {"{details}", "{change}"},
+		"cancel_summary": {"{branch}", "{time}"},
+		"reschedule_summary": {"{branch}", "{time}", "{target}"},
+		"current_master": {"{master}"},
+		"unknown_past_master": {"{day}"},
+		"same_master": {"{master}"},
+		"different_master": {"{master}"},
+		"past_master": {"{day}", "{master}"},
+		"handoff_summary": {"{intent}", "{step}", "{branch}", "{service}", "{date}"},
+		"price_exact": {"{amount}"},
+		"price_range": {"{min}", "{max}"},
+		"duration_minutes": {"{minutes}"},
+		"service_details": {"{service}", "{details}"},
+		"branch_details": {"{branches}", "{details}"},
+		"slot_line": {"{branch}", "{day}", "{time}"},
+		"slot_master": {"{slot}", "{master}"},
+		"day_label": {"{day}", "{month}"},
+		"visit_time": {"{day}", "{time}"},
+		"last_time_pair": {"{first}", "{last}"},
+	} {
+		for _, field := range required {
+			if !strings.Contains(prompts[key], field) {
+				return nil, errors.New("missing "+field+" in bot_prompts."+key)
+			}
 		}
 	}
 	return prompts, nil

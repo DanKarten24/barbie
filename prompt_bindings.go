@@ -55,7 +55,7 @@ func compilePromptBindings(bundle *specBundle) error {
 		}
 		for i, stage := range binding.Stages {
 			switch stage {
-			case "ux", botBranchInstruction, botTimingInstruction, botServiceInstruction, botRouterInstruction, botAppointmentInstruction, botPromoInstruction, botBranchInformationInstruction, botServiceInformationInstruction, botComplaintInstruction, "prepare_cancel", "prepare_reschedule", "clarify":
+			case "ux", botBranchInstruction, botTimingInstruction, botServiceInstruction, botRouterInstruction, botAppointmentInstruction, botPromoInstruction, botBranchInformationInstruction, botServiceInformationInstruction, botComplaintInstruction, "prepare_cancel", "prepare_reschedule", "clarify", "quality_check":
 			default:
 				return fmt.Errorf("%s: unsupported bot_prompt_bindings stage %q", path, stage)
 			}
