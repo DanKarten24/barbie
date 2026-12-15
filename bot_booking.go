@@ -362,7 +362,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			turn.Reply = reply
 			event := addEvent("conversation-ux", "ok", "Приветствие за день", time.Now())
 			event.Detail = uxSpecPath + " · daily_greeting"
-			event.Why = "Первый ответ салона за день по Москве"
+			event.Why = "Первый ответ салона за день"
 			if greetingAt.IsZero() {
 				event.Why = "Салон уже отвечал сегодня"
 			}
