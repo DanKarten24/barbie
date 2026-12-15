@@ -146,6 +146,9 @@ func TestPopularityPostgres(t *testing.T) {
 	for _, id := range []int64{1, 2} {
 		w := httptest.NewRecorder()
 		showPopularity(db)(w, httptest.NewRequest("GET", "/popularity", nil), tenant{ID: id}, account{})
+		if !strings.Contains(w.Body.String(), "sidebar-menu") || strings.Count(w.Body.String(), "</th>") != 3 || !strings.Contains(w.Body.String(), "рейтинг филиала") {
+			t.Fatal("missing menu, heading or three-column table")
+		}
 		if w.Code != 200 || strings.Contains(w.Body.String(), "Снятие") != (id == 1) {
 			t.Fatal(id, w.Code)
 		}

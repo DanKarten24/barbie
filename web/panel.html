@@ -8,6 +8,7 @@
   <script defer src="/assets/panel.js"></script>
 </head>
 <body class="panel">
+  {{block "panel-navigation" .}}
   {{if .Admin}}<script>
   document.addEventListener("DOMContentLoaded", () => {
     const dot = document.getElementById("alarm-dot");
@@ -40,6 +41,7 @@
     </nav>
   </aside>
   <header class="topbar"><span class="profile">{{.Login}}</span></header>
+  {{end}}
   <main aria-label="{{if .Alerts}}Алерты{{else if .Logs}}Логи{{else if .Settings}}Настройки{{else}}Диалоги{{end}}">
     {{if .Alerts}}
     <section class="alerts"><h1>Алерты</h1>

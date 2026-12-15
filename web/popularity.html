@@ -1,12 +1,56 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Популярность услуг</title><link rel="stylesheet" href="/assets/panel.css"></head>
-<body><main class="pop-report"><nav><a href="/settings">← Настройки</a></nav>
-<h1>Популярность услуг</h1>
-<p>За {{.Days}} полных дней по дате визита. Обновление в {{printf "%02d" .Hour}}:00 МСК.</p>
-<div class="pop-branches">{{range .Branches}}<section><strong>{{.Name}}</strong> · {{.Status}}<p>По {{.Through}} включительно<br>Обновлено {{.Updated}} МСК</p>
-{{if .CanRefresh}}<form method="post" action="/popularity"><input type="hidden" name="branch" value="{{.ID}}"><button>Пересчитать {{$.Days}} дней</button></form>{{end}}</section>{{end}}</div>
-<form action="/popularity"><select name="branch" aria-label="Филиал"><option value="0">Все филиалы</option>{{range .Branches}}<option value="{{.ID}}" {{if eq $.Branch .ID}}selected{{end}}>{{.Name}}</option>{{end}}</select>
-<input name="q" aria-label="Название услуги" placeholder="Поиск по услуге" value="{{.Search}}"><button>Показать</button></form>
-<p>В рейтинг входят все записи, включая удалённые и неявки. Одна услуга учитывается один раз в каждой записи. Столбцы могут пересекаться. Сумма по записям не равна выручке.</p>
-<div class="pop-grid"><table><thead><tr><th>Услуга</th><th>Филиал</th><th>Записей ↓</th><th>Пришли</th><th>Неявки</th><th>Подтверждены</th><th>Удалены</th><th>Онлайн</th><th>Сумма, ₽</th></tr></thead>
-<tbody>{{range .Rows}}<tr><td>{{.Title}}<small> · {{.ID}}</small></td><td>{{.Branch}}</td><td><strong>{{.Bookings}}</strong></td><td>{{.Attended}}</td><td>{{.Missed}}</td><td>{{.Confirmed}}</td><td>{{.Deleted}}</td><td>{{.Online}}</td><td>{{.Price}}</td></tr>{{else}}<tr><td colspan="9">Нет данных для выбранных условий</td></tr>{{end}}</tbody></table></div></main></body></html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Популярность услуг</title>
+  <link rel="stylesheet" href="/assets/panel.css">
+  <script defer src="/assets/panel.js"></script>
+</head>
+<body class="panel">
+{{template "panel-navigation" .Navigation}}
+<main class="pop-main" aria-label="Популярность услуг">
+<section class="pop-report">
+  <a href="/settings">← Настройки</a>
+  <h1>Популярность услуг</h1>
+  <p>Если под запрос клиента подходят несколько услуг, бот использует рейтинг филиала, чтобы выбрать наиболее популярную.</p>
+  <form class="pop-filters" action="/popularity">
+    <select name="branch" aria-label="Филиал">
+      <option value="0">Все филиалы</option>
+      {{range .Branches}}<option value="{{.ID}}" {{if eq $.Branch .ID}}selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+    <input name="q" aria-label="Название услуги" placeholder="Поиск по услуге" value="{{.Search}}">
+    <button>Показать</button>
+  </form>
+  <div class="pop-grid">
+    <table>
+      <thead><tr><th>Услуга</th><th>Филиал</th><th aria-sort="descending">Записей</th></tr></thead>
+      <tbody>
+        {{range .Rows}}
+        <tr><td>{{.Title}}</td><td>{{.Branch}}</td><td><strong>{{.Bookings}}</strong></td></tr>
+        {{else}}
+        <tr><td colspan="3">Нет данных для выбранных условий</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  <h2>Обновление данных</h2>
+  <p>Рейтинг за {{.Days}} дней обновляется ежедневно в {{printf "%02d" .Hour}}:00 МСК</p>
+  <div class="pop-branches">
+    {{range .Branches}}
+    <section>
+      <div><strong>{{.Name}}</strong> · {{.Status}}</div>
+      <p>По {{.Through}} включительно<br>Обновлено {{.Updated}} МСК</p>
+      {{if .CanRefresh}}
+      <form method="post" action="/popularity">
+        <input type="hidden" name="branch" value="{{.ID}}">
+        <button>Пересчитать {{$.Days}} дней</button>
+      </form>
+      {{end}}
+    </section>
+    {{end}}
+  </div>
+</section>
+</main>
+</body>
+</html>

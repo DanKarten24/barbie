@@ -18,6 +18,7 @@ type popularityRow struct {
 	Price                                                      string
 }
 type popularityPage struct {
+	Navigation panelPage
 	Days, Hour int
 	Branch     int64
 	Search     string
@@ -26,7 +27,7 @@ type popularityPage struct {
 }
 
 func showPopularity(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, account) {
-	return func(w http.ResponseWriter, r *http.Request, t tenant, _ account) {
+	return func(w http.ResponseWriter, r *http.Request, t tenant, u account) {
 		w.Header().Set("Cache-Control", "no-store")
 		ctx := r.Context()
 		if r.Method == "POST" {
@@ -45,7 +46,7 @@ func showPopularity(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant,
 			return
 		}
 		p := activeSpecBundle.baseServices.Popularity
-		page := popularityPage{Days: p.Days, Hour: p.Hour, Search: strings.TrimSpace(r.URL.Query().Get("q"))}
+		page := popularityPage{Navigation: panelPage{Settings: true, Admin: true, Login: u.Login}, Days: p.Days, Hour: p.Hour, Search: strings.TrimSpace(r.URL.Query().Get("q"))}
 		page.Branch, _ = strconv.ParseInt(r.URL.Query().Get("branch"), 10, 64)
 		rows, err := db.QueryContext(ctx, `SELECT b.id,coalesce(nullif(s.branch_name,''),'Филиал '||b.id),
 CASE WHEN started_at IS NOT NULL AND retry_at>now() THEN 'Обновляется' WHEN retry_at IS NOT NULL THEN 'Ожидает повтора' WHEN requested_at IS NOT NULL THEN 'В очереди' WHEN through_day IS NULL THEN 'Ожидает загрузки' WHEN updated_at<now()-interval '72 hours' THEN 'Данные устарели' ELSE 'Готово' END,
