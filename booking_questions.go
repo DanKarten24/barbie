@@ -117,14 +117,11 @@ var decisionCapabilities = map[string]decisionCapability{
 		preempt:  map[string]string{"escalation_required": "handoff"},
 	},
 	"consultation_scope": {
-		facts: []string{"requires_human", "no_catalog_fact_requested", "branch_unresolved"},
-		requiredByAction: map[string][]string{
-			"handoff":    {},
-			"ask_branch": {"branch_unresolved"},
-		},
-		fallback:      "read_service_catalog",
-		blockFallback: [][]string{{"requires_human"}, {"no_catalog_fact_requested"}, {"branch_unresolved"}},
-		preempt:       map[string]string{"requires_human": "handoff"},
+		facts:            []string{"requires_human", "no_catalog_fact_requested"},
+		requiredByAction: map[string][]string{"handoff": {}},
+		fallback:         "read_service_catalog",
+		blockFallback:    [][]string{{"requires_human"}, {"no_catalog_fact_requested"}},
+		preempt:          map[string]string{"requires_human": "handoff"},
 	},
 	"consultation_facts": {
 		facts: []string{"service_unresolved", "price_requested", "price_missing", "duration_requested", "duration_missing"},

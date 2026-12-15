@@ -85,7 +85,7 @@ type botAppointmentRequest struct {
 }
 
 type botConsultation struct {
-	PriceRequested, DurationRequested, RequiresHuman bool
+	PriceRequested, DurationRequested, RequiresHuman, EligibilityRequested bool
 }
 
 type botComplaint struct {
@@ -798,6 +798,10 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		d.Intent, d.NewBooking = "booking_declined", false
 		addEvent("orchestrator-route", "ok", "Явный отказ от подбора", time.Now()).Detail = routerSpecPath + " · bot_booking_context.explicit_decline"
 	}
+	if d.PriceOnly && (d.Intent == "intent_booking_create" || d.Intent == "unknown") &&
+		(previous.Intent != "intent_booking_create" || previous.Branch.ID == 0) {
+		d.Intent, d.NewBooking = "intent_consultation", false
+	}
 	turn.Intent = d.Intent
 	if d.Intent == "intent_booking_create" && (d.NewBooking || previous.ConfirmedOfferID != "") {
 		previous = botState{Version: original.Version}
@@ -1249,55 +1253,66 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			return turn
 		}
 		info := query.Consultation
-		useBookingBranch(&query, previous, branches)
-		var branch BookingBranch
-		if len(query.BranchIDs) == 1 {
-			for _, candidate := range branches {
-				if candidate.ID == query.BranchIDs[0] {
-					branch = candidate
-				}
-			}
-		} else if len(query.BranchIDs) == 0 && len(branches) == 1 {
-			branch = branches[0]
+		if priceOnly {
+			info.PriceRequested = true
 		}
-		switch decide("consultation_scope", map[string]bool{
+		if decide("consultation_scope", map[string]bool{
 			"requires_human": info.RequiresHuman,
 			"no_catalog_fact_requested": !info.PriceRequested && !info.DurationRequested,
-			"branch_unresolved": branch.ID == 0,
-		}) {
-		case "handoff":
+		}) == "handoff" {
 			handoff(d.Intent)
 			return turn
-		case "ask_branch":
-			draft.Action = "ask_branch"
-			return turn
 		}
-		catalogStart = time.Now()
-		dispatch("Запрашиваю каталог услуг", "Проверить цену и длительность услуги")
-		services, err := booking.GetServices(ctx, branch.ID)
-		if err != nil {
-			addEvent("service-catalog-read", "error", "catalog_unavailable", catalogStart)
-			fail("catalog_unavailable")
-			return turn
+		useBookingBranch(&query, previous, branches)
+		if len(query.BranchIDs) == 0 {
+			if id, _ := rememberedBranch(ctx, branches); id != 0 {
+				query.BranchIDs = []int64{id}
+			}
 		}
-		addEvent("service-catalog-read", "ok", "branch_catalog", catalogStart)
-		traceCatalog(ctx, branch.ID, services)
-		in.State.Branch, in.Services = branch, services
+		var catalog consultationCatalog
+		for _, branch := range branches {
+			if len(query.BranchIDs) > 0 && !slices.Contains(query.BranchIDs, branch.ID) {
+				continue
+			}
+			catalogStart = time.Now()
+			dispatch("Запрашиваю каталог услуг", "Проверить цену и длительность в филиале "+shortBranchName(branch.Name))
+			services, err := booking.GetServices(ctx, branch.ID)
+			if err != nil {
+				addEvent("service-catalog-read", "error", "catalog_unavailable", catalogStart)
+				fail("catalog_unavailable")
+				return turn
+			}
+			addEvent("service-catalog-read", "ok", "branch_catalog", catalogStart)
+			traceCatalog(ctx, branch.ID, services)
+			catalog.add(branch, services)
+		}
+		in.Services = catalog.options
+		in.State.Branch, in.State.Service = BookingBranch{}, BookingService{}
+		if len(catalog.branches) == 1 {
+			in.State.Branch = catalog.branches[0]
+			if previous.Branch.ID == in.State.Branch.ID {
+				in.State.Service = previous.Service
+			}
+		}
+		if in.State.RequestedService == "" {
+			facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
+			in.State.RequestedService = facts["Service"].Value
+		}
 		match, err := route(in, botServiceInstruction, "booking-extraction", "consultation_service_checked")
 		if err != nil {
 			return turn
 		}
-		index := slices.IndexFunc(services, func(service BookingService) bool { return service.ID == match.ServiceID })
-		var service BookingService
-		if index >= 0 {
-			service = services[index]
+		ids := match.CandidateIDs
+		if match.ServiceID != 0 {
+			ids = []int64{match.ServiceID}
 		}
+		lines, missingPrice, missingDuration := catalog.lines(ids, info)
 		switch decide("consultation_facts", map[string]bool{
-			"service_unresolved": service.ID == 0,
+			"service_unresolved": len(ids) == 0,
 			"price_requested": info.PriceRequested,
-			"price_missing": service.PriceMin == nil || service.PriceMax == nil,
+			"price_missing": missingPrice,
 			"duration_requested": info.DurationRequested,
-			"duration_missing": service.DurationSeconds <= 0,
+			"duration_missing": missingDuration,
 		}) {
 		case "handoff":
 			handoff(d.Intent)
@@ -1305,14 +1320,17 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			draft.Action = "ask_service"
 		case "answer_service_information":
 			draft.Action = "answer_service_information"
-			facts := []string{modelText(shortBranchName(branch.Name)), modelText(service.Name)}
-			if info.PriceRequested {
-				facts = append(facts, catalogPriceText(service))
+			if info.PriceRequested && !info.DurationRequested {
+				draft.Action = "answer_price"
 			}
-			if info.DurationRequested {
-				facts = append(facts, fmt.Sprintf("%d мин.", (service.DurationSeconds+59)/60))
+			if info.EligibilityRequested {
+				lines = append(lines, "У администратора можно уточнить, делают ли процедуру в вашем случае.")
 			}
-			turn.Reply = strings.Join(facts, " — ")
+			turn.Reply = strings.Join(lines, "\n")
+			addEvent("conversation-ux", "ok", draft.Action, time.Now())
+			if detailed {
+				traceLog.data(ids, turn.Reply)
+			}
 		}
 		return turn
 	case "read_branch_information":
@@ -2502,6 +2520,14 @@ func botValidate(in botModelInput, d botDecision) error {
 	if d.BranchID != 0 && (d.BranchID < 0 || !slices.ContainsFunc(in.Branches, func(b BookingBranch) bool { return b.ID == d.BranchID })) {
 		return errors.New("branch_outside_catalog")
 	}
+	if in.State.Intent == "intent_consultation" {
+		for i, id := range d.CandidateIDs {
+			if d.ServiceID != 0 || id <= 0 || slices.Contains(d.CandidateIDs[:i], id) ||
+				!slices.ContainsFunc(in.Services, func(s BookingService) bool { return s.ID == id }) {
+				return errors.New("invalid_consultation_candidates")
+			}
+		}
+	}
 	if d.ServiceID != 0 && (d.ServiceID < 0 || !slices.ContainsFunc(in.Services, func(s BookingService) bool { return s.ID == d.ServiceID })) {
 		return errors.New("service_outside_catalog")
 	}
@@ -2583,6 +2609,7 @@ var botActionLabels = map[string]string{
 	"ask_date_days":          "Уточнить числа",
 	"no_slots_in_range":      "Предложить другой диапазон дат",
 	"ask_date":               "Уточнить дату",
+	"answer_service_information": "Сообщить цены и длительность",
 	"answer_price":           "Сообщить стоимость",
 	"offer_slots":            "Предложить свободное время",
 	"ask_confirmation":       "Запросить подтверждение записи",
@@ -2605,6 +2632,7 @@ var botActionReasons = map[string]string{
 	"ask_service":            "Услуга не определена",
 	"ask_master":             "Мастер не определён",
 	"ask_date":               "Для поиска нужна актуальная дата",
+	"answer_service_information": "Условия проверены по каталогу услуг",
 	"answer_price":           "Клиент спросил стоимость",
 	"offer_slots":            "Есть доступные окна",
 	"ask_confirmation":       "Клиент выбрал окно",

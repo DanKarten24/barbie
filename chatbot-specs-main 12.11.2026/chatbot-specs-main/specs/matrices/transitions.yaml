@@ -130,7 +130,6 @@ spec:
     consultation_scope:
     - {id: requires_human, all: [requires_human], action: handoff}
     - {id: no_catalog_fact_requested, all: [no_catalog_fact_requested], action: handoff}
-    - {id: branch_unresolved, all: [branch_unresolved], action: ask_branch}
     - {id: fallback, action: read_service_catalog}
     consultation_facts:
     - {id: service_unresolved, all: [service_unresolved], action: ask_service}

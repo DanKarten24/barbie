@@ -13,9 +13,10 @@ metadata:
   created: '2026-06-10T00:00:00Z'
 bot_prompts:
   service_information: |-
-    Return only BranchIDs (IDs from the supplied directory), PriceRequested, DurationRequested, and RequiresHuman (booleans).
-    Mark price or duration only if requested. Resolve a branch explicitly specified now or clearly referenced in the active conversation. Leave BranchIDs empty otherwise.
-    Set RequiresHuman for medical questions, contraindications, desired results or guarantees, composition details, promotions, or any request other than checking catalog price or duration for a service. Do not invent facts.
+    Return only BranchIDs (array of IDs from the supplied directory), PriceRequested, DurationRequested, EligibilityRequested, and RequiresHuman (booleans).
+    Mark price and duration independently, only when requested. A request for several prices or a price list counts as PriceRequested. Include each explicitly requested branch or a branch clearly referenced in this conversation. The current question takes priority over earlier choices. Leave BranchIDs empty to compare all branches when no location is specified. Never infer a branch from a list of addresses or a past visit.
+    Set EligibilityRequested when the customer also asks if a service is offered for a particular customer group, method or condition that a catalog price alone cannot confirm. A routine question about whether a service is offered alongside its price or duration can be answered with catalog facts and a caveat. For “занимаетесь ли мужскими бровями (включая депиляцию) и какие цены?” set PriceRequested=true, DurationRequested=false, EligibilityRequested=true and RequiresHuman=false.
+    Always set RequiresHuman=true for medical questions, contraindications, desired results or guarantees, composition details, promotions, or requests requiring professional judgment, even when a price is also requested. Set RequiresHuman=true if neither price nor duration is requested. Do not invent facts.
 runtime_contract:
   module_id: intent_consultation
   module_version: v1

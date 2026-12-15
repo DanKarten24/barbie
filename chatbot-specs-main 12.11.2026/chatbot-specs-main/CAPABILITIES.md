@@ -379,11 +379,10 @@
 
 ## consultation_scope
 
-Доступные факты — `requires_human`, `no_catalog_fact_requested`, `branch_unresolved`.
+Доступные факты — `requires_human`, `no_catalog_fact_requested`.
 
 | Условное действие | Обязательны все | Нужен хотя бы один |
 |---|---|---|
-| `ask_branch` | `branch_unresolved` | — |
 | `handoff` | — | — |
 
 Последний исход — `read_service_catalog`.
@@ -392,7 +391,6 @@
 
 - `requires_human`
 - `no_catalog_fact_requested`
-- `branch_unresolved`
 
 Обязательный приоритет
 

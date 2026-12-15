@@ -206,6 +206,7 @@ func modelText(message string) string {
 }
 
 type modelEntity struct {
+	Category string `json:",omitempty"`
 	ID             int64
 	Name           string
 	Address        string `json:",omitempty"`
@@ -344,11 +345,11 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in botModel
 	case botServiceInformationInstruction:
 		var result struct {
 			BranchIDs                                        []int64
-			PriceRequested, DurationRequested, RequiresHuman bool
+			PriceRequested, DurationRequested, RequiresHuman, EligibilityRequested bool
 		}
 		usage, err := call(&result)
 		return botDecision{BranchIDs: result.BranchIDs, Consultation: botConsultation{
-			PriceRequested: result.PriceRequested, DurationRequested: result.DurationRequested, RequiresHuman: result.RequiresHuman,
+			EligibilityRequested: result.EligibilityRequested, PriceRequested: result.PriceRequested, DurationRequested: result.DurationRequested, RequiresHuman: result.RequiresHuman,
 		}}, usage, err
 	case botBranchInformationInstruction:
 		var result struct {
@@ -378,7 +379,7 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in botModel
 			UseLastVisit: result.UseLastVisit, ResumeBooking: result.ResumeBooking, BranchUnclear: result.BranchUnclear, ChangeService: result.ChangeService,
 			BranchIDs: result.BranchIDs, RequestedService: result.RequestedService, Date: result.Date, DateFrom: result.DateFrom, DateTo: result.DateTo, Month: result.Month, MonthPart: result.MonthPart, DateNeedsClarification: result.DateNeedsClarification, After: result.After, AfterExclusive: result.AfterExclusive, Time: result.Time, Confirm: result.Confirm, Alternative: result.Alternative, Nearest: result.Nearest}, usage, err
 	case botServiceInstruction:
-		if activeSpecBundle.baseServices.Popularity.Enabled && in.State.Intent == "intent_booking_create" && in.State.Service.ID == 0 && len(in.Services) > 1 {
+		if in.State.Intent == "intent_consultation" || (activeSpecBundle.baseServices.Popularity.Enabled && in.State.Intent == "intent_booking_create" && in.State.Service.ID == 0 && len(in.Services) > 1) {
 			var result struct {
 				ServiceID int64
 				CandidateIDs []int64

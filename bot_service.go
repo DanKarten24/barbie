@@ -201,7 +201,11 @@ func botServicePayload(ctx context.Context, in botModelInput) any {
 	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
 	services := make([]modelEntity, 0, len(in.Services))
 	for _, s := range in.Services {
-		services = append(services, modelEntity{ID: s.ID, Name: s.Name})
+		entity := modelEntity{ID: s.ID, Name: s.Name}
+		if in.State.Intent == "intent_consultation" {
+			entity.Category = s.Category
+		}
+		services = append(services, entity)
 	}
 	return struct {
 		Message          string
@@ -213,4 +217,99 @@ func botServicePayload(ctx context.Context, in botModelInput) any {
 		ServiceID        int64
 		Services         []modelEntity
 	}{modelText(in.Message), history, in.State.Intent, in.State.Branch.ID, modelText(in.State.RequestedService), in.State.MasterLevel, in.State.Service.ID, services}
+}
+
+
+// Matching runs once over distinct names. IDs here are local to the
+// consultation and never reach YCLIENTS as service or booking identifiers.
+type consultationCatalog struct {
+	branches []BookingBranch
+	options  []BookingService
+	byName   map[string]int64
+	rows     map[int64][]consultationRow
+}
+
+type consultationRow struct {
+	branch  BookingBranch
+	service BookingService
+}
+
+func (c *consultationCatalog) add(branch BookingBranch, services []BookingService) {
+	if c.rows == nil {
+		c.rows = make(map[int64][]consultationRow)
+		c.byName = make(map[string]int64)
+	}
+	c.branches = append(c.branches, branch)
+	for _, s := range services {
+		if s.ID <= 0 || strings.TrimSpace(s.Name) == "" {
+			continue
+		}
+		key := serviceKey(s.Name)
+		id := c.byName[key]
+		if id == 0 {
+			id = s.ID
+			if _, used := c.rows[id]; used {
+				id = int64(len(c.options) + 1)
+				for len(c.rows[id]) > 0 {
+					id++
+				}
+			}
+			c.byName[key] = id
+			c.options = append(c.options, BookingService{ID: id, Name: s.Name, Category: s.Category})
+		}
+		c.rows[id] = append(c.rows[id], consultationRow{branch, s})
+	}
+}
+
+func (c consultationCatalog) lines(ids []int64, info botConsultation) (lines []string, missingPrice, missingDuration bool) {
+	for _, id := range ids {
+		rows := c.rows[id]
+		if len(rows) == 0 {
+			continue
+		}
+		var variants []string
+		locations := map[string][]int64{}
+		for _, row := range rows {
+			s := row.service
+			var parts []string
+			if info.PriceRequested {
+				if s.PriceMin == nil || s.PriceMax == nil {
+					missingPrice = true
+					continue
+				}
+				parts = append(parts, catalogPriceText(s))
+			}
+			if info.DurationRequested {
+				if s.DurationSeconds <= 0 {
+					missingDuration = true
+					continue
+				}
+				parts = append(parts, fmt.Sprintf("%d мин.", (s.DurationSeconds+59)/60))
+			}
+			value := strings.Join(parts, " — ")
+			if _, ok := locations[value]; !ok {
+				variants = append(variants, value)
+			}
+			if !slices.Contains(locations[value], row.branch.ID) {
+				locations[value] = append(locations[value], row.branch.ID)
+			}
+		}
+		name := modelText(rows[0].service.Name)
+		for _, value := range variants {
+			var labels []string
+			if len(c.branches) == 1 || len(locations[value]) != len(c.branches) || len(variants) > 1 {
+				for _, b := range c.branches {
+					if slices.Contains(locations[value], b.ID) {
+						labels = append(labels, modelText(shortBranchName(b.Name)))
+					}
+				}
+			}
+			line := name + " — " + value
+			if len(labels) > 0 {
+				line = strings.Join(labels, ", ") + " — " + line
+			}
+			lines = append(lines, line)
+		}
+	}
+	return
 }
