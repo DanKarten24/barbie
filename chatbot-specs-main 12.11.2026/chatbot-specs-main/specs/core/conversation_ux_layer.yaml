@@ -45,6 +45,8 @@ bot_prompts:
     Подтверждаете запись?
   close_booking_search: |-
     Хорошо, будем ждать вас в другой раз 🤍
+  ask_previous_branch: |-
+    В прошлой записи был указан адрес {previous}. Куда вам удобнее подойти в этот раз — {addresses}?
   ask_branch_addresses: |-
     Наши адреса — {addresses}. Куда вам удобнее подойти?
   clarify_visit_services: |-

@@ -157,6 +157,21 @@ func (r baseServiceRule) fallbackIDs(in botModelInput) []int64 {
 	return ids
 }
 
+func (p baseServicePolicy) recipientService(ctx context.Context, i int, state botState) string {
+	if variants := p.Rules[i].ByGender; len(variants) > 0 {
+		facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
+		phrase := variants[facts["GenderHint"].Value]
+		if facts["OtherRecipient"].Value != "" || len(state.Participants) > 0 {
+			phrase = ""
+		}
+		if phrase == "" {
+			phrase = variants["default"]
+		}
+		return phrase
+	}
+	return state.RequestedService
+}
+
 // Only use a different tier when the named master offers exactly one
 // matching variant. Keep the client's explicit level intact.
 func (p baseServicePolicy) forMaster(ctx context.Context, catalog BookingCatalog, in botModelInput) (botModelInput, error) {
@@ -164,20 +179,11 @@ func (p baseServicePolicy) forMaster(ctx context.Context, catalog BookingCatalog
 	if !ok || in.State.Service.ID != 0 {
 		return in, nil
 	}
-	if variants := p.Rules[i].ByGender; len(variants) > 0 {
-		facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
-		phrase := variants[facts["GenderHint"].Value]
-		if facts["OtherRecipient"].Value != "" || len(in.State.Participants) > 0 {
-			phrase = ""
-		}
-		if phrase == "" {
-			phrase = variants["default"]
-		}
-		if phrase == "" {
-			return in, nil
-		}
-		in.State.RequestedService = phrase
+	phrase := p.recipientService(ctx, i, in.State)
+	if phrase == "" {
+		return in, nil
 	}
+	in.State.RequestedService = phrase
 	if in.State.RequestedMaster == "" {
 		return in, nil
 	}

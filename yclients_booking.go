@@ -284,23 +284,30 @@ func (b yclientsBooking) GetServices(ctx context.Context, id int64) ([]BookingSe
 	return b.services(ctx, branch.CompanyID, 0)
 }
 
+type ycStaff struct {
+	ID             ycID
+	Name           string
+	Specialization string
+	Bookable       *bool
+}
+
+func (m ycStaff) available() bool {
+	return m.ID > 0 && (m.Bookable == nil || *m.Bookable)
+}
+
 func (b yclientsBooking) masters(ctx context.Context, companyID, serviceID int64, bindings bool) ([]BookingMaster, error) {
 	query := url.Values{}
 	if serviceID > 0 {
 		query.Add("service_ids[]", strconv.FormatInt(serviceID, 10))
 	}
-	var data []struct {
-		ID             ycID
-		Name           string
-		Specialization string
-	}
+	var data []ycStaff
 	_, err := b.request(ctx, "masters", fmt.Sprintf("/book_staff/%d", companyID), query, nil, false, &data)
 	if err != nil {
 		return nil, err
 	}
 	result := make([]BookingMaster, 0, len(data))
 	for _, item := range data {
-		if item.ID <= 0 {
+		if !item.available() {
 			continue
 		}
 		master := BookingMaster{ID: int64(item.ID), Name: item.Name, Specialization: item.Specialization}

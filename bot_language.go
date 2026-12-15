@@ -172,6 +172,7 @@ func (p languagePolicy) correctRoute(d *botDecision, previous botState, message 
 
 type dialogPolicy struct {
 	VisitBranch           *bool `yaml:"automatic_visit_branch"`
+	StaffHistory          *bool `yaml:"named_master_history"`
 	StaffBranch           *bool `yaml:"branch_by_master"`
 	RememberedSchedule    *bool `yaml:"use_remembered_schedule"`
 	ConsultationBooking   *bool `yaml:"consultation_booking_branch"`
@@ -190,6 +191,9 @@ func (p *dialogPolicy) compile(source string) error {
 	}
 	if p.VisitBranch == nil {
 		return fmt.Errorf("%s: missing bot_dialog_policy.automatic_visit_branch", routerSpecPath)
+	}
+	if p.StaffHistory == nil {
+		return fmt.Errorf("%s: missing bot_dialog_policy.named_master_history", routerSpecPath)
 	}
 	if p.StaffBranch == nil {
 		return fmt.Errorf("%s: missing bot_dialog_policy.branch_by_master", routerSpecPath)

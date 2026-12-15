@@ -351,6 +351,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		if !strings.HasPrefix(action, "Определяю") { traceLog.purpose = why }
 	}
 	// Registered before draft generation so templates and model replies share this step.
+	var previousAddress string
 	var greetingAt time.Time
 	var historyLoaded bool
 	defer func() {
@@ -431,9 +432,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				}
 			}
 			if *activeSpecBundle.dialogPolicy.BranchAddresses && len(addresses) > 1 {
-				turn.Reply = strings.ReplaceAll(botPrompt("ask_branch_addresses"), "{addresses}", strings.Join(addresses, ", "))
+				key := "ask_branch_addresses"
+				if previousAddress != "" && slices.Contains(addresses, previousAddress) {
+					key = "ask_previous_branch"
+				}
+				turn.Reply = renderBotPrompt(key, "{addresses}", strings.Join(addresses, ", "), "{previous}", previousAddress)
 				event := addEvent("conversation-ux", "ok", draft.Action, time.Now())
-				event.Detail = uxSpecPath + " · ask_branch_addresses"
+				event.Detail = uxSpecPath + " · " + key
 				if detailed {
 					traceLog.data(addresses, turn.Reply)
 				}
@@ -1704,23 +1709,38 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		state.Branch.ID == 0 && len(state.BranchChoices) == 0 && state.RequestedMaster != "" &&
 		!d.AnyMaster && !d.UseLastVisit && !slices.ContainsFunc(state.Alternatives, alternativeMasters) {
 		saved := snapshot.After["Branch"]
-		for _, branch := range branches {
-			if saved.Source == fmt.Sprintf("staff:%d", branch.ID) && saved.Value == shortBranchName(branch.Name) &&
-				serviceKey(snapshot.After["Master"].Value) == serviceKey(state.RequestedMaster) {
-				d.BranchIDs, d.BranchID = []int64{branch.ID}, branch.ID
-			}
-		}
-		if d.BranchID == 0 && (saved.Value == "" || strings.HasPrefix(saved.Source, "visit:")) {
+		if saved.Value == "" || strings.HasPrefix(saved.Source, "visit:") || strings.HasPrefix(saved.Source, "staff:") {
 			started := time.Now()
 			name := state.RequestedMaster
 			if prior := snapshot.After["Master"].Value; len(catalogWords(name)) == 1 && len(catalogWords(prior)) == 2 &&
 				slices.Contains(catalogWords(prior), catalogWords(name)[0]) {
 				name = prior
 			}
-			match, lookupErr := findStaffBranch(ctx, booking, branches, name, state.RequestedService)
+			matches, lookupErr := staffDirectoryMatches(ctx, booking, branches, name)
+			var pref staffPreference
+			query := *state
+			query.RequestedMaster = name
+			if lookupErr == nil {
+				policy := activeSpecBundle.baseServices
+				i, known := policy.lookup[serviceKey(query.RequestedService)]
+				generic := known && len(policy.Rules[i].ByGender) > 0 && query.Service.ID == 0
+				if ownBooking && (!useMemory || memoryIndex >= 0) && len(state.Alternatives) == 0 && (generic || len(matches) > 1) {
+					pref = staffHistoryPreference(ctx, booking, matches, name, now, addEvent)
+					if generic && !strings.HasPrefix(facts["GenderHint"].Source, "haircut:") {
+						if phrase := pref.service(query.RequestedService); phrase != "" {
+							query.RequestedService = phrase
+						}
+					}
+				}
+				matches, lookupErr = filterStaffAvailability(ctx, booking, matches, query)
+			}
 			if lookupErr != nil {
 				addEvent("master-directory-read", "error", "masters_unavailable", started)
-			} else if match.branch.ID != 0 {
+			} else if len(matches) == 1 {
+				match := matches[0]
+				if query.RequestedService != state.RequestedService {
+					d.RequestedService, state.RequestedService = query.RequestedService, query.RequestedService
+				}
 				d.BranchIDs, d.BranchID = []int64{match.branch.ID}, match.branch.ID
 				d.RequestedMaster, state.RequestedMaster = match.master.Name, match.master.Name
 				in.State = *state
@@ -1733,6 +1753,20 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 					rememberBranch(match.branch, "staff")
 				}
 			} else {
+				if len(matches) > 1 {
+					var options []BookingBranch
+					for _, branch := range branches {
+						if slices.ContainsFunc(matches, func(m staffBranchMatch) bool { return m.branch.ID == branch.ID }) {
+							options = append(options, branch)
+							if branch.ID == pref.branchID {
+								previousAddress = shortBranchName(branch.Name)
+							}
+						}
+					}
+					if len(options) > 1 {
+						in.Branches = options
+					}
+				}
 				addEvent("master-directory-read", "ok", "Нет однозначного филиала мастера", started)
 			}
 		}

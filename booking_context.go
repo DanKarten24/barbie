@@ -19,6 +19,7 @@ type bookingPreferences struct {
 }
 
 type bookingContextPolicy struct {
+	Confirmations confirmationPolicy `yaml:"confirmation_history"`
 	HistoryHours int               `yaml:"history_hours"`
 	Levels       map[string]string `yaml:"master_levels"`
 	Decline      string `yaml:"explicit_decline"`
@@ -28,6 +29,9 @@ type bookingContextPolicy struct {
 
 func (p *bookingContextPolicy) compile(source string) error {
 	if err := validateSpecSection(source, routerSpecPath, "bot_booking_context", p); err != nil {
+		return err
+	}
+	if err := p.Confirmations.compile(); err != nil {
 		return err
 	}
 	if p.HistoryHours < 1 || p.HistoryHours > 168 || len(p.Levels) == 0 {
@@ -212,8 +216,35 @@ func branchChoiceFromHistory(ctx context.Context, branches []BookingBranch) (int
 }
 
 func lastVisitBranch(ctx context.Context, booking Booking, branches []BookingBranch, phone string, now time.Time) (int64, error) {
-	var latest time.Time
-	var id int64
+	visit, err := latestAttendedVisit(ctx, booking, branches, phone, now, nil)
+	return visit.BranchID, err
+}
+
+// Only consult branches with a current directory match. Staff IDs are local
+// to a branch, so the same display name elsewhere cannot supply a service.
+func lastStaffVisit(ctx context.Context, booking Booking, candidates []staffBranchMatch, phone string, now time.Time) (BookingAppointment, error) {
+	var branches []BookingBranch
+	staff := make(map[int64]map[int64]bool)
+	for _, candidate := range candidates {
+		id := candidate.branch.ID
+		if id <= 0 || candidate.master.ID <= 0 {
+			continue
+		}
+		if staff[id] == nil {
+			branches = append(branches, candidate.branch)
+			staff[id] = make(map[int64]bool)
+		}
+		staff[id][candidate.master.ID] = true
+	}
+	return latestAttendedVisit(ctx, booking, branches, phone, now, staff)
+}
+
+func latestAttendedVisit(ctx context.Context, booking Booking, branches []BookingBranch, phone string, now time.Time, staff map[int64]map[int64]bool) (BookingAppointment, error) {
+	if phone == "" {
+		return BookingAppointment{}, nil
+	}
+	var latest BookingAppointment
+	var ambiguous bool
 	for _, b := range branches {
 		today := now
 		if loc, err := time.LoadLocation(b.TimeZone); err == nil {
@@ -221,20 +252,26 @@ func lastVisitBranch(ctx context.Context, booking Booking, branches []BookingBra
 		}
 		visits, err := booking.GetVisitHistory(ctx, BookingClientQuery{BranchID: b.ID, Phone: phone, DateFrom: today.AddDate(0, 0, -activeSpecBundle.readLimits.AppointmentHistoryDays).Format(time.DateOnly), DateTo: today.Format(time.DateOnly)})
 		if err != nil {
-			return 0, err
+			return BookingAppointment{}, err
 		}
 		for _, v := range visits {
 			if v.BranchID != b.ID || v.Attendance != 1 || !v.StartAt.Before(now) || v.StartAt.IsZero() {
 				continue
 			}
-			if v.StartAt.After(latest) {
-				latest, id = v.StartAt, b.ID
-			} else if v.StartAt.Equal(latest) && id != b.ID {
-				id = 0
+			if staff != nil && !staff[b.ID][v.MasterID] {
+				continue
+			}
+			if v.StartAt.After(latest.StartAt) {
+				latest, ambiguous = v, false
+			} else if v.StartAt.Equal(latest.StartAt) && (latest.BranchID != b.ID || staff != nil && (latest.MasterID != v.MasterID || latest.ID != v.ID)) {
+				ambiguous = true
 			}
 		}
 	}
-	return id, nil
+	if ambiguous {
+		return BookingAppointment{}, nil
+	}
+	return latest, nil
 }
 
 func mergePreferences(s *botState, d botDecision) {

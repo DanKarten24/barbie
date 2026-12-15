@@ -499,7 +499,7 @@ func staffSpecialtyMatches(service, specialty string) bool {
 	return matched
 }
 
-func findStaffBranch(ctx context.Context, catalog BookingCatalog, branches []BookingBranch, name, service string) (staffBranchMatch, error) {
+func staffDirectoryMatches(ctx context.Context, catalog BookingCatalog, branches []BookingBranch, name string) ([]staffBranchMatch, error) {
 	var matches []staffBranchMatch
 	for _, branch := range branches {
 		var staff []BookingMaster
@@ -512,7 +512,7 @@ func findStaffBranch(ctx context.Context, catalog BookingCatalog, branches []Boo
 			staff, err = catalog.GetMasters(ctx, branch.ID, 0)
 		}
 		if err != nil {
-			return staffBranchMatch{}, err
+			return nil, err
 		}
 		for _, m := range staff {
 			if m.ID > 0 && staffNameMatches(name, m.Name) {
@@ -520,6 +520,10 @@ func findStaffBranch(ctx context.Context, catalog BookingCatalog, branches []Boo
 			}
 		}
 	}
+	return matches, nil
+}
+
+func filterStaffSpecialty(matches []staffBranchMatch, service string) []staffBranchMatch {
 	if len(matches) > 1 && service != "" && !slices.ContainsFunc(matches, func(m staffBranchMatch) bool {
 		return strings.TrimSpace(m.master.Specialization) == ""
 	}) {
@@ -527,6 +531,15 @@ func findStaffBranch(ctx context.Context, catalog BookingCatalog, branches []Boo
 			return !staffSpecialtyMatches(service, m.master.Specialization)
 		})
 	}
+	return matches
+}
+
+func findStaffBranch(ctx context.Context, catalog BookingCatalog, branches []BookingBranch, name, service string) (staffBranchMatch, error) {
+	matches, err := staffDirectoryMatches(ctx, catalog, branches, name)
+	if err != nil {
+		return staffBranchMatch{}, err
+	}
+	matches = filterStaffSpecialty(matches, service)
 	if len(matches) == 1 {
 		return matches[0], nil
 	}
