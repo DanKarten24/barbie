@@ -75,7 +75,13 @@ function traceRenderMemory(container, facts) {
     const item = doc.createElement("li");
     const name = doc.createElement("strong");
     name.textContent = label;
-    item.append(name, " ", fact.Value);
+    let value = fact.Value;
+    if ((field === "Service" || field === "Master") && fact.CatalogID && fact.CatalogName) {
+      value = fact.CatalogName + " · ID " + fact.CatalogID;
+    } else if (field === "Branch" && fact.BranchID) {
+      value += " · ID филиала " + fact.BranchID;
+    }
+    item.append(name, " ", value);
     if (field === "GenderHint" && fact.Source?.startsWith("haircut:")) item.append(" · по выбору стрижки");
     list.append(item);
   }
