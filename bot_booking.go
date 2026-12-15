@@ -1427,6 +1427,29 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}
 	addEvent("branch-directory-read", "ok", "tenant_catalog", start)
 	traceLog.catalogBranches(branches)
+	saveFact := func(field string, fact memoryFact) {
+		if memoryIndex < 0 || snapshot.Processed == 0 || fact == snapshot.After[field] {
+			return
+		}
+		started := time.Now()
+		if err := req.saveCatalogFact(ctx, snapshot, field, fact); err != nil {
+			addEvent("conversation-memory", "error", "Не удалось сохранить параметр из справочника", started).Detail = field + " · " + safeCause(err)
+			return
+		}
+		if detailed {
+			traceLog.payload(memoryIndex).Output = traceJSON(map[string]any{"ConversationMemory": snapshot.After})
+		}
+	}
+	if id, _ := rememberedBranch(ctx, branches); id != 0 {
+		for _, branch := range branches {
+			if branch.ID == id {
+				fact := snapshot.After["Branch"]
+				fact.Value, fact.BranchID = shortBranchName(branch.Name), branch.ID
+				saveFact("Branch", fact)
+				break
+			}
+		}
+	}
 	initialBranch := previous.Branch
 	if initialBranch.ID == 0 {
 		initialBranch = branches[0]
@@ -1439,6 +1462,16 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		return turn
 	}
 	memoryDefaults(ctx, &d)
+	if !d.ClearTime && !d.DateNeedsClarification && !d.Nearest && !d.Alternative && !d.Confirm &&
+		d.Date == "" && d.DateFrom == "" && d.DateTo == "" && d.Month == "" && len(d.Alternatives) == 0 &&
+		state.Date == "" && state.DateFrom == "" && state.DateTo == "" && len(state.Alternatives) == 0 {
+		if date, clock := rememberedSchedule(ctx, in.Now); date != "" {
+			d.Date = date
+			if d.Time == "" && d.After == "" && state.PreferredTime == "" && state.After == "" {
+				d.Time = clock
+			}
+		}
+	}
 	if strings.Contains(serviceKey(previous.Service.Name), "стрижк") {
 		if choice := haircutCorrection(message); choice != "" {
 			d.RequestedService, d.ChangeService, d.Confirm = choice, true, false
@@ -1732,9 +1765,51 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			choiceIDs = []int64{branches[0].ID}
 		}
 	}
+	// Both search paths must validate remembered IDs against the current
+	// branch catalog. Multiple branches must not overwrite one another.
+	normalizeBooking := func(input botModelInput, instruction, component, stage string) (botDecision, error) {
+		choice, err := route(input, instruction, component, stage)
+		if err != nil {
+			return choice, err
+		}
+		branch := input.State.Branch.ID
+		switch instruction {
+		case botServiceInstruction:
+			fact := facts["Service"]
+			if fact.Value == "" || serviceKey(fact.Value) != serviceKey(input.State.RequestedService) ||
+				choice.ServiceAmbiguous || len(choice.CandidateIDs) != 0 {
+				break
+			}
+			if choice.ServiceID == 0 && input.State.Service.ID == 0 {
+				choice.ServiceID = rememberedServiceID(fact, branch, input.Services)
+			}
+			for _, service := range input.Services {
+				if service.ID != 0 && service.ID == choice.ServiceID && len(choiceIDs) <= 1 {
+					fact.BranchID, fact.CatalogID, fact.CatalogName = branch, service.ID, service.Name
+					saveFact("Service", fact)
+					break
+				}
+			}
+		case botTimingInstruction:
+			fact := facts["Master"]
+			master := uniqueMemoryMaster(fact, branch, input.Masters)
+			if master.ID == 0 || choice.AnyMaster || branchChoice.AnyMaster ||
+				!staffNameMatches(input.State.RequestedMaster, master.Name) {
+				break
+			}
+			if choice.MasterID == 0 && input.State.Master.ID == 0 {
+				choice.MasterID = master.ID
+			}
+			if len(choiceIDs) <= 1 && choice.MasterID == master.ID {
+				fact.BranchID, fact.CatalogID, fact.CatalogName = branch, master.ID, master.Name
+				saveFact("Master", fact)
+			}
+		}
+		return choice, nil
+	}
 	runFlexible := func(choiceIDs []int64, choice botDecision) {
 		flex := botFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: choice,
-			Previous: flexiblePrevious(previous, *state), Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: route, Fail: fail, Handoff: handoff, Decide: decide, CatalogSource: catalogSource}
+			Previous: flexiblePrevious(previous, *state), Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: normalizeBooking, Fail: fail, Handoff: handoff, Decide: decide, CatalogSource: catalogSource}
 		flex.run(&turn, &draft)
 		if turn.Reply != "" {
 			addEvent("conversation-ux", "ok", draft.Action, time.Now())
@@ -1828,7 +1903,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	in.State = *state
 	in.Now, in.Services = routingNow(state.Branch), services
 	dispatch("Вызываю нормализацию услуги", "Сопоставить услугу из сообщения с каталогом")
-	d, err = route(in, botServiceInstruction, "booking-extraction", "service_parameters_checked")
+	d, err = normalizeBooking(in, botServiceInstruction, "booking-extraction", "service_parameters_checked")
 	if err != nil {
 		return turn
 	}
@@ -1891,7 +1966,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}
 	in.Masters = masters
 	dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера и уточнить дату и время")
-	d, err = route(in, botTimingInstruction, "booking-extraction", "master_parameters_checked")
+	d, err = normalizeBooking(in, botTimingInstruction, "booking-extraction", "master_parameters_checked")
 	if err != nil {
 		return turn
 	}

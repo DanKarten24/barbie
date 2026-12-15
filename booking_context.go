@@ -132,6 +132,13 @@ func previewBookingContext(stored []byte, version int64, messages []dialogMessag
 	return saved, history
 }
 
+var streetPrefix = regexp.MustCompile(`^(?:на )?(?:(?:улица|ул|переулок|пер|проспект|пр-т)\.? )?`)
+var houseSuffix = regexp.MustCompile(` [0-9]+(?:/[0-9]+)?[а-яa-z]?$`)
+
+func branchKey(s string) string {
+	return streetPrefix.ReplaceAllString(serviceKey(strings.ReplaceAll(shortBranchName(s), ",", " ")), "")
+}
+
 // Resolve a remembered address against this tenant's current directory.
 func rememberedBranch(ctx context.Context, branches []BookingBranch) (int64, string) {
 	facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
@@ -139,11 +146,20 @@ func rememberedBranch(ctx context.Context, branches []BookingBranch) (int64, str
 	if saved.Value == "" || strings.HasPrefix(saved.Source, "staff:") || strings.HasPrefix(saved.Source, "visit:") {
 		return 0, ""
 	}
-	key := func(name string) string { return serviceKey(strings.ReplaceAll(shortBranchName(name), ",", " ")) }
-	want := key(saved.Value)
+	want := branchKey(saved.Value)
+	matches := func(name string) bool {
+		key := branchKey(name)
+		return want != "" && (want == key || want == houseSuffix.ReplaceAllString(key, ""))
+	}
 	var id int64
 	for _, branch := range branches {
-		if want != "" && (want == key(branch.Name) || want == key(branch.Address)) {
+		if saved.BranchID != 0 {
+			if branch.ID == saved.BranchID {
+				return branch.ID, shortBranchName(branch.Name)
+			}
+			continue
+		}
+		if matches(branch.Name) || matches(branch.Address) {
 			if id != 0 {
 				return 0, ""
 			}

@@ -38,6 +38,9 @@ type memoryLine struct {
 }
 
 type memoryFact struct {
+	BranchID int64 `json:",omitempty"`
+	CatalogID int64 `json:",omitempty"`
+	CatalogName string `json:",omitempty"`
 	Value, Source string
 	SentAt        time.Time
 }
@@ -215,19 +218,20 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 		}
 		seen[change.Field] = true
 		source := line.ID
+		value = normalizeMemoryValue(change.Field, value)
 		if change.Field == "GenderHint" {
 			if input.ClientName == "" || (value != "женский" && value != "мужской") || strings.HasPrefix(next["GenderHint"].Source, "haircut:") {
 				continue
 			}
 			source = "name:" + source
 		}
-		next[change.Field] = memoryFact{value, source, line.SentAt}
+		next[change.Field] = memoryFact{Value: value, Source: source, SentAt: line.SentAt}
 	}
 	// A bare correction can follow an offer even when the extractor omits a change.
 	if len(input.New) > 0 && !patch.Reset && !seen["Service"] && strings.Contains(serviceKey(next["Service"].Value), "стрижк") {
 		line := input.New[len(input.New)-1]
 		if choice := haircutCorrection(line.Text); line.Role == "client" && choice != "" {
-			next["Service"] = memoryFact{choice, line.ID, line.SentAt}
+			next["Service"] = memoryFact{Value: choice, Source: line.ID, SentAt: line.SentAt}
 			seen["Service"] = true
 		}
 	}
@@ -241,7 +245,7 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 	} else if service := next["Service"]; seen["Service"] {
 		line := sources[service.Source]
 		if hint := haircutChoice(line.Text); hint != "" && hint == haircutChoice(service.Value) && strings.Contains(serviceKey(service.Value), "стрижк") {
-			next["GenderHint"] = memoryFact{hint, "haircut:" + line.ID, line.SentAt}
+			next["GenderHint"] = memoryFact{Value: hint, Source: "haircut:" + line.ID, SentAt: line.SentAt}
 		}
 	}
 	if strings.HasPrefix(next["Branch"].Source, "visit:") &&
@@ -252,6 +256,16 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 		(next["Master"].Value != input.Previous["Master"].Value || next["Service"].Value != input.Previous["Service"].Value ||
 			next["Level"].Value != input.Previous["Level"].Value) {
 		delete(next, "Branch")
+	}
+	// Keep the request, but discard catalog bindings when its scope changes.
+	if next["Branch"] != input.Previous["Branch"] || next["Level"] != input.Previous["Level"] ||
+		next["OtherRecipient"] != input.Previous["OtherRecipient"] {
+		for _, field := range []string{"Service", "Master"} {
+			if fact, ok := next[field]; ok {
+				fact.BranchID, fact.CatalogID, fact.CatalogName = 0, 0, ""
+				next[field] = fact
+			}
+		}
 	}
 	normalizeServiceFact(next)
 	return next, nil
@@ -527,7 +541,7 @@ func findStaffBranch(ctx context.Context, catalog BookingCatalog, branches []Boo
 }
 
 func (r memoryRequest) rememberDerivedBranch(ctx context.Context, memory memoryResult, branch BookingBranch, source string, now time.Time) error {
-	fact := memoryFact{shortBranchName(branch.Name), fmt.Sprintf("%s:%d", source, branch.ID), now}
+	fact := memoryFact{Value: shortBranchName(branch.Name), Source: fmt.Sprintf("%s:%d", source, branch.ID), SentAt: now, BranchID: branch.ID}
 	raw, err := json.Marshal(fact)
 	if err != nil {
 		return err
@@ -546,6 +560,107 @@ func (r memoryRequest) rememberDerivedBranch(ctx context.Context, memory memoryR
 	return err
 }
 
+var singleSchedule = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})(?:,? (?:в )?([01]?\d|2[0-3]):([0-5]\d))?$`)
+
+func normalizeMemoryValue(field, value string) string {
+	value = strings.Join(strings.Fields(value), " ")
+	switch field {
+	case "Level":
+		switch serviceKey(value) {
+		case "мастер", "обычный мастер", "стандарт", "standard":
+			return "standard"
+		case "топ", "топ-мастер", "топ мастер", "top":
+			return "top"
+		case "эксперт", "мастер-эксперт", "expert":
+			return "expert"
+		}
+	case "Schedule":
+		if m := singleSchedule.FindStringSubmatch(value); m != nil && m[2] != "" {
+			return m[1] + " " + strings.Repeat("0", 2-len(m[2])) + m[2] + ":" + m[3]
+		}
+	case "GenderHint", "OtherRecipient":
+		return strings.ToLower(value)
+	}
+	return value
+}
+
+// Enrich only the newly created snapshot. Keep the client's wording for
+// services so a catalog name at one location never constrains another.
+func (r memoryRequest) saveCatalogFact(ctx context.Context, memory memoryResult, field string, fact memoryFact) error {
+	old := memory.After[field]
+	if memory.Processed == 0 || old.Value == "" || old == fact {
+		return nil
+	}
+	raw, err := json.Marshal(fact)
+	if err != nil {
+		return err
+	}
+	result, err := r.db.ExecContext(ctx, `UPDATE conversation_memory SET facts=jsonb_set(facts,ARRAY[$4::text],$5::jsonb)
+ WHERE tenant_id=$1 AND scope=$2 AND digest=$3 AND facts->$4::text->>'Source'=$6 AND facts->$4::text->>'Value'=$7`,
+		r.tenant, r.scope(), memory.digest, field, raw, old.Source, old.Value)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 1 {
+		memory.After[field] = fact
+	}
+	return err
+}
+
+func rememberedSchedule(ctx context.Context, now time.Time) (string, string) {
+	facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
+	s := normalizeMemoryValue("Schedule", facts["Schedule"].Value)
+	m := singleSchedule.FindStringSubmatch(s)
+	if m == nil || !validBookingRange(m[1], m[1], 0) || m[1] < now.Format(time.DateOnly) {
+		return "", ""
+	}
+	if m[2] == "" {
+		return m[1], ""
+	}
+	return m[1], m[2] + ":" + m[3]
+}
+
+func rememberedServiceID(fact memoryFact, branch int64, services []BookingService) int64 {
+	if fact.Value == "" {
+		return 0
+	}
+	var id int64
+	for _, s := range services {
+		if fact.BranchID == branch && fact.CatalogID != 0 {
+			if s.ID == fact.CatalogID && s.Name == fact.CatalogName {
+				return s.ID
+			}
+		} else if serviceKey(fact.Value) == serviceKey(s.Name) {
+			if id != 0 {
+				return 0
+			}
+			id = s.ID
+		}
+	}
+	return id
+}
+
+func uniqueMemoryMaster(fact memoryFact, branch int64, masters []BookingMaster) BookingMaster {
+	var match BookingMaster
+	if fact.Value == "" {
+		return match
+	}
+	for _, m := range masters {
+		if fact.BranchID == branch && fact.CatalogID != 0 {
+			if m.ID == fact.CatalogID && m.Name == fact.CatalogName {
+				return m
+			}
+		} else if staffNameMatches(fact.Value, m.Name) {
+			if match.ID != 0 {
+				return BookingMaster{}
+			}
+			match = m
+		}
+	}
+	return match
+}
+
 func memoryDefaults(ctx context.Context, d *botDecision) {
 	facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
 	if len(facts) == 0 {
@@ -558,6 +673,12 @@ func memoryDefaults(ctx context.Context, d *botDecision) {
 		d.RequestedMaster = facts["Master"].Value
 	}
 	collapseSharedMaster(d)
+	if !d.AnyMaster && d.MasterLevel == "" && d.RequestedMaster == "" && !slices.ContainsFunc(d.Alternatives, alternativeMasters) {
+		level := normalizeMemoryValue("Level", facts["Level"].Value)
+		if _, ok := activeSpecBundle.bookingContext.Levels[level]; ok {
+			d.MasterLevel = level
+		}
+	}
 	if d.Wishes == "" && !d.ClearWishes {
 		d.Wishes = facts["Wishes"].Value
 	}
