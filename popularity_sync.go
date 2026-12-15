@@ -147,10 +147,10 @@ func popularityTick(parent context.Context, s credentialStore) error {
 	now := time.Now().In(dialogTimeZone)
 	end := now.AddDate(0, 0, -1).Format(time.DateOnly)
 	cutoff := now.AddDate(0, 0, -policy.Days).Format(time.DateOnly)
-	rows, err := s.db.QueryContext(ctx, `SELECT b.tenant_id,b.id,b.company_id,coalesce((p.through_day+1)::text,''),p.requested_at IS NOT NULL,coalesce(p.branch_name,'')
+	rows, err := s.db.QueryContext(ctx, `SELECT b.tenant_id,b.id,b.company_id,coalesce((p.through_day+1)::text,''),coalesce(p.branch_name,'')
  FROM yclients_branches b LEFT JOIN service_popularity_sync p ON (p.tenant_id,p.branch_id)=(b.tenant_id,b.id)
  WHERE (p.retry_at IS NULL OR p.retry_at<=now()) AND
- (p.through_day IS NULL OR p.requested_at IS NOT NULL OR (p.through_day<$1 AND $2))
+ (p.through_day IS NULL OR (p.through_day<$1 AND $2))
  ORDER BY b.tenant_id,b.id`, end, now.Hour() >= policy.Hour)
 	if err != nil {
 		return err
@@ -158,13 +158,12 @@ func popularityTick(parent context.Context, s credentialStore) error {
 	type task struct {
 		tenant, branch, company int64
 		from                    string
-		full                    bool
 		name                    string
 	}
 	var jobs []task
 	for rows.Next() {
 		var j task
-		if err = rows.Scan(&j.tenant, &j.branch, &j.company, &j.from, &j.full, &j.name); err != nil {
+		if err = rows.Scan(&j.tenant, &j.branch, &j.company, &j.from, &j.name); err != nil {
 			rows.Close()
 			return err
 		}
@@ -176,7 +175,7 @@ func popularityTick(parent context.Context, s credentialStore) error {
 	}
 	names := map[int64]map[int64]string{}
 	for _, j := range jobs {
-		if j.full || j.from < cutoff {
+		if j.from < cutoff {
 			j.from = cutoff
 		}
 		_, err = s.db.ExecContext(ctx, `INSERT INTO service_popularity_sync(tenant_id,branch_id,started_at,retry_at) VALUES($1,$2,now(),now()+interval '30 minutes')

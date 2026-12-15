@@ -27,20 +27,6 @@
   </div>
   <h2>Обновление данных</h2>
   <p>Рейтинг за {{.Days}} дней обновляется ежедневно в {{printf "%02d" .Hour}}:00 МСК</p>
-  <div class="pop-branches">
-    {{range .Branches}}
-    <section>
-      <div><strong>{{.Name}}</strong> · {{.Status}}</div>
-      <p>По {{.Through}} включительно<br>Обновлено {{.Updated}} МСК</p>
-      {{if .CanRefresh}}
-      <form method="post" action="/popularity">
-        <input type="hidden" name="branch" value="{{.ID}}">
-        <button>Пересчитать {{$.Days}} дней</button>
-      </form>
-      {{end}}
-    </section>
-    {{end}}
-  </div>
 </section>
 </main>
 </body>
