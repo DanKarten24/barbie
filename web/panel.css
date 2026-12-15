@@ -444,6 +444,7 @@ nav .settings { margin-top: auto; }
 .trace-rule-list li > .trace-after { color: #235540; padding: 2px 4px; border-radius: 4px; }
 .trace-rule-list p { color: #52657b; }
 
+.integration-form .judge-heading { margin-top: 20px; padding-top: 20px; border-top: 1px solid #dee3eb; }
 .judge-stages { display:grid; gap:10px; margin:12px 0; }
 .judge-stages label { display:flex; align-items:center; gap:8px; margin:0; }
 .integration-form .judge-stages input { width:16px; height:16px; margin:0; }
