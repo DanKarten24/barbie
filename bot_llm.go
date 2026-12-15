@@ -317,11 +317,11 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in botModel
 		var result struct {
 			BranchIDs        []int64
 			Supported        bool
-			Date, TargetDate string
+			Date, Time, TargetDate, ServiceChange string
 		}
 		usage, err := call(&result)
-		return botDecision{BranchIDs: result.BranchIDs, Date: result.Date, AppointmentRequest: botAppointmentRequest{
-			Mode: "current", Fact: "general", MutationSupported: result.Supported, TargetDate: result.TargetDate,
+		return botDecision{BranchIDs: result.BranchIDs, Date: result.Date, Time: result.Time, AppointmentRequest: botAppointmentRequest{
+			Mode: "current", Fact: "general", MutationSupported: result.Supported, ServiceChange: result.ServiceChange, TargetDate: result.TargetDate,
 		}}, usage, err
 	case botAppointmentInstruction:
 		prompt := botPrompt(instruction)

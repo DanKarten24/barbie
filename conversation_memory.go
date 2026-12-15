@@ -244,6 +244,10 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 			next["GenderHint"] = memoryFact{hint, "haircut:" + line.ID, line.SentAt}
 		}
 	}
+	if strings.HasPrefix(next["Branch"].Source, "visit:") &&
+		(next["OtherRecipient"].Value != "" || next["Master"].Value != "") {
+		delete(next, "Branch")
+	}
 	if strings.HasPrefix(next["Branch"].Source, "staff:") &&
 		(next["Master"].Value != input.Previous["Master"].Value || next["Service"].Value != input.Previous["Service"].Value ||
 			next["Level"].Value != input.Previous["Level"].Value) {
@@ -343,7 +347,7 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return result, err
 	}
-	if branch := facts["Branch"]; strings.HasPrefix(branch.Source, "staff:") &&
+	if branch := facts["Branch"]; (strings.HasPrefix(branch.Source, "staff:") || strings.HasPrefix(branch.Source, "visit:")) &&
 		branch.SentAt.In(dialogTimeZone).Format(time.DateOnly) != turn.CreatedAt.In(dialogTimeZone).Format(time.DateOnly) {
 		delete(facts, "Branch")
 	}
@@ -522,15 +526,21 @@ func findStaffBranch(ctx context.Context, catalog BookingCatalog, branches []Boo
 	return staffBranchMatch{}, nil
 }
 
-func (r memoryRequest) rememberStaffBranch(ctx context.Context, memory memoryResult, match staffBranchMatch, now time.Time) error {
-	fact := memoryFact{shortBranchName(match.branch.Name), fmt.Sprintf("staff:%d", match.branch.ID), now}
+func (r memoryRequest) rememberDerivedBranch(ctx context.Context, memory memoryResult, branch BookingBranch, source string, now time.Time) error {
+	fact := memoryFact{shortBranchName(branch.Name), fmt.Sprintf("%s:%d", source, branch.ID), now}
 	raw, err := json.Marshal(fact)
 	if err != nil {
 		return err
 	}
-	_, err = r.db.ExecContext(ctx, `UPDATE conversation_memory SET facts=jsonb_set(facts,'{Branch}',$4::jsonb)
- WHERE tenant_id=$1 AND scope=$2 AND digest=$3 AND (NOT (facts ? 'Branch') OR facts->'Branch'->>'Source' LIKE 'staff:%')`, r.tenant, r.scope(), memory.digest, raw)
-	if err == nil {
+	result, err := r.db.ExecContext(ctx, `UPDATE conversation_memory SET facts=jsonb_set(facts,'{Branch}',$4::jsonb)
+ WHERE tenant_id=$1 AND scope=$2 AND digest=$3 AND
+ (NOT (facts ? 'Branch') OR facts->'Branch'->>'Source' LIKE 'visit:%'
+ OR ($5='staff' AND facts->'Branch'->>'Source' LIKE 'staff:%'))`, r.tenant, r.scope(), memory.digest, raw, source)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 1 {
 		memory.After["Branch"] = fact
 	}
 	return err

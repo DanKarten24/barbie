@@ -11,6 +11,7 @@ import (
 )
 
 type bookingPreferences struct {
+	BranchFromVisit bool `json:",omitempty"`
 	RequestedMaster string `json:",omitempty"`
 	MasterLevel     string `json:",omitempty"`
 	Wishes          string `json:",omitempty"`
@@ -135,7 +136,7 @@ func previewBookingContext(stored []byte, version int64, messages []dialogMessag
 func rememberedBranch(ctx context.Context, branches []BookingBranch) (int64, string) {
 	facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
 	saved := facts["Branch"]
-	if saved.Value == "" || strings.HasPrefix(saved.Source, "staff:") {
+	if saved.Value == "" || strings.HasPrefix(saved.Source, "staff:") || strings.HasPrefix(saved.Source, "visit:") {
 		return 0, ""
 	}
 	key := func(name string) string { return serviceKey(strings.ReplaceAll(shortBranchName(name), ",", " ")) }

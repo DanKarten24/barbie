@@ -78,6 +78,7 @@ type botAppointmentRequest struct {
 	MasterFilter string
 	Ordinal int64
 	MutationSupported bool
+	ServiceChange string `json:",omitempty"`
 	TargetDate string
 	Mode string
 	Fact string
@@ -251,6 +252,8 @@ func (p dailyGreetingPolicy) render(reply string, at time.Time) string {
 	}
 	return body
 }
+
+var existingServiceChange = regexp.MustCompile(`(?i)(?:поменять|изменить|заменить)\s+(?:(?:мою\s+)?запись\s+с\s+[^.!?\n]+\s+на\s+запись\s+с\s+|услуг[уи]\s+в\s+(?:моей\s+)?записи(?:[\s,.!?]|$))`)
 
 func visitDetails(branch BookingBranch, start time.Time, master string, services []BookingService) string {
 	var names []string
@@ -783,6 +786,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		d = botDecision{Intent: "intent_appointment_check"}
 		addEvent("orchestrator-route", "ok", "Вопрос о назначенном мастере", time.Now()).Detail = routerSpecPath + " · intent_appointment_check"
 	}
+	if (d.Intent == "intent_booking_create" || d.Intent == "intent_consultation" || d.Intent == "unknown") &&
+		!d.PriceOnly && existingServiceChange.MatchString(message) {
+		d = botDecision{Intent: "intent_booking_reschedule"}
+		addEvent("orchestrator-route", "ok", "Изменение услуги в существующей записи", time.Now())
+	}
 	// Only a complete refusal can override a stale booking continuation.
 	if (d.Intent == "intent_booking_create" || d.Intent == "unknown" || d.Intent == "no_reply") &&
 		len(d.Secondary) == 0 && !d.PriceOnly && previous.ConfirmedOfferID == "" &&
@@ -920,13 +928,15 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			draft.Action = "ask_appointment_phone"
 			turn.Reply = botPrompt("appointment_phone_question")
 		}
+		change := strings.TrimSpace(modelText(request.AppointmentRequest.ServiceChange))
+		changeService := action == "prepare_reschedule" && change != "" && mode == "current" && request.AppointmentRequest.TargetDate == ""
 		switch decide("appointment_lookup_scope", map[string]bool{
 			"records_adapter_missing": !readable,
 			"lookup_mode_unsupported": (mode != "current" && mode != "last_visit") || !allowedOrdinal ||
 				!botHistoryFiltersAllowed(request),
 			"requested_fact_unsupported": !slices.Contains([]string{"time", "master", "service", "branch", "general"}, fact) && !(mode == "current" && fact == "list"),
 			"mutation_scope_unsupported": mutation && !request.AppointmentRequest.MutationSupported,
-			"target_date_invalid": action == "prepare_reschedule" &&
+			"target_date_invalid": action == "prepare_reschedule" && !changeService &&
 				!validBookingRange(request.AppointmentRequest.TargetDate, request.AppointmentRequest.TargetDate, 0),
 			"identity_missing": phone == "",
 			"branch_unresolved": scope[0].ID == 0,
@@ -1059,6 +1069,22 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			state.Step, state.Pending = "appointment_choice", []string{"date", "branch"}
 			draft.Action = "ask_appointment_choice"
 			turn.Reply = botPrompt("appointment_choice_question")
+			return turn
+		}
+		if changeService {
+			if unresolved {
+				handoff(d.Intent)
+				return turn
+			}
+			item := items[recordIndex]
+			start := item.StartAt.In(today.Location())
+			state.Branch, state.BranchChoices = branch, []int64{branch.ID}
+			state.clearOffer()
+			state.Pending = nil
+			handoff(d.Intent)
+			state.Handoff.Summary = fmt.Sprintf("Изменить услугу в записи %s. Пожелание клиента — %s. Требуется проверка оператором.",
+				visitDetails(branch, start, item.MasterName, item.Services), change)
+			turn.Reply = "Вижу вашу запись на " + offerDay(start) + " в " + start.Format("15:04") + ". Уточню у администратора, можно ли заменить услугу и сохранить это время 🤍"
 			return turn
 		}
 		if mutation {
@@ -1464,6 +1490,34 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		fail(reason)
 		return turn
 	}
+	facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
+	ownBooking := facts["OtherRecipient"].Value == "" && len(state.Participants) == 0
+	if state.BranchFromVisit {
+		if d.BranchID != 0 || len(d.BranchIDs) > 0 || d.AnyBranch || d.BranchUnclear {
+			state.BranchFromVisit = false
+		} else if !ownBooking || d.RequestedMaster != "" || facts["Branch"].Value != "" && !strings.HasPrefix(facts["Branch"].Source, "visit:") {
+			// A later preference supersedes a guessed branch and its catalog IDs.
+			state.BranchFromVisit = false
+			state.Branch, state.BranchChoices, state.FlexibleBooking = BookingBranch{}, nil, nil
+			state.Service, state.Master = BookingService{}, BookingMaster{}
+			state.clearOffer()
+			previous = *state
+		}
+	}
+	rememberBranch := func(branch BookingBranch, source string) {
+		if memoryIndex < 0 {
+			return
+		}
+		started := time.Now()
+		if err := req.rememberDerivedBranch(ctx, snapshot, branch, source, now); err != nil {
+			addEvent("conversation-memory", "error", "Не удалось сохранить вычисленный филиал", started)
+			return
+		}
+		turn.Events[memoryIndex].Detail = fmt.Sprintf("Новых сообщений: %d · параметров: %d", snapshot.Processed, len(snapshot.After))
+		if detailed {
+			traceLog.payload(memoryIndex).Output = traceJSON(map[string]any{"ConversationMemory": snapshot.After})
+		}
+	}
 	if d.AnyBranch {
 		d.BranchIDs, d.BranchID = nil, 0
 		for _, branch := range branches {
@@ -1483,14 +1537,20 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 					historyID, historyText, fromMemory = id, address, true
 				}
 			}
+			// A visit suggests a location only for the sender. Keep a named
+			// master available for the directory lookup below.
+			saved := facts["Branch"]
+			automatic := (!useMemory || memoryIndex >= 0) && len(state.Alternatives) == 0 &&
+				(saved.Value == "" || strings.HasPrefix(saved.Source, "visit:")) &&
+				d.RequestedMaster == "" && (state.RequestedMaster == "" || d.AnyMaster)
+			records, readable := booking.(Booking)
 			var phone string
-			if d.UseLastVisit && historyID == 0 {
+			if readable && ownBooking && historyID == 0 && (d.UseLastVisit || automatic) {
 				phone, _ = resolveBotPhone(ctx, false)
 			}
-			records, readable := booking.(Booking)
 			branchFacts := map[string]bool{
 				"history_choice": (d.ResumeBooking || fromMemory) && historyID != 0,
-				"visit_lookup_allowed": d.UseLastVisit && readable && phone != "" && historyID == 0,
+				"visit_lookup_allowed": phone != "",
 			}
 			branchAction := decide("booking_branch_default", branchFacts)
 			if detailed {
@@ -1509,9 +1569,16 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 					addEvent("visit-history-read", "error", "appointment_lookup_failed", started)
 				} else if id != 0 {
 					d.BranchIDs = []int64{id}
+					state.BranchFromVisit = !d.UseLastVisit
 					addEvent("visit-history-read", "ok", "last_visit_branch", started)
 					if detailed {
 						traceLog.data("Последний визит", id)
+					}
+					for _, branch := range branches {
+						if branch.ID == id {
+							rememberBranch(branch, "visit")
+							break
+						}
 					}
 				} else {
 					addEvent("visit-history-read", "ok", "no_last_visit", started)
@@ -1566,7 +1633,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				d.BranchIDs, d.BranchID = []int64{branch.ID}, branch.ID
 			}
 		}
-		if d.BranchID == 0 && saved.Value == "" {
+		if d.BranchID == 0 && (saved.Value == "" || strings.HasPrefix(saved.Source, "visit:")) {
 			started := time.Now()
 			name := state.RequestedMaster
 			if prior := snapshot.After["Master"].Value; len(catalogWords(name)) == 1 && len(catalogWords(prior)) == 2 &&
@@ -1586,14 +1653,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 					traceLog.data(match.master.Name, match.branch.Name)
 				}
 				if memoryIndex >= 0 && staffNameMatches(snapshot.After["Master"].Value, match.master.Name) {
-					if err := req.rememberStaffBranch(ctx, snapshot, match, now); err != nil {
-						addEvent("conversation-memory", "error", "Не удалось сохранить филиал мастера", started)
-					} else {
-						turn.Events[memoryIndex].Detail = fmt.Sprintf("Новых сообщений: %d · параметров: %d", snapshot.Processed, len(snapshot.After))
-						if detailed {
-							traceLog.payload(memoryIndex).Output = traceJSON(map[string]any{"ConversationMemory": snapshot.After})
-						}
-					}
+					rememberBranch(match.branch, "staff")
 				}
 			} else {
 				addEvent("master-directory-read", "ok", "Нет однозначного филиала мастера", started)
