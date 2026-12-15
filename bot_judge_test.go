@@ -76,7 +76,16 @@ func TestJudgePostgres(t *testing.T) {
 	if _, err = db.Exec("INSERT INTO tenants(slug,name) VALUES ('first','First'),('other','Other'); INSERT INTO tenant_debug_settings(tenant_id,enabled,changed_by) VALUES(1,true,'test'),(2,false,'test')"); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []int64{1, 2} {
+	for _, tc := range []struct {
+		id      int64
+		source  string
+		through int64
+	}{
+		{1, "dialog_preview", 0},
+		{1, "dialog_replay", 42},
+		{2, "test_panel", 0},
+	} {
+		id := tc.id
 		m := polzaModel{tenantID: id, db: db, config: botModelConfig{Judge: "test", JudgeStages: ",final,"}, endpoint: "https://example.invalid", client: &http.Client{Transport: attemptTransport(func(r *http.Request) (*http.Response, error) {
 			if r.Method == "GET" {
 				return &http.Response{StatusCode: 404, Body: http.NoBody}, nil
@@ -89,13 +98,25 @@ func TestJudgePostgres(t *testing.T) {
 			data, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": string(b)}}}})
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data))}, nil
 		})}}
-		_, j := startJudge(ctx, m, botState{})
+		judgeCtx, j := startJudge(ctx, m, botState{})
 		turn := botTurn{TraceID: botID(), Message: "Сколько стоит маникюр?", Reply: "В каком филиале?", CreatedAt: time.Now()}
 		j.finish(&turn)
-		if err := insertBotDebugTrace(ctx, db, id, "test_panel", "test", botID(), 0, turn); err != nil {
+		conversation := botID()
+		turn.State.Version = 1
+		if err := insertBotDebugTrace(ctx, db, id, tc.source, "test", conversation, tc.through, turn); err != nil {
 			t.Fatal(err)
 		}
-		j.run(turn, id == 1)
+		if tc.source == "test_panel" {
+			j.run(turn, false)
+		} else {
+			if err := finishDialogPreview(judgeCtx, db, id, "test", conversation, 0, tc.through, turn, true); err != nil {
+				t.Fatal(tc.source, err)
+			}
+			var saved bool
+			if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pilot_conversations WHERE tenant_id=$1 AND id=$2)", id, conversation).Scan(&saved); err != nil || saved != (tc.through == 0) {
+				t.Fatal(tc.source, saved, err)
+			}
+		}
 		var verdict string
 		for i := 0; i < 100; i++ {
 			err = db.QueryRow("SELECT verdict FROM judge_results WHERE tenant_id=$1 AND trace_id=$2", id, turn.TraceID).Scan(&verdict)
@@ -134,7 +155,7 @@ func TestJudgePostgres(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	showQuality(db)(w, httptest.NewRequest("GET", "/quality", nil), tenant{ID: 1}, account{Login: "test"})
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "Финальный ответ</td><td>1</td>") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Финальный ответ</td><td>2</td>") {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }

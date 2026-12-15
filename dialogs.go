@@ -504,10 +504,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		state = previous
 		ctx = context.WithValue(ctx, botCancelPhoneContextKey{}, phone)
 	}
-	var judge *judgeSession
-	if through == 0 {
-		ctx, judge = startJudge(ctx, model, state)
-	}
+	ctx, judge := startJudge(ctx, model, state)
 	page.Turn = botRun(ctx, credentials.booking(current.ID), model, state, modelText(last.Text), trace, time.Now(), page.Debug && user.Role == "admin")
 	if page.Turn.State.Intent == "intent_booking_create" && page.Turn.State.Handoff == nil && !page.Turn.DraftFailed && !page.Turn.NoReply() {
 		if state.Intent == "intent_booking_create" {
@@ -540,29 +537,33 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		}
 		return
 	}
-	if through != 0 {
-		for _, event := range page.Turn.Events {
-			if event.LogID == 0 && (event.Result == "error" || ((event.Model != "" || event.Component == "YCLIENTS" || event.Tokens != nil) && event.Result != "ok")) {
-				writeTraceAlert(db, current.ID, event.Component, event.Result+" · "+event.Reason, caller(0), trace)
-			}
-		}
-		if page.Turn.DraftFailed {
-			page.Error = "Модель не сформировала подходящий черновик."
-		}
-		return
-	}
-	// Once generation has finished, allow the short database transaction to finish
-	// even if the browser navigates away. Never detach model or provider requests.
-	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	defer stop()
-	if err := saveBotTurn(saveCtx, db, current.ID, user.Login, id, "yclients", version, page.Turn); err != nil {
+	if err := finishDialogPreview(ctx, db, current.ID, user.Login, id, version, through, page.Turn, page.Debug && user.Role == "admin"); err != nil {
 		page.Error = "Не удалось сохранить пример в истории. Откройте диалог повторно."
 		return
 	}
-	judge.run(page.Turn, page.Debug && user.Role == "admin")
 	if page.Turn.DraftFailed {
 		page.Error = "Модель не сформировала подходящий черновик."
 	}
+}
+
+func finishDialogPreview(ctx context.Context, db *sql.DB, tenantID int64, login, id string, version, through int64, turn botTurn, debug bool) error {
+	if through != 0 {
+		for _, event := range turn.Events {
+			if event.LogID == 0 && (event.Result == "error" || ((event.Model != "" || event.Component == "YCLIENTS" || event.Tokens != nil) && event.Result != "ok")) {
+				writeTraceAlert(db, tenantID, event.Component, event.Result+" · "+event.Reason, caller(0), turn.TraceID)
+			}
+		}
+	} else {
+		// Once generation has finished, allow the short database transaction to finish
+		// even if the browser navigates away. Never detach model or provider requests.
+		saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer stop()
+		if err := saveBotTurn(saveCtx, db, tenantID, login, id, "yclients", version, turn); err != nil {
+			return err
+		}
+	}
+	currentJudge(ctx).run(turn, debug)
+	return nil
 }
 
 func dialogReplayHistory(messages []dialogMessage) []dialogPreviewLine {
