@@ -292,6 +292,7 @@ var traceCheckpoints = map[string]string{
 	"timing_resolution":              "Как применить дату и время?",
 	"branch_scope_source":            "Где искать свободное время?",
 	"single_branch_source":           "Какой филиал использовать?",
+	"base_service_fallback":          "Как выбрать вариант базовой услуги?",
 	"service_source":                 "Какую услугу использовать?",
 	"master_source":                  "Какого мастера выбрать?",
 	"timing_source":                  "Откуда взять время?",

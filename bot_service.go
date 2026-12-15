@@ -127,6 +127,36 @@ func (p baseServicePolicy) resolve(in botModelInput) (baseServiceRule, int64, bo
 	return rule, id, true
 }
 
+// fallbackIDs uses only configured variants from the current branch's
+// master-filtered catalog. An ambiguous base name is not a missing base.
+func (r baseServiceRule) fallbackIDs(in botModelInput) []int64 {
+	if in.State.Service.ID != 0 || in.State.MasterLevel != "" || len(r.ByGender) > 0 || len(r.ByLevel) == 0 {
+		return nil
+	}
+	base := serviceKey(r.CatalogName)
+	variants := make(map[string]bool, len(r.ByLevel))
+	for _, name := range r.ByLevel {
+		variants[serviceKey(name)] = false
+	}
+	var ids []int64
+	for _, s := range in.Services {
+		name := serviceKey(s.Name)
+		if name == base {
+			return nil
+		}
+		seen, allowed := variants[name]
+		if !allowed {
+			continue
+		}
+		if seen || s.ID <= 0 || slices.Contains(ids, s.ID) {
+			return nil
+		}
+		variants[name] = true
+		ids = append(ids, s.ID)
+	}
+	return ids
+}
+
 // Only use a different tier when the named master offers exactly one
 // matching variant. Keep the client's explicit level intact.
 func (p baseServicePolicy) forMaster(ctx context.Context, catalog BookingCatalog, in botModelInput) (botModelInput, error) {
@@ -153,6 +183,8 @@ func (p baseServicePolicy) forMaster(ctx context.Context, catalog BookingCatalog
 	}
 	match, err := findStaffBranch(ctx, catalog, []BookingBranch{in.State.Branch}, in.State.RequestedMaster, in.State.RequestedService)
 	if err != nil || match.master.ID == 0 {
+		// Never rank the full branch catalog for an unresolved master.
+		in.Services = nil
 		return in, err
 	}
 	ids := match.master.ServiceIDs

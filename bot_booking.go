@@ -671,6 +671,22 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 		return rule.Action
 	}
+	rankServices := func(in botModelInput, d *botDecision) {
+		started := time.Now()
+		id, ranks, readErr := activeSpecBundle.baseServices.Popularity.choose(ctx, booking, in, d.CandidateIDs)
+		reason, status := "Нужно уточнить услугу", "ok"
+		if readErr != nil {
+			reason, status = "Не удалось проверить популярность · "+safeCause(readErr), "error"
+		} else if id != 0 {
+			reason = "Выбрана услуга по популярности · подтвердить с клиентом"
+		}
+		d.ServiceID, d.ServiceAmbiguous = id, id == 0
+		ev := addEvent("service-popularity", status, reason, started)
+		ev.Detail = servicePolicyPath + " · bot_base_services.popularity"
+		if detailed {
+			traceLog.data(map[string]any{"Филиал": in.State.Branch.Name, "Кандидаты": d.CandidateIDs}, map[string]any{"Статистика": ranks, "ServiceID": id})
+		}
+	}
 	route := func(in botModelInput, instruction, component, stage string) (botDecision, error) {
 		if instruction == botServiceInstruction && stage == "service_parameters_checked" {
 			started := time.Now()
@@ -681,6 +697,23 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				return botDecision{}, err
 			}
 			if rule, id, matched := activeSpecBundle.baseServices.resolve(serviceInput); matched {
+				selection := botDecision{Intent: state.Intent, ServiceID: id}
+				if id == 0 && in.State.Intent == "intent_booking_create" {
+					ids := rule.fallbackIDs(serviceInput)
+					switch decide("base_service_fallback", map[string]bool{
+						"single_variant": len(ids) == 1,
+						"multiple_variants": len(ids) > 1,
+						"ranking_enabled": activeSpecBundle.baseServices.Popularity.Enabled,
+					}) {
+					case "use_single_variant":
+						selection.ServiceID = ids[0]
+					case "rank_variants":
+						selection.CandidateIDs = ids
+						rankServices(serviceInput, &selection)
+					}
+				}
+				id = selection.ServiceID
+				selection.ServiceAmbiguous = id == 0
 				reason := "base_service_selected"
 				if id == 0 {
 					reason = "base_service_ambiguous"
@@ -688,13 +721,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				}
 				event := addEvent("booking-extraction", "ok", reason, time.Now())
 				event.Detail = servicePolicyPath + " · bot_base_services · " + rule.ID
-				event.Why = "Проверить точное название базовой услуги в каталоге выбранного филиала"
+				event.Why = "Сопоставить базовую услугу и доступные варианты с каталогом филиала"
 				if detailed {
 					traceLog.data(map[string]any{"Филиал": in.State.Branch.Name, "Запрос": in.State.RequestedService,
 						"Уровень": serviceInput.State.MasterLevel, "Искомое название": rule.target(serviceInput.State.MasterLevel)},
 						map[string]any{"ServiceID": id, "Нужно уточнение": id == 0})
 				}
-				return botDecision{Intent: state.Intent, ServiceID: id, ServiceAmbiguous: id == 0}, nil
+				return selection, nil
 			}
 		}
 		modelCtx, cancel := context.WithTimeout(ctx, time.Duration(activeSpecBundle.modelLimits.TurnComponentTimeoutSeconds)*time.Second)
@@ -760,20 +793,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			event.Detail = strings.Join(modules, ", ") + " · prompt_behavior.rules · " + routerOutboundContextRuleID
 		}
 		if instruction == botServiceInstruction && stage == "service_parameters_checked" && d.ServiceID == 0 && len(d.CandidateIDs) > 0 && in.State.Intent == "intent_booking_create" && in.State.Service.ID == 0 {
-			started := time.Now()
-			id, ranks, readErr := activeSpecBundle.baseServices.Popularity.choose(ctx, booking, in, d.CandidateIDs)
-			reason, status := "Нужно уточнить услугу", "ok"
-			if readErr != nil {
-				reason, status = "Не удалось проверить популярность · "+safeCause(readErr), "error"
-			} else if id != 0 {
-				reason = "Выбрана услуга по популярности · подтвердить с клиентом"
-			}
-			d.ServiceID, d.ServiceAmbiguous = id, id == 0
-			ev := addEvent("service-popularity", status, reason, started)
-			ev.Detail = servicePolicyPath + " · bot_base_services.popularity"
-			if detailed {
-				traceLog.data(map[string]any{"Филиал": in.State.Branch.Name, "Кандидаты": d.CandidateIDs}, map[string]any{"Статистика": ranks, "ServiceID": id})
-			}
+			rankServices(in, &d)
 		}
 		if dateSource != "" {
 			value := d.Date + d.DateFrom + d.DateTo
