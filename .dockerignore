@@ -49,3 +49,6 @@
 !slot_choice.go
 !dialog_identity.go
 !conversation_memory.go
+!popularity.go
+!popularity_sync.go
+!popularity_panel.go

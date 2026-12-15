@@ -21,7 +21,16 @@ type baseServiceRule struct {
 	Question    string            `yaml:"question"`
 }
 
+type popularityPolicy struct {
+	Enabled bool `yaml:"enabled"`
+	Days int `yaml:"days"`
+	Hour int `yaml:"hour_msk"`
+	Minimum int `yaml:"minimum"`
+	Share int `yaml:"min_percent"`
+}
+
 type baseServicePolicy struct {
+	Popularity popularityPolicy `yaml:"popularity"`
 	Rules  []baseServiceRule `yaml:"rules"`
 	lookup map[string]int
 }
@@ -33,6 +42,9 @@ func serviceKey(s string) string {
 func (p *baseServicePolicy) compile(source string, levels map[string]string) error {
 	if err := validateSpecSection(source, servicePolicyPath, "runtime_contract.bot_base_services", p); err != nil {
 		return err
+	}
+	if v := p.Popularity; v.Enabled && (v.Days < 1 || v.Days > 365 || v.Hour < 0 || v.Hour > 23 || v.Minimum < 1 || v.Share < 1 || v.Share > 100) {
+		return fmt.Errorf("%s: invalid popularity policy", servicePolicyPath)
 	}
 	if p.Rules == nil {
 		return fmt.Errorf("%s: bot_base_services.rules must be a list", servicePolicyPath)

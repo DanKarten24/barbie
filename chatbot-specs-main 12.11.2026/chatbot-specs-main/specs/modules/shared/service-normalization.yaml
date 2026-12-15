@@ -13,6 +13,8 @@ metadata:
   author: prompt-engineer
 runtime_contract:
   bot_base_services:
+    # Все записи за полные дни. Доля среди допустимых вариантов, при равенстве уточняем.
+    popularity: {enabled: true, days: 90, hour_msk: 3, minimum: 10, min_percent: 50}
     rules:
     - id: lash_corners
       phrases: [наращивание уголков ресниц, наращивание ресниц уголков, "наращивание ресниц, уголков", наращивание уголков, наращивание ресниц в уголках]
@@ -180,7 +182,7 @@ runtime_contract:
   - SERVICE_LEVEL_CONFLICT
 prompt_behavior:
   rules: &stage_rules
-  - If the requested service is ambiguous, return ServiceID zero. Do not write a question, commentary or additional fields.
+  - If ambiguous return ServiceID zero. Include CandidateIDs only if required by the response schema. For a rejection without a specific replacement leave the list empty. Never write a question or commentary.
 bot_prompt_bindings:
   stages: [service]
   order: 10

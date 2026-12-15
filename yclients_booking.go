@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -581,11 +582,26 @@ func yclientsAttemptReporter(db *sql.DB, tenant int64, trace, operation string) 
 
 // The callers use GET or the read-only client search POST. Recreate its body
 // for every attempt and return the final response for normal validation.
+var popularityPause atomic.Int64
+
 func retryYClients(client *http.Client, req *http.Request, report func(botEvent)) (*http.Response, error) {
 	ctx := req.Context()
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if ctx.Value(popularityReadKey{}) != nil {
+			for {
+				wait := time.Until(time.Unix(0, popularityPause.Load()))
+				if wait <= 0 {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(wait):
+				}
+			}
 		}
 		current := req.Clone(ctx)
 		if req.GetBody != nil {
@@ -614,6 +630,11 @@ func retryYClients(client *http.Client, req *http.Request, report func(botEvent)
 				delay = max(delay, time.Duration(seconds)*time.Second)
 			} else if until, parseErr := http.ParseTime(hint); parseErr == nil {
 				delay = max(delay, time.Until(until))
+			}
+		}
+		if event.HTTPStatus == 429 {
+			until := time.Now().Add(max(delay, 30*time.Second)).UnixNano()
+			for old := popularityPause.Load(); old < until && !popularityPause.CompareAndSwap(old, until); old = popularityPause.Load() {
 			}
 		}
 		if report != nil && (ctx.Err() == nil || event.HTTPStatus == 429) {

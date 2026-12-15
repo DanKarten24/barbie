@@ -142,6 +142,7 @@ func main() {
 	defer stop()
 	go runDialogProfiles(ctx, db, credentials)
 	go runBotDebugCleanup(ctx, db)
+	go runPopularity(ctx, credentials)
 	result := make(chan error, 1)
 	go func() { result <- server.ListenAndServe() }()
 

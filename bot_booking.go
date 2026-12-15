@@ -114,6 +114,7 @@ type botDecision struct {
 	BranchID               int64
 	RequestedService       string
 	ServiceID              int64
+	CandidateIDs           []int64 `json:",omitempty"`
 	MasterID               int64
 	DateTo                 string
 	Month                  string
@@ -739,6 +740,22 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 		if modules := activeSpecBundle.normalizationSpecs[instruction]; len(modules) > 0 {
 			event.Detail = strings.Join(modules, ", ") + " · prompt_behavior.rules · " + routerOutboundContextRuleID
+		}
+		if instruction == botServiceInstruction && stage == "service_parameters_checked" && d.ServiceID == 0 && len(d.CandidateIDs) > 0 && in.State.Intent == "intent_booking_create" && in.State.Service.ID == 0 {
+			started := time.Now()
+			id, ranks, readErr := activeSpecBundle.baseServices.Popularity.choose(ctx, booking, in, d.CandidateIDs)
+			reason, status := "Нужно уточнить услугу", "ok"
+			if readErr != nil {
+				reason, status = "Не удалось проверить популярность · "+safeCause(readErr), "error"
+			} else if id != 0 {
+				reason = "Выбрана услуга по популярности · подтвердить с клиентом"
+			}
+			d.ServiceID, d.ServiceAmbiguous = id, id == 0
+			ev := addEvent("service-popularity", status, reason, started)
+			ev.Detail = servicePolicyPath + " · bot_base_services.popularity"
+			if detailed {
+				traceLog.data(map[string]any{"Филиал": in.State.Branch.Name, "Кандидаты": d.CandidateIDs}, map[string]any{"Статистика": ranks, "ServiceID": id})
+			}
 		}
 		if dateSource != "" {
 			value := d.Date + d.DateFrom + d.DateTo

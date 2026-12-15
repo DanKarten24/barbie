@@ -37,6 +37,8 @@ func (e botEvent) ActorLabel() string {
 	switch e.Component {
 	case "conversation-memory", "Память диалога":
 		return "Память диалога"
+	case "service-popularity":
+		return "Правила YAML"
 	case "router", "Router":
 		return "Маршрутизатор"
 	case "booking-extraction", "Нормализация":
@@ -56,6 +58,8 @@ func (e botEvent) ActorLabel() string {
 
 func (e botEvent) OperationLabel() string {
 	switch e.Component {
+	case "service-popularity":
+		return "Выбор услуги по популярности"
 	case "conversation-memory":
 		return "Память диалога"
 	case "alternative-plan":
