@@ -179,10 +179,10 @@ func (j *judgeSession) run(turn botTurn, debug bool) {
 		m.profiles = map[string]func() polzaSchemaMode{id: func() polzaSchemaMode { return mode }}
 		for i, job := range j.jobs {
 			check, stop := context.WithTimeout(ctx, 25*time.Second)
-			trace := &botTrace{turn: &botTurn{TraceID: turn.TraceID}}
+			trace := &botTrace{debug: debug, turn: &botTurn{TraceID: turn.TraceID}}
 			check = context.WithValue(check, botTraceContextKey{}, trace)
 			var v judgeVerdict
-			_, err := m.complete(check, "Judge", id, judgePrompt, j.input(turn, job), &v)
+			_, err := m.complete(check, "Проверка качества", id, judgePrompt, j.input(turn, job), &v)
 			stop()
 			detail := ""
 			if err != nil || !v.valid() {
@@ -193,10 +193,16 @@ func (j *judgeSession) run(turn botTurn, debug bool) {
 			} else if debug {
 				detail = redactDebugText(strings.TrimSpace(v.Reason+" "+v.Suggestion), m.token)
 			}
+			requests := []string{}
+			for _, p := range trace.turn.Payloads {
+				if p.Request != "" {
+					requests = append(requests, p.Request)
+				}
+			}
 			save, done := context.WithTimeout(context.Background(), 3*time.Second)
-			_, err = m.db.ExecContext(save, `INSERT INTO judge_results(tenant_id,trace_id,ordinal,stage,verdict,detail,expires_at)
-    VALUES($1,$2,$3,$4,$5,CASE WHEN $7::timestamptz>now() THEN $6::text ELSE '' END,$7)
-    ON CONFLICT DO NOTHING`, m.tenantID, turn.TraceID, i, job.Stage, v.Verdict, detail, botDebugExpiry(turn.CreatedAt))
+			_, err = m.db.ExecContext(save, `INSERT INTO judge_results(tenant_id,trace_id,ordinal,stage,verdict,detail,expires_at,requests)
+    VALUES($1,$2,$3,$4,$5,CASE WHEN $7::timestamptz>now() THEN $6::text ELSE '' END,$7,CASE WHEN $7::timestamptz>now() THEN $8::text[] ELSE '{}' END)
+    ON CONFLICT DO NOTHING`, m.tenantID, turn.TraceID, i, job.Stage, v.Verdict, detail, botDebugExpiry(turn.CreatedAt), requests)
 			done()
 			if err != nil {
 				j.problem(turn, "Не удалось сохранить вердикт · "+safeCause(err))
@@ -205,7 +211,7 @@ func (j *judgeSession) run(turn botTurn, debug bool) {
 	}()
 }
 func (j *judgeSession) problem(turn botTurn, reason string) {
-	writeTraceAlert(j.model.db, j.model.tenantID, "Judge", reason, caller(0), turn.TraceID)
+	writeTraceAlert(j.model.db, j.model.tenantID, "Проверка качества", reason, caller(0), turn.TraceID)
 }
 
 func showJudge(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, account) {
@@ -216,7 +222,7 @@ func showJudge(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acco
 			http.NotFound(w, r)
 			return
 		}
-		rows, err := db.QueryContext(r.Context(), `SELECT j.stage,j.verdict,j.detail FROM judge_results j
+		rows, err := db.QueryContext(r.Context(), `SELECT j.ordinal,j.stage,j.verdict,j.detail,array_to_json(j.requests) FROM judge_results j
     JOIN bot_debug_traces d USING(tenant_id,trace_id)
     JOIN tenant_debug_settings s USING(tenant_id)
     WHERE j.tenant_id=$1 AND j.trace_id=$2 AND d.login=$3 AND s.enabled AND d.expires_at>now() ORDER BY j.ordinal`, t.ID, trace, u.Login)
@@ -225,16 +231,20 @@ func showJudge(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acco
 			return
 		}
 		defer rows.Close()
-		type item struct{ Stage, Verdict, Detail string }
+		type item struct {
+			Ordinal int
+			Stage, Verdict, Detail string
+			Requests json.RawMessage
+		}
 		items := []item{}
 		for rows.Next() {
 			var v item
-			if rows.Scan(&v.Stage, &v.Verdict, &v.Detail) != nil {
+			if rows.Scan(&v.Ordinal, &v.Stage, &v.Verdict, &v.Detail, &v.Requests) != nil {
 				panelError(w, "Не удалось прочитать проверку", 503)
 				return
 			}
 			v.Stage = judgeLabel(v.Stage)
-			v.Verdict = map[string]string{"pass": "В порядке", "fail": "Замечание", "uncertain": "Недостаточно данных", "error": "Сбой судьи"}[v.Verdict]
+			v.Verdict = map[string]string{"pass": "В порядке", "fail": "Замечание", "uncertain": "Недостаточно данных", "error": "Сбой проверки"}[v.Verdict]
 			items = append(items, v)
 		}
 		if rows.Err() != nil {
@@ -243,7 +253,7 @@ func showJudge(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acco
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if json.NewEncoder(w).Encode(items) != nil {
-			recordAlert(db, t.ID, "Judge", "Ошибка выдачи проверки")
+			recordAlert(db, t.ID, "Проверка качества", "Ошибка выдачи проверки")
 		}
 	}
 }

@@ -104,7 +104,7 @@ func (s credentialStore) saveLLMSettings(w http.ResponseWriter, r *http.Request,
 		config.JudgeStages = "," + strings.Join(enabledStages, ",") + ","
 	}
 	if config.JudgeStages != "" && config.Judge == "" {
-		invalid("Укажите модель судьи или снимите флажки проверок.")
+		invalid("Укажите модель проверки качества или снимите флажки проверок.")
 		return
 	}
 	for _, value := range []string{config.Router, config.Extraction, config.Orchestrator, config.UX, config.Judge} {
@@ -591,7 +591,7 @@ func (m polzaModel) completeAttempt(ctx context.Context, component, model, instr
 	limits := activeSpecBundle.modelLimits
 	switch component {
 	case "Router":
-	case "Judge":
+	case "Проверка качества":
 		request["max_tokens"] = 1024
 	case "Conversation UX":
 		request["max_tokens"] = limits.DraftOutputTokens

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Качество ответов</title>
+  <title>Проверка качества</title>
   <link rel="stylesheet" href="/assets/panel.css">
   <script defer src="/assets/panel.js"></script>
 </head>
@@ -12,12 +12,12 @@
 <main class="pop-main">
 <section class="pop-report">
   <a href="/settings#llm-components">← Настройки моделей</a>
-  <h1>Качество ответов</h1>
+  <h1>Проверка качества</h1>
   <p>Проверок за последние 7 дней · {{.Total}}</p>
   {{if .Total}}
   <div class="pop-grid">
     <table>
-      <thead><tr><th>Этап</th><th>Проверок</th><th>В порядке</th><th>Замечания</th><th>Мало данных</th><th>Сбои судьи</th></tr></thead>
+      <thead><tr><th>Этап</th><th>Проверок</th><th>В порядке</th><th>Замечания</th><th>Мало данных</th><th>Сбои проверки</th></tr></thead>
       <tbody>{{range .Rows}}
         <tr><td>{{.Stage}}</td><td>{{.Total}}</td><td>{{.Pass}}</td><td>{{.Fail}}</td><td>{{.Uncertain}}</td><td>{{.Errors}}</td></tr>
       {{end}}</tbody>

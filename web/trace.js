@@ -403,20 +403,57 @@ async function loadJudge(box) {
     p.textContent = text;
     box.append(p);
   };
+  box.replaceChildren();
+  const shown = new Set();
+  const status = doc.createElement("p");
+  status.textContent = "Ожидаем результат проверки…";
+  box.append(status);
   for (let i = 0; i < 50 && box.isConnected; i++) {
     try {
       const response = await fetch("/bot/judge?trace=" + encodeURIComponent(box.dataset.judge), {cache: "no-store"});
       if (!response.ok) throw new Error();
       const items = await response.json();
-      box.replaceChildren();
-      for (const item of items) line(item.Stage + " · " + item.Verdict + (item.Detail ? " — " + item.Detail : ""));
-      if (items.length >= Number(box.dataset.count)) return;
-      line("Ожидаем результат проверки…");
+      for (const item of items) {
+        if (shown.has(item.Ordinal)) continue;
+        shown.add(item.Ordinal);
+        line(item.Stage + " · " + item.Verdict + (item.Detail ? " — " + item.Detail : ""));
+        for (const [index, request] of (item.Requests || []).entries()) {
+          const block = doc.createElement("details");
+          block.className = "trace-exchange";
+          const title = doc.createElement("summary");
+          title.textContent = "Запрос на проверку качества · " + (traceJSON(request)?.model || "LLM") +
+            (item.Requests.length > 1 ? " · попытка " + (index + 1) : "");
+          block.append(title);
+          block.addEventListener("toggle", () => {
+            if (!block.open || block.childElementCount > 1) return;
+            const data = doc.createElement("div");
+            data.className = "trace-data";
+            const messages = doc.createElement("div");
+            const raw = doc.createElement("details");
+            const label = doc.createElement("summary");
+            label.textContent = "Тело запроса JSON";
+            const text = doc.createElement("pre");
+            text.textContent = tracePretty(request);
+            raw.append(label, text);
+            data.append(messages, raw);
+            block.append(data);
+            traceRenderMessages(messages, request);
+          });
+          box.append(block);
+        }
+      }
+      if (items.length >= Number(box.dataset.count)) {
+        status.remove();
+        return;
+      }
+      box.append(status);
     } catch {
+      status.remove();
       line("Результат недоступен. Обновите страницу.");
       return;
     }
     await new Promise(resolve => setTimeout(resolve, 3000));
   }
+  status.remove();
   line("Проверка ещё не завершена или прервана. Обновите страницу.");
 }

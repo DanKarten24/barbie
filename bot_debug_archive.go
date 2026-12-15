@@ -101,7 +101,7 @@ func cleanupBotDebug(ctx context.Context, db *sql.DB, cutoff time.Time) bool {
 	ok := true
 	for _, query := range []string{
 		"DELETE FROM bot_debug_traces WHERE expires_at <= $1",
-		"UPDATE judge_results SET detail='' WHERE expires_at <= $1 AND detail<>''",
+		"UPDATE judge_results SET detail='', requests='{}' WHERE expires_at <= $1 AND (detail<>'' OR cardinality(requests)>0)",
 		"DELETE FROM pilot_turn_debug WHERE expires_at <= $1",
 	} {
 		queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)

@@ -143,7 +143,7 @@
         <div class="model-field"><input id="llm-ux" name="ux" value="{{.LLM.UX}}" maxlength="160" spellcheck="false">
           {{with .LLM.UX}}{{if not $.ModelCatalog}}<span aria-label="Каталог недоступен" title="Каталог Polza.ai недоступен">—</span>{{else if index $.ModelCatalog .}}<span class="model-found" aria-label="Модель найдена" title="Модель найдена в каталоге Polza.ai">✓</span>{{else}}<span class="model-missing" aria-label="Модель не найдена" title="Модель не найдена в каталоге Polza.ai">✕</span>{{end}}{{end}}
         </div>
-        <h2 class="judge-heading">Судья</h2>
+        <h2 class="judge-heading">Проверка качества</h2>
         <label for="llm-judge">ID модели Polza.ai</label>
         <input id="llm-judge" name="judge" value="{{.LLM.Judge}}" maxlength="160" spellcheck="false">
         <div class="judge-stages">{{range .LLM.Checks}}
