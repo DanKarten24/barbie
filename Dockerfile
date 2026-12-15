@@ -1,5 +1,6 @@
 FROM golang:1.26.3-alpine3.23 AS build
 WORKDIR /src
+LABEL barbie.stage=build
 COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go ./
