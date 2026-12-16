@@ -15,6 +15,7 @@ import (
 const botSpecsVersion = "snapshot-12.11.2026/router-1.7.0/booking-1.10.0"
 
 type botState struct {
+	ProposedServices []serviceProposal `json:",omitempty"`
 	Participants []BookingParticipant `json:",omitempty"`
 	Intents []string `json:",omitempty"`
 	Alternatives []BookingAlternative `json:",omitempty"`
@@ -389,44 +390,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}()
 	var in botModelInput
 	draft := botDraftInput{Message: message}
-	// A ranked choice is a proposal. Show the actual service for each offered
-	// branch, including when a deterministic template replaces the UX model.
-	type offerKey struct{ branch, service int64 }
-	proposals := make(map[offerKey]string)
-	rememberProposal := func(input botModelInput, id int64) {
-		for _, service := range input.Services {
-			if id > 0 && service.ID == id {
-				proposals[offerKey{input.State.Branch.ID, id}] = service.Name
-				return
-			}
-		}
-	}
-	defer func() {
-		if draft.Action != "offer_slots" || len(proposals) == 0 || turn.Reply == "" || turn.DraftFailed || state.Handoff != nil || ctx.Err() != nil {
-			return
-		}
-		var labels []string
-		for _, slot := range state.Options {
-			name := proposals[offerKey{slot.BranchID, slot.ServiceID}]
-			if name == "" || (len(proposals) == 1 && strings.Contains(turn.Reply, name)) {
-				continue
-			}
-			if len(proposals) > 1 {
-				for _, b := range in.Branches {
-					if b.ID == slot.BranchID {
-						name = renderBotPrompt("branch_details", "{branches}", bookingBranchAddress(b), "{details}", name)
-						break
-					}
-				}
-			}
-			if !slices.Contains(labels, name) {
-				labels = append(labels, name)
-			}
-		}
-		if len(labels) != 0 {
-			turn.Reply = strings.Join(labels, "\n") + "\n" + turn.Reply
-		}
-	}()
+	proposals := make(proposalMenu)
 	var serviceQuestion string
 	var namedMasterConflict bool
 	var recoveryPrompt string
@@ -440,6 +404,16 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		return action
 	}
 	defer func() {
+		if draft.Action == "offer_slots" && state.OfferID == trace && state.Handoff == nil && ctx.Err() == nil {
+			if reply := proposals.reply(state, in.Branches); reply != "" {
+				turn.Reply = reply
+				addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = uxSpecPath + " · proposal_line"
+				if detailed {
+					traceLog.data(state.ProposedServices, turn.Reply)
+				}
+				return
+			}
+		}
 		if state.Handoff != nil || turn.Reply != "" || turn.NoReply() || ctx.Err() != nil {
 			return
 		}
@@ -752,7 +726,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			reason, status = "Не удалось проверить популярность · "+safeCause(readErr), "error"
 		} else if id != 0 {
 			reason = "Выбрана услуга по популярности · подтвердить с клиентом"
-			rememberProposal(in, id)
+			state.rememberProposal(in, id, proposals)
 		}
 		d.ServiceID, d.ServiceAmbiguous = id, id == 0
 		ev := addEvent("service-popularity", status, reason, started)
@@ -765,6 +739,27 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	route := func(in botModelInput, instruction, component, stage string) (botDecision, error) {
 		if instruction == botServiceInstruction && stage == "service_parameters_checked" {
 			started := time.Now()
+			// A choice from the previous offer must still match both identifiers
+			// and the current catalog title. Do not rank it again.
+			for _, pending := range previous.ProposedServices {
+				if pending.BranchID != in.State.Branch.ID || pending.ServiceID != in.State.Service.ID || in.State.MasterLevel != "" {
+					continue
+				}
+				if slices.ContainsFunc(in.Services, func(s BookingService) bool {
+					return s.ID == pending.ServiceID && s.Name == pending.Name
+				}) {
+					event := addEvent("booking-extraction", "ok", stage, started)
+					event.Detail = servicePolicyPath + " · accepted_service"
+					if slices.Contains(in.State.ProposedServices, pending) {
+						state.rememberProposal(in, pending.ServiceID, proposals)
+						event.Detail = servicePolicyPath + " · proposed_service"
+					}
+					return botDecision{Intent: state.Intent, ServiceID: pending.ServiceID}, nil
+				}
+				state.ProposedServices = nil
+				addEvent("booking-extraction", "ok", "base_service_ambiguous", started).Detail = servicePolicyPath + " · proposal_unavailable"
+				return botDecision{Intent: state.Intent, ServiceAmbiguous: true}, nil
+			}
 			if selection, changed := savedTierChange(in); changed {
 				selection.Intent = state.Intent
 				addEvent("booking-extraction", "ok", "service_parameters_checked", started).Detail = servicePolicyPath + " · bot_base_services · by_level"
@@ -792,7 +787,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 					case "use_single_variant":
 						selection.ServiceID = ids[0]
 						if len(rule.RankedNames) != 0 {
-							rememberProposal(serviceInput, ids[0])
+							state.rememberProposal(serviceInput, ids[0], proposals)
 						}
 					case "rank_variants":
 						selection.CandidateIDs = ids
@@ -1703,6 +1698,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	} else if d.ChangeService || d.RequestedService!="" {
 		state.Participants=nil
 	}
+	state.proposalChoice(&d)
 	// Date and branch can disambiguate a reply to an existing offer.
 	// Keep the full constraints for revalidation, narrow only the offered set.
 	if len(state.Alternatives)>0 && state.Step=="slot" && state.OfferID!="" && d.Time!="" &&
@@ -2105,6 +2101,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		branch := input.State.Branch.ID
 		switch instruction {
 		case botServiceInstruction:
+			if _, suggested := proposals[proposalKey{branch, choice.ServiceID}]; suggested {
+				break
+			}
 			fact := facts["Service"]
 			if fact.Value == "" || serviceKey(fact.Value) != serviceKey(input.State.RequestedService) ||
 				absentBranches[branch] || choice.ServiceAmbiguous || len(choice.CandidateIDs) != 0 {
@@ -2504,6 +2503,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				selected = append(selected, slot)
 			}
 		}
+	}
+	if _, proposed := proposals[proposalKey{state.Branch.ID, state.Service.ID}]; proposed && len(selected) > 0 && (previous.Step != "slot" || previous.OfferID == "" || branchChoice.ChangeService) {
+		slots, selected = selected, nil
 	}
 	switch decide("after_search", map[string]bool{
 		"no_slots": len(slots) == 0,

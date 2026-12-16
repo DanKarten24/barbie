@@ -70,7 +70,7 @@ func TestCategoryBooking(t *testing.T) {
 			continue
 		}
 		if len(turn.State.Options) == 0 || turn.State.Options[0].ServiceID != tc.want ||
-			turn.State.After != d.After || turn.State.Date != d.Date || (tc.want == 13 && !strings.Contains(turn.Reply, combo)) {
+			turn.State.After != d.After || turn.State.Date != d.Date || (tc.want == 13 && !strings.Contains(turn.Reply, "коррекцию бровей с окрашиванием")) {
 			t.Fatal(tc.text, turn.State.Step, turn.Reply, c.searches)
 		}
 	}
@@ -81,7 +81,7 @@ func TestCategorySpec(t *testing.T) {
 	const title = "Коррекция формы: пинцет, воск"
 	for _, bad := range []string{"", "Коррекция бровей с прореживанием", "Акция на услугу"} {
 		var p baseServicePolicy
-		err := p.compile(strings.Replace(src, title, bad, 1), activeSpecBundle.bookingContext.Levels)
+		err := p.compile(strings.Replace(src, "- \""+title+"\"", "- \""+bad+"\"", 1), activeSpecBundle.bookingContext.Levels)
 		if err == nil || !strings.Contains(err.Error(), "ranked_names") {
 			t.Fatal("invalid group accepted", bad, err)
 		}

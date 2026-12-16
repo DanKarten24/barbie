@@ -248,6 +248,7 @@ func botModelPayload(ctx context.Context, in botModelInput, intents []string, st
 		Step                          string
 		ExpectedAnswerFor             string `json:",omitempty"`
 		RequestedService              string `json:",omitempty"`
+		ProposedServices              []serviceProposal `json:",omitempty"`
 		BranchID, ServiceID, MasterID int64
 		Date, DateFrom, DateTo, After string
 		BranchChoices                 []int64 `json:",omitempty"`
@@ -261,6 +262,7 @@ func botModelPayload(ctx context.Context, in botModelInput, intents []string, st
 		History:      history, Message: in.Message, Today: in.Now.Format("2006-01-02"), Intent: in.State.Intent, Step: in.State.Step,
 		ExpectedAnswerFor: in.State.ExpectedAnswerFor,
 		RequestedService:  in.State.RequestedService,
+		ProposedServices:  in.State.ProposedServices,
 		BranchID:          in.State.Branch.ID, ServiceID: in.State.Service.ID, MasterID: in.State.Master.ID,
 		Date: in.State.Date, DateFrom: in.State.DateFrom, DateTo: in.State.DateTo, After: in.State.After, Intents: intents, BranchChoices: in.State.BranchChoices,
 	}

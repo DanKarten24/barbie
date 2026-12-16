@@ -12,6 +12,12 @@ metadata:
   updated: "2026-08-30T00:00:00Z"
 
 bot_prompts:
+  proposal_line: "{day} на {branch} есть время в {times} на {service}. {cost}"
+  proposal_named: "Могу предложить «{service}». {day} на {branch} есть время в {times}. {cost}"
+  proposal_cost: "Стоимость — {price}."
+  proposal_times: "{first} и {last}"
+  proposal_question: "Вам подойдёт такой вариант или вы хотели другую услугу?"
+  proposal_multiple: "Какой вариант вам подходит?"
   master_unavailable_instruction: "For master_unavailable, ask whether to search other masters without mentioning any clock time, even if the message contains one."
   response_order: "Preferred response order:"
   missing_branch_name: "Филиал не указан"

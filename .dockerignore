@@ -39,6 +39,7 @@
 !bot_judge.go
 !bot_contract.go
 !bot_service.go
+!service_proposal.go
 !bot_debug.go
 !bot_debug_archive.go
 !bot_trace.go

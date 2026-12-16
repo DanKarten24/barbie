@@ -11,6 +11,9 @@ import (
 const servicePolicyPath = "specs/modules/shared/service-normalization.yaml"
 
 type baseServiceRule struct {
+	BroadPhrases     []string `yaml:"broad_phrases"`
+	BroadNames       []string `yaml:"broad_names"`
+	ProposalQuestion string   `yaml:"proposal_question"`
 	Canonical   string            `yaml:"canonical"`
 	OfferNearest bool             `yaml:"offer_nearest"`
 	ID          string            `yaml:"id"`
@@ -32,6 +35,7 @@ type popularityPolicy struct {
 }
 
 type baseServicePolicy struct {
+	ProposalLabels map[string]string `yaml:"proposal_labels"`
 	Availability struct {
 		CheckBeforeBranch *bool `yaml:"check_before_branch_question"`
 	} `yaml:"availability"`
@@ -59,6 +63,14 @@ func (p *baseServicePolicy) compile(source string, levels map[string]string) err
 	if p.Availability.CheckBeforeBranch == nil {
 		return fmt.Errorf("%s: missing bot_base_services.availability.check_before_branch_question", servicePolicyPath)
 	}
+	if len(p.ProposalLabels) == 0 {
+		return fmt.Errorf("%s: missing bot_base_services.proposal_labels", servicePolicyPath)
+	}
+	for name, label := range p.ProposalLabels {
+		if serviceKey(name) == "" || serviceKey(label) == "" || strings.ContainsAny(label, "?{}\r\n") || botDraftClock.MatchString(label) {
+			return fmt.Errorf("%s: invalid proposal_labels entry", servicePolicyPath)
+		}
+	}
 	if hour := p.Popularity.Hour; hour == nil || *hour < 0 || *hour > 23 {
 		return fmt.Errorf("%s: invalid bot_base_services.popularity.hour_local", servicePolicyPath)
 	}
@@ -84,6 +96,24 @@ func (p *baseServicePolicy) compile(source string, levels map[string]string) err
 			return fmt.Errorf("%s: canonical name must be a phrase of %s", servicePolicyPath, r.ID)
 		}
 		ids[r.ID] = true
+		if len(r.BroadNames) != 0 || len(r.BroadPhrases) != 0 {
+			if len(r.BroadNames) < 2 || len(r.BroadPhrases) == 0 || len(r.RankedNames) != 0 ||
+				slices.ContainsFunc(r.BroadPhrases, func(v string) bool { return !slices.Contains(r.Phrases, v) }) {
+				return fmt.Errorf("%s: invalid broad_phrases or broad_names for %s", servicePolicyPath, r.ID)
+			}
+			seen := map[string]bool{}
+			for _, name := range r.BroadNames {
+				k := serviceKey(name)
+				if k == "" || seen[k] || p.Popularity.excluded(name) {
+					return fmt.Errorf("%s: invalid broad_names for %s", servicePolicyPath, r.ID)
+				}
+				seen[k] = true
+			}
+		}
+		if len(r.BroadNames)+len(r.RankedNames) > 0 && (strings.Count(r.ProposalQuestion, "?") != 1 ||
+			!strings.HasSuffix(r.ProposalQuestion, "?") || botDraftClock.MatchString(r.ProposalQuestion)) {
+			return fmt.Errorf("%s: invalid proposal_question for %s", servicePolicyPath, r.ID)
+		}
 		if r.RankedNames != nil {
 			if len(r.RankedNames) < 2 || len(r.ByLevel) != 0 || len(r.ByGender) != 0 {
 				return fmt.Errorf("%s: invalid bot_base_services.rules[%d].ranked_names", servicePolicyPath, i)
@@ -143,6 +173,9 @@ func (p baseServicePolicy) normalize(wording string) (string, bool) {
 
 // Compare the unfiltered catalog. Duplicate titles are present but ambiguous.
 func (r baseServiceRule) offered(menu []BookingService, wording string) bool {
+	if r.broad(wording) && len(r.BroadNames) > 0 {
+		r.RankedNames = r.BroadNames
+	}
 	for _, s := range menu {
 		name := serviceKey(s.Name)
 		if name == serviceKey(r.CatalogName) || name == serviceKey(wording) ||
@@ -223,6 +256,10 @@ func (p baseServicePolicy) resolve(in botModelInput) (baseServiceRule, int64, bo
 		return baseServiceRule{}, 0, false
 	}
 	rule := p.Rules[i]
+	if in.State.Intent == "intent_booking_create" && in.State.MasterLevel == "" && rule.broad(in.State.RequestedService) && len(rule.BroadNames) > 0 {
+		rule.RankedNames, rule.ByLevel, rule.LevelVariants = rule.BroadNames, nil, nil
+		return rule, 0, true
+	}
 	if len(rule.ByGender) > 0 {
 		return rule, 0, true
 	}
@@ -260,7 +297,7 @@ func (r baseServiceRule) fallbackIDs(in botModelInput) []int64 {
 	var ids []int64
 	for _, s := range in.Services {
 		name := serviceKey(s.Name)
-		if name == base {
+		if name == base && len(r.BroadNames) == 0 {
 			return nil
 		}
 		seen, allowed := variants[name]
@@ -370,8 +407,9 @@ func botServicePayload(ctx context.Context, in botModelInput) any {
 		RequestedService string
 		MasterLevel      string
 		ServiceID        int64
+		ProposedServices []serviceProposal `json:",omitempty"`
 		Services         []modelEntity
-	}{in.Message, history, in.State.Intent, in.State.Branch.ID, in.State.RequestedService, in.State.MasterLevel, in.State.Service.ID, services}
+	}{in.Message, history, in.State.Intent, in.State.Branch.ID, in.State.RequestedService, in.State.MasterLevel, in.State.Service.ID, in.State.ProposedServices, services}
 }
 
 
