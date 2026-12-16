@@ -67,7 +67,7 @@ bot_model_limits:
   normalization_identical_repeats: 1
   router_output_tokens: 0
   max_attempts: 10
-  attempt_timeout_seconds: 10
+  attempt_timeout_seconds: 30
   retry_delay_cap_seconds: 60
   turn_component_timeout_seconds: 720
   non_router_output_tokens: 2048

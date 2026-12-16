@@ -96,7 +96,7 @@ func (r memoryRequest) lines(ctx context.Context, now time.Time) ([]memoryLine, 
 	}
 	through, err := strconv.ParseInt(r.last, 10, 64)
 	if err != nil || through <= 0 {
-		return nil, errors.New("invalid memory cursor")
+		return nil, memoryFailure{"некорректная граница истории (cursor_invalid)", nil}
 	}
 	messages, err := queryDialogMessages(ctx, r.db, r.tenant, r.key, 0, 0, through)
 	if err != nil {
@@ -114,7 +114,7 @@ func (r memoryRequest) lines(ctx context.Context, now time.Time) ([]memoryLine, 
 		lines = append(lines, memoryLine{m.Local, role, modelText(m.Text), at.In(dialogTimeZone)})
 	}
 	if len(lines) == 0 || lines[len(lines)-1].ID != r.last {
-		return nil, errors.New("missing memory cursor")
+		return nil, memoryFailure{"сообщение не найдено в истории (cursor_missing)", nil}
 	}
 	return lines, nil
 }
@@ -181,6 +181,27 @@ func normalizeServiceFact(facts conversationFacts) {
 	}
 }
 
+type memoryFailure struct {
+	stage string
+	cause error
+}
+
+func (e memoryFailure) Error() string { return e.stage }
+func (e memoryFailure) Unwrap() error { return e.cause }
+
+func memoryFailureReason(err error) string {
+	const prefix = "Не удалось обновить память диалога · "
+	var failure memoryFailure
+	if errors.As(err, &failure) {
+		prefixStage := prefix + failure.stage
+		if failure.cause == nil || failure.cause == errStructuredModelReply {
+			return prefixStage
+		}
+		return prefixStage + " · " + safeCause(failure.cause)
+	}
+	return prefix + safeCause(err)
+}
+
 func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, error) {
 	next := maps.Clone(input.Previous)
 	if patch.Reset || next == nil {
@@ -189,9 +210,9 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 			next["GenderHint"] = hint
 		}
 	}
-	for _, field := range patch.Clear {
+	for i, field := range patch.Clear {
 		if !validMemoryField(field) {
-			return nil, errStructuredModelReply
+			return nil, memoryFailure{fmt.Sprintf("clear[%d] · неизвестное поле (clear_invalid)", i), errStructuredModelReply}
 		}
 		delete(next, field)
 	}
@@ -202,11 +223,28 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 		}
 	}
 	seen := map[string]bool{}
-	for _, change := range patch.Set {
+	for i, change := range patch.Set {
 		line, ok := sources[change.Source]
 		value := strings.TrimSpace(change.Value)
-		if !ok || !validMemoryField(change.Field) || seen[change.Field] || value == "" || utf8.RuneCountInString(value) > activeSpecBundle.modelLimits.MemoryValueCharacters || modelText(value) != value || strings.Contains(value, "[phone]") || strings.Contains(value, "[email]") {
-			return nil, errStructuredModelReply
+		var problem string
+		switch {
+		case !ok:
+			problem = "нет ссылки на новое сообщение клиента (source_invalid)"
+		case !validMemoryField(change.Field):
+			problem = "неизвестное поле (field_invalid)"
+		case seen[change.Field]:
+			problem = "повтор поля (field_duplicate)"
+		case value == "":
+			problem = "пустое значение (empty)"
+		case utf8.RuneCountInString(value) > activeSpecBundle.modelLimits.MemoryValueCharacters:
+			problem = "превышена длина значения (too_long)"
+		case strings.Contains(value, "[phone]") || strings.Contains(value, "[email]"):
+			problem = "контактные данные (contact)"
+		case modelText(value) != value:
+			problem = "значение требует очистки (unsafe)"
+		}
+		if problem != "" {
+			return nil, memoryFailure{fmt.Sprintf("set[%d] · %s", i, problem), errStructuredModelReply}
 		}
 		seen[change.Field] = true
 		source := line.ID
@@ -315,13 +353,17 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 		}
 		select {
 		case <-ctx.Done():
-			return result, ctx.Err()
+			return result, memoryFailure{"ожидание параллельного обновления (wait)", ctx.Err()}
 		case <-current.(chan struct{}):
 		}
 	}
 	lines, err := r.lines(ctx, turn.CreatedAt)
 	if err != nil {
-		return result, err
+		var failure memoryFailure
+		if errors.As(err, &failure) {
+			return result, err
+		}
+		return result, memoryFailure{"чтение истории (history_read)", err}
 	}
 	// Use the full, cursor-bounded history even on a memory cache hit.
 	if j := currentJudge(ctx); j != nil { j.history(lines) }
@@ -334,7 +376,7 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
  WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4`,
 			r.tenant, r.key.Provider, r.key.AccountID, r.key.ConversationID).Scan(&displayName)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return result, err
+			return result, memoryFailure{"чтение профиля (profile_read)", err}
 		}
 		if profile := memoryClientName(displayName); profile != "" {
 			name = profile
@@ -349,10 +391,10 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	facts := conversationFacts{}
 	if err == nil {
 		if offset < 1 || offset > len(lines) || json.Unmarshal(raw, &facts) != nil || facts == nil {
-			return result, errors.New("invalid memory snapshot")
+			return result, memoryFailure{"повреждён сохранённый снимок (snapshot_invalid)", nil}
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
-		return result, err
+		return result, memoryFailure{"чтение снимка (snapshot_read)", err}
 	}
 	if branch := facts["Branch"]; (strings.HasPrefix(branch.Source, "staff:") || strings.HasPrefix(branch.Source, "visit:")) &&
 		branch.SentAt.In(dialogTimeZone).Format(time.DateOnly) != turn.CreatedAt.In(dialogTimeZone).Format(time.DateOnly) {
@@ -378,7 +420,10 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 		patch, usage, err := model.remember(ctx, input)
 		turn.Usage.add(usage)
 		if err != nil {
-			return result, err
+			if errors.Is(err, errStructuredModelReply) {
+				return result, memoryFailure{"неверная структура ответа модели (model_invalid)", errStructuredModelReply}
+			}
+			return result, memoryFailure{"запрос модели (model_request)", err}
 		}
 		next, err := applyMemoryPatch(input, patch)
 		if err != nil {
@@ -386,17 +431,17 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 		}
 		data, err := json.Marshal(next)
 		if err != nil {
-			return result, err
+			return result, memoryFailure{"кодирование снимка (snapshot_encode)", err}
 		}
 		err = r.db.QueryRowContext(ctx, `INSERT INTO conversation_memory(tenant_id,scope,digest,message_count,facts)
     VALUES($1,$2,$3,$4,$5) ON CONFLICT(tenant_id,scope,digest)
     DO UPDATE SET facts=conversation_memory.facts RETURNING facts`, r.tenant, scope, digests[end-1], end, data).Scan(&raw)
 		if err != nil {
-			return result, err
+			return result, memoryFailure{"запись снимка (snapshot_write)", err}
 		}
 		facts = conversationFacts{}
 		if err := json.Unmarshal(raw, &facts); err != nil {
-			return result, err
+			return result, memoryFailure{"разбор сохранённого снимка (snapshot_decode)", err}
 		}
 		normalizeServiceFact(facts)
 		result.Processed += end - offset

@@ -637,8 +637,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		cancel()
 		greetingAt, historyLoaded = memory.greetingAt, memory.historyLoaded
 		if err != nil {
-			event := addEvent("conversation-memory", "error", "Не удалось обновить память диалога", start)
-			event.Detail = "Обновление памяти · " + safeCause(err)
+			reason := memoryFailureReason(err)
+			event := addEvent("conversation-memory", "error", reason, start)
+			event.Detail = reason
 			if len(memory.Prior) > 0 {
 				ctx = context.WithValue(ctx, priorMemoryKey{}, memory.Prior)
 				event.Detail += " · предыдущие предпочтения переданы как контекст"
