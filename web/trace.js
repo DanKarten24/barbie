@@ -235,7 +235,7 @@ function traceRenderPayload(group, payload, copyValues) {
 }
 
 function traceRubles(value) {
-  return value.toFixed(12).replace(/\.?0+$/, "") + " ₽";
+  return value.toFixed(2) + " ₽";
 }
 
 function traceTotal(node, expected) {
@@ -485,8 +485,9 @@ for (const button of document.querySelectorAll("[data-journal]")) {
 
 async function loadJudge(box, addJudgeStep) {
   const doc = box.ownerDocument;
-  const line = text => {
+  const line = (text, passed) => {
     const p = doc.createElement("p");
+    if (passed !== undefined) p.className = passed ? "judge-pass" : "judge-warning";
     p.textContent = text;
     box.append(p);
   };
@@ -503,7 +504,8 @@ async function loadJudge(box, addJudgeStep) {
       for (const item of items) {
         if (shown.has(item.Ordinal)) continue;
         shown.add(item.Ordinal);
-        line(item.Stage + " · " + item.Verdict + (item.Detail ? " — " + item.Detail : ""));
+        const detail = !item.Passed && item.Detail ? " — " + item.Detail : "";
+        line(item.Stage + " · " + item.Verdict + detail, item.Passed);
         addJudgeStep(item);
       }
       if (items.length >= Number(box.dataset.count)) {

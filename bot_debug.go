@@ -226,6 +226,13 @@ func (turn botTurn) MissingCost() bool {
 	return false
 }
 
+func (usage botUsage) DisplayCost() string {
+	if usage.Cost == nil {
+		return ""
+	}
+	return strconv.FormatFloat(*usage.Cost, 'f', 2, 64)
+}
+
 func (row botDebugRow) StepCost() string {
 	var total botUsage
 	for _, entry := range row.Entries() {
@@ -233,10 +240,7 @@ func (row botDebugRow) StepCost() string {
 			total.add(*entry.Tokens)
 		}
 	}
-	if total.Cost == nil {
-		return ""
-	}
-	return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(*total.Cost, 'f', 12, 64), "0"), ".")
+	return total.DisplayCost()
 }
 
 func (row botDebugRow) Entries() []botDebugEntry {

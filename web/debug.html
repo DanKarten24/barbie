@@ -108,7 +108,7 @@
                   {{- if .DurationMS}}{{if or $showResult .HTTPStatus}} · {{end}}{{.DurationMS}} мс{{end}}
                 </span>
               </summary>
-              {{with .Tokens}}<p class="trace-subtitle">{{.InputTokens}} токенов на входе · {{.OutputTokens}} на выходе{{with .Cost}} · {{.}} ₽{{end}}</p>{{end}}
+              {{with .Tokens}}<p class="trace-subtitle">{{.InputTokens}} токенов на входе · {{.OutputTokens}} на выходе{{with .DisplayCost}} · {{.}} ₽{{end}}</p>{{end}}
               {{if .HasPayload}}{{template "trace-payload" .}}{{else if .Model}}<p class="trace-notice">Запрос и ответ не сохранились.</p>{{end}}
             </details>
             {{else if .HasPayload}}{{template "trace-payload" .}}{{end}}
