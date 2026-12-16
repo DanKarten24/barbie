@@ -117,6 +117,7 @@ bot_booking_context:
   use_service_level_binding: true
   alternative_level_order: [standard, top, expert]
   level_labels: {standard: мастер, top: топ-мастер, expert: мастер-эксперт}
+  level_genitive: {standard: обычного мастера, top: топ-мастера, expert: мастера-эксперта}
   master_levels:
     standard: '(?i)^мастер(?:$|[ ,:/-])'
     top: '(?i)^топ[ -]?мастер(?:$|[ ,:/-])'

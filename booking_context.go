@@ -27,6 +27,7 @@ type bookingContextPolicy struct {
 	UseServiceLevel *bool `yaml:"use_service_level_binding"`
 	TierOrder []string `yaml:"alternative_level_order"`
 	TierNames map[string]string `yaml:"level_labels"`
+	TierGenitive map[string]string `yaml:"level_genitive"`
 	Confirmations confirmationPolicy `yaml:"confirmation_history"`
 	HistoryHours int               `yaml:"history_hours"`
 	Levels       map[string]string `yaml:"master_levels"`
@@ -60,6 +61,9 @@ func (p *bookingContextPolicy) compile(source string) error {
 		seen[level] = true
 		if strings.TrimSpace(p.TierNames[level]) == "" {
 			return fmt.Errorf("%s: missing level_labels.%s", routerSpecPath, level)
+		}
+		if strings.TrimSpace(p.TierGenitive[level]) == "" {
+			return fmt.Errorf("%s: missing level_genitive.%s", routerSpecPath, level)
 		}
 	}
 	if len(seen) != len(p.Levels) {

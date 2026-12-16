@@ -170,6 +170,43 @@ func (f botFlexibleInput) staffVariant(c botFlexibleBranch, s botState, tier str
 	return c, true
 }
 
+func singleTierOffer(s botState, base, candidate botFlexibleBranch, otherBranches bool) string {
+	if len(s.Options) != 1 || s.Date == "" || s.RequestedMaster != "" || s.OfferTier == "" || s.OfferTier == s.MasterLevel {
+		return ""
+	}
+	slot := s.Options[0]
+	p := activeSpecBundle.bookingContext
+	level, requested := p.TierNames[s.OfferTier], p.TierGenitive[s.MasterLevel]
+	var name string
+	for _, m := range candidate.Masters {
+		if m.ID == slot.MasterID {
+			name = strings.TrimSpace(m.Name)
+			break
+		}
+	}
+	if i := strings.LastIndex(name, " "); i > 0 && strings.EqualFold(name[i+1:], level) {
+		name = strings.TrimSpace(name[:i])
+	}
+	current, original := candidate.Service, base.Service
+	if name == "" || requested == "" || current.PriceMin == nil || current.PriceMax == nil {
+		return ""
+	}
+	price := catalogPriceText(current)
+	cost := renderBotPrompt("tier_cost", "{price}", price)
+	if original.ID != current.ID && !wrongServiceTier(original, s.MasterLevel) &&
+		original.PriceMin != nil && original.PriceMax != nil && *original.PriceMin == *original.PriceMax &&
+		*current.PriceMin == *current.PriceMax && *current.PriceMin != *original.PriceMin {
+		cost = renderBotPrompt("tier_compare", "{price}", price, "{original}", catalogPriceText(original))
+	}
+	question := botPrompt("flexible_single_question")
+	if otherBranches {
+		question = renderBotPrompt("tier_other_branch", "{requested}", requested)
+	}
+	return renderBotPrompt("tier_single", "{branch}", bookingBranchAddress(candidate.Branch),
+		"{day}", offerDay(slot.StartAt), "{requested}", requested, "{time}", slot.StartAt.Format("15:04"),
+		"{level}", level, "{master}", name, "{cost}", cost, "{question}", question)
+}
+
 func (f botFlexibleInput) offerStaffAlternative(turn *botTurn, draft *botDraftInput, scope []botFlexibleBranch) bool {
 	s := &turn.State
 	p := activeSpecBundle.bookingContext
@@ -214,9 +251,14 @@ func (f botFlexibleInput) offerStaffAlternative(turn *botTurn, draft *botDraftIn
 				s.Step, s.Pending, draft.Action = "slot", []string{"slot"}, "offer_slots"
 				heading := botPrompt("staff_alternative")
 				if tier != s.MasterLevel {
-					heading = botPrompt("tier_alternative")
+					if reply := singleTierOffer(*s, base, c, len(f.Input.Branches) > len(f.BranchIDs)); reply != "" {
+						turn.Reply = reply
+						return true
+					}
+					requested := p.TierGenitive[s.MasterLevel]
+					heading = renderBotPrompt("tier_alternative", "{requested}", requested)
 					if s.Date != "" && s.AfterExclusive && s.After != "" {
-						heading = renderBotPrompt("tier_after", "{day}", offerDay(s.Options[0].StartAt), "{after}", s.After)
+						heading = renderBotPrompt("tier_after", "{day}", offerDay(s.Options[0].StartAt), "{after}", s.After, "{requested}", requested)
 					}
 				}
 				if tier != "" {

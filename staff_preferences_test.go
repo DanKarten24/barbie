@@ -144,6 +144,51 @@ func (c *mensTierCatalog) GetServices(context.Context, int64) ([]BookingService,
 	}, nil
 }
 
+func TestSingleTierOffer(t *testing.T) {
+	original, price := 1790.0, 2290.0
+	base := botFlexibleBranch{Service: BookingService{ID: 1, Name: "Женская стрижка", PriceMin: &original, PriceMax: &original}}
+	candidate := botFlexibleBranch{
+		Branch:  BookingBranch{ID: 2, Name: "Гоголя 33"},
+		Service: BookingService{ID: 2, Name: "Женская стрижка — Топ-мастер", PriceMin: &price, PriceMax: &price},
+		Masters: []BookingMaster{{ID: 8, Name: "Мария И. ТОП-мастер"}},
+	}
+	s := botState{Date: "2026-12-17", After: "16:30"}
+	s.MasterLevel, s.OfferTier = "standard", "top"
+	s.Options = []BookingSlot{{BranchID: 2, ServiceID: 2, MasterID: 8, StartAt: time.Date(2026, 12, 17, 19, 0, 0, 0, time.UTC)}}
+	reply := singleTierOffer(s, base, candidate, true)
+	for _, part := range []string{"Гоголя 33", "17 декабря", "обычного мастера", "19:00", "топ-мастер Мария И.", "2290 ₽ вместо 1790 ₽", "другом филиале"} {
+		if !strings.Contains(reply, part) {
+			t.Fatal(reply)
+		}
+	}
+	if strings.Count(strings.ToLower(reply), "топ-мастер") != 1 || strings.Contains(reply, "{") {
+		t.Fatal(reply)
+	}
+	base.Service.PriceMax = nil
+	if got := singleTierOffer(s, base, candidate, false); strings.Contains(got, "вместо") || strings.Contains(got, "другом филиале") || !strings.Contains(got, "2290") {
+		t.Fatal(got)
+	}
+	sources := maps.Clone(activeSpecBundle.Sources)
+	setSpecTestValue(t, sources, slotOfferSpecPath, "TEST {price}", "bot_prompts", "tier_cost")
+	prompts, err := loadBotPrompts(sources)
+	if err != nil || prompts["tier_cost"] != "TEST {price}" {
+		t.Fatal("changed tier_cost not loaded", err)
+	}
+	setSpecTestValue(t, sources, slotOfferSpecPath, "TEST", "bot_prompts", "tier_cost")
+	if _, err := loadBotPrompts(sources); err == nil || !strings.Contains(err.Error(), "tier_cost") {
+		t.Fatal("missing price accepted", err)
+	}
+	var policy bookingContextPolicy
+	setSpecTestValue(t, sources, routerSpecPath, "TEST", "bot_booking_context", "level_genitive", "standard")
+	if err := policy.compile(sources[routerSpecPath]); err != nil || policy.TierGenitive["standard"] != "TEST" {
+		t.Fatal("changed level_genitive not loaded", err)
+	}
+	setSpecTestValue(t, sources, routerSpecPath, "", "bot_booking_context", "level_genitive", "standard")
+	if err := policy.compile(sources[routerSpecPath]); err == nil || !strings.Contains(err.Error(), "level_genitive.standard") {
+		t.Fatal("empty level accepted", err)
+	}
+}
+
 func TestPreferenceSpec(t *testing.T) {
 	for _, order := range []string{"[expert, top, standard]", "[top, top, standard]"} {
 		sources := maps.Clone(activeSpecBundle.Sources)
