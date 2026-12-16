@@ -520,7 +520,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		}
 		reference = at.In(started.Location())
 	}
-	page.Turn = botRun(ctx, credentials.booking(current.ID), model, state, modelText(last.Text), trace, reference, page.Debug && user.Role == "admin")
+	page.Turn = botRun(ctx, credentials.booking(current.ID), model, state, last.Text, trace, reference, page.Debug && user.Role == "admin")
 	if through != 0 {
 		page.Turn.ReferenceAt = reference
 		page.Turn.CreatedAt = started
@@ -595,7 +595,7 @@ func dialogReplayHistory(messages []dialogMessage) []dialogPreviewLine {
 		if message.Outgoing {
 			role = "operator"
 		}
-		history = append(history, dialogPreviewLine{role, modelText(message.Text)})
+		history = append(history, dialogPreviewLine{role, message.Text})
 	}
 	return history
 }

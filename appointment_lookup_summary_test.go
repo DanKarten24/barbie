@@ -31,8 +31,8 @@ func TestLookupEvidenceForTraceAndJudge(t *testing.T) {
 		trace.appointmentSummary()
 		if debug {
 			out := turn.Payloads[0].Output
-			if !strings.Contains(out, "TimeMismatch") || !strings.Contains(out, "Записей") || strings.Contains(out, "79990000000") || !json.Valid([]byte(out)) {
-				t.Fatal("debug evidence incomplete or unmasked")
+			if !strings.Contains(out, "TimeMismatch") || !strings.Contains(out, "Записей") || !strings.Contains(out, "79990000000") || !json.Valid([]byte(out)) {
+				t.Fatal("debug evidence incomplete")
 			}
 		} else if len(turn.Payloads) != 0 {
 			t.Fatal("unexpected debug payload")
@@ -40,8 +40,8 @@ func TestLookupEvidenceForTraceAndJudge(t *testing.T) {
 		j := &judgeSession{model: polzaModel{config: botModelConfig{JudgeStages: ",final,"}}}
 		j.finish(&turn)
 		raw, err := json.Marshal(j.input(turn, j.jobs[0]))
-		if err != nil || !strings.Contains(string(raw), "AppointmentLookup") || strings.Contains(string(raw), "79990000000") || strings.Contains(string(raw), "123456789") {
-			t.Fatal("missing or unmasked judge evidence", err)
+		if err != nil || !strings.Contains(string(raw), "AppointmentLookup") || !strings.Contains(string(raw), "79990000000") || strings.Contains(string(raw), "123456789") {
+			t.Fatal("invalid judge evidence", err)
 		}
 	}
 }

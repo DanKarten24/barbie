@@ -84,15 +84,15 @@ func (r memoryRequest) lines(ctx context.Context, now time.Time) ([]memoryLine, 
 			if err := rows.Scan(&id, &at, &text, &reply); err != nil {
 				return nil, err
 			}
-			lines = append(lines, memoryLine{id, "client", modelText(text), at.In(now.Location())})
+			lines = append(lines, memoryLine{id, "client", text, at.In(now.Location())})
 			if reply != "" {
-				lines = append(lines, memoryLine{id + "-reply", "operator", modelText(reply), at.In(now.Location())})
+				lines = append(lines, memoryLine{id + "-reply", "operator", reply, at.In(now.Location())})
 			}
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}
-		return append(lines, memoryLine{r.last, "client", modelText(r.message), now}), nil
+		return append(lines, memoryLine{r.last, "client", r.message, now}), nil
 	}
 	through, err := strconv.ParseInt(r.last, 10, 64)
 	if err != nil || through <= 0 {
@@ -111,7 +111,7 @@ func (r memoryRequest) lines(ctx context.Context, now time.Time) ([]memoryLine, 
 		if m.Outgoing {
 			role = "operator"
 		}
-		lines = append(lines, memoryLine{m.Local, role, modelText(m.Text), at.In(now.Location())})
+		lines = append(lines, memoryLine{m.Local, role, m.Text, at.In(now.Location())})
 	}
 	if len(lines) == 0 || lines[len(lines)-1].ID != r.last {
 		return nil, memoryFailure{"сообщение не найдено в истории (cursor_missing)", nil}
@@ -243,8 +243,6 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 			problem = "превышена длина значения (too_long)"
 		case strings.Contains(value, "[phone]") || strings.Contains(value, "[email]"):
 			problem = "контактные данные (contact)"
-		case modelText(value) != value:
-			problem = "значение требует очистки (unsafe)"
 		}
 		if problem != "" {
 			return nil, memoryFailure{fmt.Sprintf("set[%d] · %s", i, problem), errStructuredModelReply}
@@ -298,6 +296,20 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 				fact.BranchID, fact.CatalogID, fact.CatalogName = 0, 0, ""
 				next[field] = fact
 			}
+		}
+	}
+	// Only the client's own text supplies contacts, independently of model output.
+	for _, line := range input.New {
+		if line.Role != "client" {
+			continue
+		}
+		for _, phone := range phoneCandidates(line.Text) {
+			if bookingPhone(phone) != "" {
+				next["Phone"] = memoryFact{Value: phone, Source: line.ID, SentAt: line.SentAt}
+			}
+		}
+		for _, email := range modelEmail.FindAllString(line.Text, -1) {
+			next["Email"] = memoryFact{Value: email, Source: line.ID, SentAt: line.SentAt}
 		}
 	}
 	normalizeServiceFact(next)

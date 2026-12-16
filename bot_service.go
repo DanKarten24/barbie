@@ -274,7 +274,7 @@ func botServicePayload(ctx context.Context, in botModelInput) any {
 		MasterLevel      string
 		ServiceID        int64
 		Services         []modelEntity
-	}{modelText(in.Message), history, in.State.Intent, in.State.Branch.ID, modelText(in.State.RequestedService), in.State.MasterLevel, in.State.Service.ID, services}
+	}{in.Message, history, in.State.Intent, in.State.Branch.ID, in.State.RequestedService, in.State.MasterLevel, in.State.Service.ID, services}
 }
 
 
@@ -352,13 +352,13 @@ func (c consultationCatalog) lines(ids []int64, info botConsultation) (lines []s
 				locations[value] = append(locations[value], row.branch.ID)
 			}
 		}
-		name := modelText(rows[0].service.Name)
+		name := rows[0].service.Name
 		for _, value := range variants {
 			var labels []string
 			if len(c.branches) == 1 || len(locations[value]) != len(c.branches) || len(variants) > 1 {
 				for _, b := range c.branches {
 					if slices.Contains(locations[value], b.ID) {
-						labels = append(labels, modelText(shortBranchName(b.Name)))
+						labels = append(labels, shortBranchName(b.Name))
 					}
 				}
 			}

@@ -56,9 +56,9 @@ func (s *appointmentLookupSummary) Branch(branch int64, items []BookingAppointme
 			c.Date, c.Time = local.Format(time.DateOnly), local.Format("15:04")
 			c.DateMismatch = date != "" && date != c.Date
 			c.TimeMismatch = clock != "" && clock != c.Time
-			c.Master = modelText(item.MasterName)
+			c.Master = item.MasterName
 			for _, service := range item.Services {
-				c.Services = append(c.Services, modelText(service.Name))
+				c.Services = append(c.Services, service.Name)
 			}
 		}
 		b.Candidates = append(b.Candidates, c)

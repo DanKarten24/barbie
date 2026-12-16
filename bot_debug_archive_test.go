@@ -22,12 +22,12 @@ func TestBotDebugRedactsNestedModelPayload(t *testing.T) {
 	if !json.Valid([]byte(got)) {
 		t.Fatalf("invalid JSON: %s", got)
 	}
-	for _, secret := range []string{"two words", "provider-token", "nested-token", "999", "example.com"} {
+	for _, secret := range []string{"two words", "provider-token", "nested-token"} {
 		if strings.Contains(got, secret) {
 			t.Errorf("unmasked value: %s", secret)
 		}
 	}
-	if !strings.Contains(got, "1234567890123456789") || !strings.Contains(got, "Call") {
+	if !strings.Contains(got, "1234567890123456789") || !strings.Contains(got, "Call +7 999 123 45 67 or me@example.com") {
 		t.Errorf("lost diagnostic data: %s", got)
 	}
 }

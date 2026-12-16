@@ -38,7 +38,7 @@ func (m polzaModel) compareAppointmentLabels(ctx context.Context, input appointm
 }
 
 func matchAppointmentNames(ctx context.Context, model botModel, request botAppointmentRequest, items []BookingAppointment) ([]appointmentNameMatch, botUsage, error) {
-	in := appointmentMatchInput{ServiceFilter: modelText(request.ServiceFilter), MasterFilter: modelText(request.MasterFilter)}
+	in := appointmentMatchInput{ServiceFilter: request.ServiceFilter, MasterFilter: request.MasterFilter}
 	initial := func(filter string) string {
 		if filter == "" {
 			return "absent"
@@ -50,11 +50,11 @@ func matchAppointmentNames(ctx context.Context, model botModel, request botAppoi
 		fallback[i] = appointmentNameMatch{i + 1, initial(in.ServiceFilter), initial(in.MasterFilter)}
 		row := appointmentLabels{Index: i + 1, Services: []string{}}
 		if in.MasterFilter != "" {
-			row.Master = strings.TrimSpace(modelText(item.MasterName))
+			row.Master = strings.TrimSpace(item.MasterName)
 		}
 		if in.ServiceFilter != "" {
 			for _, service := range item.Services {
-				if name := strings.TrimSpace(modelText(service.Name)); name != "" {
+				if name := strings.TrimSpace(service.Name); name != "" {
 					row.Services = append(row.Services, name)
 				}
 			}

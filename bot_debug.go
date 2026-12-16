@@ -89,7 +89,7 @@ func redactDebugText(value, token string) string {
 	if token != "" {
 		value = strings.ReplaceAll(value, token, "[redacted]")
 	}
-	return modelText(debugCredentials.ReplaceAllString(value, "${1}[redacted]"))
+	return debugCredentials.ReplaceAllString(value, "${1}[redacted]")
 }
 
 func redactModelDebug(value, token string) string {

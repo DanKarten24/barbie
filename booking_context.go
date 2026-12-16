@@ -109,7 +109,7 @@ func previewBookingContext(stored []byte, version int64, messages []dialogMessag
 		if m.Outgoing {
 			role = "operator"
 		}
-		history = append(history, dialogPreviewLine{role, modelText(m.Text)})
+		history = append(history, dialogPreviewLine{role, m.Text})
 	}
 	// Regeneration starts with the same input, never the draft for this message.
 	if valid && saved.PreviewSource == last.Local && saved.PreviewBase != nil {
@@ -287,10 +287,10 @@ func mergePreferences(s *botState, d botDecision) {
 		}
 	}
 	if d.ClearWishes || d.Wishes != "" {
-		s.Wishes = modelText(d.Wishes)
+		s.Wishes = d.Wishes
 	}
 	if d.AnyMaster || d.MasterLevel != "" || d.RequestedMaster != "" {
-		s.MasterLevel, s.RequestedMaster = d.MasterLevel, modelText(d.RequestedMaster)
+		s.MasterLevel, s.RequestedMaster = d.MasterLevel, d.RequestedMaster
 		if d.AnyMaster {
 			s.MasterLevel, s.RequestedMaster = "", ""
 		}

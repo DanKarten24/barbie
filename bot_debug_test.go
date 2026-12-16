@@ -125,7 +125,7 @@ func TestTraceProviderFailureAndIsolation(t *testing.T) {
 			continue
 		}
 		body := turn.Payloads[0].ProviderResponse
-		if !json.Valid([]byte(body)) || !strings.Contains(body, "bad format") || !strings.Contains(body, "1700000000") || strings.Contains(body, "secret") || strings.Contains(body, "999") || strings.Contains(body, "@") {
+		if !json.Valid([]byte(body)) || !strings.Contains(body, "bad format") || !strings.Contains(body, "1700000000") || strings.Contains(body, "secret") || !strings.Contains(body, "+7 999 123 45 67") || !strings.Contains(body, "user@domain.org") {
 			t.Fatal("unsafe or malformed provider payload")
 		}
 	}

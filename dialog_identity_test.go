@@ -113,7 +113,7 @@ func TestDialogIdentityLookup(t *testing.T) {
 				return "79991234567", tc.source
 			}
 			catalog := &identityCatalog{appointmentLookupFixture: &appointmentLookupFixture{appointment: BookingAppointment{BranchID: 2, StartAt: now.Add(time.Hour)}}, empty: tc.empty, fail: tc.fail}
-			turn := botRun(ctx, catalog, model, botState{}, modelText(tc.message), botID(), now, true)
+			turn := botRun(ctx, catalog, model, botState{}, tc.message, botID(), now, true)
 			if tc.empty && turn.Reply != strings.ReplaceAll(botPrompt("appointment_alternate_phone_question"), "{phone}", "+7 999 *** 45 67") {
 				t.Error("expected an alternate phone question after an empty profile lookup")
 			}
@@ -127,8 +127,8 @@ func TestDialogIdentityLookup(t *testing.T) {
 				t.Errorf("got %q calls %d", got, catalog.calls)
 			}
 			raw, _ := json.Marshal(turn)
-			if strings.Contains(string(raw), "79991234567") {
-				t.Error("phone leaked into turn")
+			if strings.Contains(string(raw), "79991234567") != strings.Contains(tc.message, "79991234567") || strings.Contains(turn.Reply, "79991234567") {
+				t.Error("incorrect handling of supplied or profile phone")
 			}
 		})
 	}

@@ -281,8 +281,8 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 			http.Error(w, "bad body", 400)
 			return
 		}
-		if strings.Contains(request.Messages[1].Content, "+79991234567") || strings.Contains(request.Messages[1].Content, "person@example.test") {
-			t.Error("raw contact passed to model")
+		if request.Model == "text/router" && (!strings.Contains(request.Messages[1].Content, "+79991234567") || !strings.Contains(request.Messages[1].Content, "person@example.test")) {
+			t.Error("router missing full contacts")
 		}
 		isRouter := strings.HasPrefix(request.Messages[0].Content, botPrompt(botRouterInstruction))
 		if isRouter && request.MaxTokens != nil {
@@ -348,7 +348,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		}
 	}
 }
-func TestBotTracePayloadsRequireDebugAndMaskContacts(t *testing.T) {
+func TestBotTracePayloadsRequireDebugAndKeepContacts(t *testing.T) {
 	for _, debug := range []bool{false, true} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -368,7 +368,7 @@ func TestBotTracePayloadsRequireDebugAndMaskContacts(t *testing.T) {
 		}
 		if debug {
 			p := turn.Payloads[0]
-			if !strings.Contains(p.Request, "clarify_intent") || !strings.Contains(p.Response, "[email]") || strings.Contains(p.Response, "secret-test-key") {
+			if !strings.Contains(p.Request, "clarify_intent") || !strings.Contains(p.Response, "dev@example.test") || strings.Contains(p.Response, "secret-test-key") {
 				t.Fatal("request or response trace is missing or unredacted")
 			}
 		}

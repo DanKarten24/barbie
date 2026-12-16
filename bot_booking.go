@@ -259,7 +259,7 @@ func (p dailyGreetingPolicy) render(reply string, at time.Time) string {
 func visitDetails(branch BookingBranch, start time.Time, master string, services []BookingService) string {
 	var names []string
 	for _, s := range services {
-		if name := strings.TrimSpace(modelText(s.Name)); name != "" && !slices.Contains(names, name) {
+		if name := strings.TrimSpace(s.Name); name != "" && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
@@ -277,7 +277,7 @@ func visitDetails(branch BookingBranch, start time.Time, master string, services
 	if strings.TrimSpace(master) == "" {
 		master = botPrompt("missing_master_name")
 	}
-	parts = append(parts, modelText(address), renderBotPrompt("visit_time", "{day}", offerDay(start), "{time}", start.Format("15:04")), modelText(master))
+	parts = append(parts, address, renderBotPrompt("visit_time", "{day}", offerDay(start), "{time}", start.Format("15:04")), master)
 	return strings.Join(parts, " · ")
 }
 
@@ -377,7 +377,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 	}()
 	var in botModelInput
-	draft := botDraftInput{Message: modelText(message)}
+	draft := botDraftInput{Message: message}
 	var serviceQuestion string
 	var namedMasterConflict bool
 	var recoveryPrompt string
@@ -399,7 +399,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			if namedMasterConflict {
 				key = "named_master_service"
 			}
-			turn.Reply = renderBotPrompt(key, "{master}", modelText(state.RequestedMaster))
+			turn.Reply = renderBotPrompt(key, "{master}", state.RequestedMaster)
 			if draft.DiscussPrice && state.Service.ID != 0 && !namedMasterConflict {
 				turn.Reply = catalogPriceText(state.Service) + "\n" + turn.Reply
 			}
@@ -984,7 +984,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			draft.Action = "ask_appointment_phone"
 			turn.Reply = botPrompt("appointment_phone_question")
 		}
-		change := strings.TrimSpace(modelText(request.AppointmentRequest.ServiceChange))
+		change := strings.TrimSpace(request.AppointmentRequest.ServiceChange)
 		changeService := action == "prepare_reschedule" && change != "" && mode == "current" && request.AppointmentRequest.TargetDate == ""
 		switch decide("appointment_lookup_scope", map[string]bool{
 			"records_adapter_missing": !readable,
@@ -1211,13 +1211,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			case "prepare_cancel_handoff":
 				handoff(d.Intent)
 				state.Handoff.Summary = renderBotPrompt("cancel_summary",
-					"{branch}", modelText(shortBranchName(branch.Name)), "{time}", items[0].StartAt.In(today.Location()).Format("02.01.2006 в 15:04"))
+					"{branch}", shortBranchName(branch.Name), "{time}", items[0].StartAt.In(today.Location()).Format("02.01.2006 в 15:04"))
 			case "check_replacement_slots":
 				item := items[0]
 				target := request.AppointmentRequest.TargetDate
 				handoff(d.Intent)
 				state.Handoff.Summary = renderBotPrompt("reschedule_summary",
-					"{branch}", modelText(shortBranchName(branch.Name)), "{time}", item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04"), "{target}", target)
+					"{branch}", shortBranchName(branch.Name), "{time}", item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04"), "{target}", target)
 				if decide("replacement_search", map[string]bool{
 					"target_in_past": target < today.Format(time.DateOnly),
 					"service_scope_missing": len(item.Services) != 1 || item.Services[0].ID == 0,
@@ -1256,7 +1256,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				}
 			case "master":
 				if len(item.Services) <= 1 || item.MasterID > 0 {
-					value = modelText(item.MasterName)
+					value = item.MasterName
 				}
 				if value != "" && mode == "current" && comparison != "" {
 					day, parseErr := time.Parse(time.DateOnly, comparison)
@@ -1277,11 +1277,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 					}
 				}
 			case "branch":
-				value = modelText(shortBranchName(branch.Name))
+				value = shortBranchName(branch.Name)
 			case "service":
 				var services []string
 				for _, service := range item.Services {
-					if name := modelText(service.Name); name != "" {
+					if name := service.Name; name != "" {
 						services = append(services, name)
 					}
 				}
@@ -1462,9 +1462,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			if !info.AllBranches && !slices.Contains(query.BranchIDs, branch.ID) {
 				continue
 			}
-			address, hours := modelText(branch.Address), modelText(branch.Hours)
+			address, hours := branch.Address, branch.Hours
 			unavailable = unavailable || (info.AddressRequested && address == "") || (info.HoursRequested && hours == "")
-			parts := []string{modelText(shortBranchName(branch.Name))}
+			parts := []string{shortBranchName(branch.Name)}
 			if info.AddressRequested {
 				parts = append(parts, address)
 			}
@@ -1597,7 +1597,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		if len(d.Participants)>1||len(d.Participants[0].Services)>1 {
 			state.clearOffer()
 			state.RequestedService = strings.Join(d.Participants[0].Services, ", ")
-			state.RequestedMaster = modelText(d.RequestedMaster)
+			state.RequestedMaster = d.RequestedMaster
 			handoff("compound_booking")
 			return turn
 		}
@@ -1758,7 +1758,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		state.clearOffer()
 	}
 	d.Secondary = secondary
-	if wording := modelText(d.RequestedService); wording != "" {
+	if wording := d.RequestedService; wording != "" {
 		state.RequestedService = wording
 	}
 	in.State = *state
@@ -2095,7 +2095,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if priceOnly && state.Service.ID != 0 {
 		turn.Reply = catalogPriceText(state.Service)
 		if state.Service.PriceMin != nil && state.Service.PriceMax != nil {
-			turn.Reply = renderBotPrompt("service_details", "{service}", modelText(state.Service.Name), "{details}", turn.Reply)
+			turn.Reply = renderBotPrompt("service_details", "{service}", state.Service.Name, "{details}", turn.Reply)
 		}
 		if previous.Intent == "intent_booking_create" {
 			version := state.Version
@@ -2403,17 +2403,17 @@ func pastMaster(ctx context.Context, records Booking, branches []BookingBranch, 
 }
 
 func masterComparison(current, past BookingAppointment, day time.Time) string {
-	value := renderBotPrompt("current_master", "{master}", modelText(current.MasterName))
+	value := renderBotPrompt("current_master", "{master}", current.MasterName)
 	if strings.TrimSpace(past.MasterName) == "" {
 		return value + " " + renderBotPrompt("unknown_past_master", "{day}", offerDay(day))
 	}
 	if current.BranchID == past.BranchID && current.MasterID > 0 && current.MasterID == past.MasterID {
-		return renderBotPrompt("same_master", "{master}", modelText(current.MasterName))
+		return renderBotPrompt("same_master", "{master}", current.MasterName)
 	}
 	if current.BranchID == past.BranchID && current.MasterID > 0 && past.MasterID > 0 {
-		value = renderBotPrompt("different_master", "{master}", modelText(current.MasterName))
+		value = renderBotPrompt("different_master", "{master}", current.MasterName)
 	}
-	return value + " " + renderBotPrompt("past_master", "{day}", offerDay(day), "{master}", modelText(past.MasterName))
+	return value + " " + renderBotPrompt("past_master", "{day}", offerDay(day), "{master}", past.MasterName)
 }
 
 // Group only rows with the same authoritative visit ID. The input is newest first.

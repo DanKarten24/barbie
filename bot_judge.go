@@ -113,7 +113,7 @@ func (j *judgeSession) finish(turn *botTurn) {
 		return
 	}
 	if strings.Contains(j.model.config.JudgeStages, ",final,") && strings.TrimSpace(turn.Reply) != "" {
-		reply, _ := json.Marshal(modelText(turn.Reply))
+		reply, _ := json.Marshal(turn.Reply)
 		j.jobs = append(j.jobs, judgeCall{Stage: "final", Output: reply})
 	}
 	turn.JudgeCount = len(j.jobs)

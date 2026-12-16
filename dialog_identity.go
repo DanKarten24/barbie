@@ -21,7 +21,7 @@ func withDialogIdentity(ctx context.Context, db *sql.DB, credentials credentialS
 	explicit := singleBotPhone(message)
 	identity := &dialogIdentity{
 		key: key, replay: replay,
-		ambiguous: explicit == "" && modelPhone.MatchString(message),
+		ambiguous: explicit == "" && len(phoneCandidates(message)) > 0,
 		lookup: func(ctx context.Context) (string, string) {
 			return resolveUmnicoPhone(ctx, db, credentials, tenantID, key, trace)
 		},

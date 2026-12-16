@@ -10,6 +10,21 @@ import (
 	"time"
 )
 
+func TestMemoryPreservesContactsAndSchedule(t *testing.T) {
+	const stamp = "2026-12-16 18:30"
+	const phone = "+7 999 123 45 67"
+	input := memoryInput{New: []memoryLine{
+		{ID: "1", Role: "client", Text: phone + ", me@example.test"},
+		{ID: "2", Role: "operator", Text: "+79990000000"},
+		{ID: "3", Role: "client", Text: stamp},
+	}}
+	facts, err := applyMemoryPatch(input, memoryPatch{Set: []memoryChange{{"Schedule", stamp, "3"}}})
+	if err != nil || facts["Schedule"].Value != stamp || facts["Phone"].Value != phone ||
+		facts["Phone"].Source != "1" || facts["Email"].Value != "me@example.test" || singleBotPhone(stamp) != "" {
+		t.Fatal("invalid contact or timestamp handling", err)
+	}
+}
+
 func TestDailyGreeting(t *testing.T) {
 	policy := activeSpecBundle.dailyGreeting
 	at := func(hour int) time.Time {
@@ -89,7 +104,7 @@ func TestSharedMemoryPreferences(t *testing.T) {
 	if explicit.RequestedService != "маникюр" || explicit.RequestedMaster != "" {
 		t.Fatal("overrode explicit choice")
 	}
-	for _, bad := range []memoryChange{{"Service", "маникюр", "1"}, {"Master", "Имя", "99"}, {"Phone", "номер", "2"}, {"Wishes", "+79991234567", "2"}} {
+	for _, bad := range []memoryChange{{"Service", "маникюр", "1"}, {"Master", "Имя", "99"}, {"Phone", "номер", "2"}} {
 		if _, err := applyMemoryPatch(input, memoryPatch{Set: []memoryChange{bad}}); err == nil {
 			t.Fatal("invalid source or field")
 		}

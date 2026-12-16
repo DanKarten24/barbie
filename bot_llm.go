@@ -202,21 +202,24 @@ type botOutputAdvisor interface {
 var modelEmail = regexp.MustCompile(`[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}`)
 var modelPhone = regexp.MustCompile(`[+\d][\d ()-]{8,}\d`)
 
+var appointmentTimestamp = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}\b`)
+
+func phoneCandidates(message string) []string {
+	message = appointmentTimestamp.ReplaceAllStringFunc(message, func(value string) string {
+		if _, err := time.Parse("2006-01-02 15:04", value); err == nil {
+			return "|"
+		}
+		return value
+	})
+	return modelPhone.FindAllString(message, -1)
+}
+
 func singleBotPhone(message string) string {
-	matches := modelPhone.FindAllString(message, -1)
+	matches := phoneCandidates(message)
 	if len(matches) != 1 {
 		return ""
 	}
 	return bookingPhone(matches[0])
-}
-
-func modelText(message string) string {
-	return modelPhone.ReplaceAllStringFunc(modelEmail.ReplaceAllString(message, "[email]"), func(candidate string) string {
-		if bookingPhone(candidate) != "" {
-			return "[phone]"
-		}
-		return candidate
-	})
 }
 
 type modelEntity struct {
@@ -255,7 +258,7 @@ func botModelPayload(ctx context.Context, in botModelInput, intents []string, st
 		CurrentDateTime: in.Now.Format(time.RFC3339), TimeZone: in.Now.Location().String(),
 		Tomorrow: in.Now.AddDate(0, 0, 1).Format(time.DateOnly), Weekday: in.Now.Weekday().String(),
 		MasterLevels: slices.Sorted(maps.Keys(activeSpecBundle.bookingContext.Levels)),
-		History:      history, Message: modelText(in.Message), Today: in.Now.Format("2006-01-02"), Intent: in.State.Intent, Step: in.State.Step,
+		History:      history, Message: in.Message, Today: in.Now.Format("2006-01-02"), Intent: in.State.Intent, Step: in.State.Step,
 		ExpectedAnswerFor: in.State.ExpectedAnswerFor,
 		RequestedService:  in.State.RequestedService,
 		BranchID:          in.State.Branch.ID, ServiceID: in.State.Service.ID, MasterID: in.State.Master.ID,
