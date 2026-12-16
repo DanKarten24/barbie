@@ -12,6 +12,7 @@ type popularityRow struct {
 type popularityPage struct {
 	Navigation panelPage
 	Days, Hour int
+	Zone       string
 	Rows       []popularityRow
 }
 
@@ -20,7 +21,10 @@ func showPopularity(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant,
 		w.Header().Set("Cache-Control", "no-store")
 		ctx := r.Context()
 		p := activeSpecBundle.baseServices.Popularity
-		page := popularityPage{Navigation: panelPage{Settings: true, Admin: true, Login: u.Login}, Days: p.Days, Hour: p.Hour}
+		page := popularityPage{
+			Navigation: panelPage{Settings: true, Admin: true, Login: u.Login, Timezones: newTimezoneSettings(r, u.Timezone)},
+			Days: p.Days, Hour: *p.Hour, Zone: organizationLocation(ctx).String(),
+		}
 		rows, err := db.QueryContext(ctx, `SELECT s.branch_name,p.title,p.bookings
 FROM service_popularity p JOIN service_popularity_sync s USING(tenant_id,branch_id)
 WHERE p.tenant_id=$1 ORDER BY p.bookings DESC,p.title,s.branch_name`, t.ID)

@@ -16,13 +16,12 @@ import (
 
 const dialogPageSize = 50
 
-var dialogTimeZone = time.FixedZone("MSK", 3*60*60)
-
 type dialogKey struct {
 	Provider, AccountID, ConversationID string
 }
 
 type dialogSummary struct {
+	TimeHint string
 	dialogKey
 	Name, Initials, Avatar, Date, Timestamp, Text string
 	Source                                        sourceBadge
@@ -30,6 +29,8 @@ type dialogSummary struct {
 }
 
 type dialogMessage struct {
+	LocalDay string
+	TimeHint string
 	ID, Channel, Local, Sender string
 	Outgoing                   bool
 	Text, Time, Timestamp, Day string
@@ -39,7 +40,7 @@ type dialogMessage struct {
 func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, *http.Request, tenant, account) {
 	return func(w http.ResponseWriter, r *http.Request, current tenant, user account) {
 		key := dialogKey{r.PathValue("provider"), r.PathValue("account"), r.PathValue("conversation")}
-		page := panelPage{Login: user.Login, Admin: user.Role == "admin"}
+		page := panelPage{Login: user.Login, Admin: user.Role == "admin", Timezones: newTimezoneSettings(r, user.Timezone)}
 		if key.ConversationID != "" && r.URL.Query().Has("history") {
 			var exists bool
 			err := db.QueryRowContext(r.Context(), `
@@ -160,7 +161,8 @@ func loadDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialo
 		dialog.Source = channelBadge(source)
 		dialog.Avatar = safeAvatarURL(dialog.Avatar)
 		dialog.Timestamp = when.UTC().Format(time.RFC3339)
-		dialog.Date = when.In(dialogTimeZone).Format("02.01 · 15:04")
+		dialog.Date = when.In(viewerZone(ctx)).Format("02.01 · 15:04")
+		dialog.TimeHint = timeHint(ctx, when)
 		dialog.Selected = dialog.dialogKey == selected
 		if dialog.Selected {
 			active = &dialog
@@ -203,9 +205,11 @@ func queryDialogMessages(ctx context.Context, db *sql.DB, tenantID int64, key di
 			return nil, err
 		}
 		message.Timestamp = when.UTC().Format(time.RFC3339Nano)
-		local := when.In(dialogTimeZone)
+		local := when.In(viewerZone(ctx))
+		message.TimeHint = timeHint(ctx, when)
 		message.Time = local.Format("15:04")
 		message.Day = local.Format("02.01.2006")
+		message.LocalDay = message.Day
 		messages = append(messages, message)
 	}
 	if err := rows.Err(); err != nil {
@@ -377,11 +381,11 @@ func (api umnicoMessaging) readHistory(ctx context.Context, signingKey []byte, t
 		if msg.Incoming == nil || when.IsZero() || id == "" {
 			continue
 		}
-		local := when.In(dialogTimeZone)
+		local := when.In(viewerZone(ctx))
 		page.Messages = append(page.Messages, dialogMessage{
 			ID: id, Channel: msg.channelID(), Outgoing: !*msg.Incoming, Sender: msg.Sender.Login,
 			Text: msg.Message.Text, HasAttachments: len(msg.Message.Attachments) > 0,
-			Timestamp: when.UTC().Format(time.RFC3339Nano), Time: local.Format("15:04"),
+			Timestamp: when.UTC().Format(time.RFC3339Nano), Time: local.Format("15:04"), TimeHint: timeHint(ctx, when), LocalDay: local.Format("02.01.2006"),
 		})
 	}
 	if len(result.Messages) > 0 && result.Cursor.String() != cursor && result.Cursor.String() != "0" {
@@ -506,7 +510,21 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		ctx = context.WithValue(ctx, botCancelPhoneContextKey{}, phone)
 	}
 	ctx, judge := startJudge(ctx, model, state)
-	page.Turn = botRun(ctx, credentials.booking(current.ID), model, state, modelText(last.Text), trace, time.Now(), page.Debug && user.Role == "admin")
+	started := time.Now().In(organizationLocation(ctx))
+	reference := started
+	if through != 0 {
+		at, err := time.Parse(time.RFC3339Nano, last.Timestamp)
+		if err != nil {
+			page.Error = "Не удалось определить время исходного сообщения."
+			return
+		}
+		reference = at.In(started.Location())
+	}
+	page.Turn = botRun(ctx, credentials.booking(current.ID), model, state, modelText(last.Text), trace, reference, page.Debug && user.Role == "admin")
+	if through != 0 {
+		page.Turn.ReferenceAt = reference
+		page.Turn.CreatedAt = started
+	}
 	if page.Turn.State.Intent == "intent_booking_create" && page.Turn.State.Handoff == nil && !page.Turn.DraftFailed && !page.Turn.NoReply() {
 		if state.Intent == "intent_booking_create" {
 			base := state

@@ -130,6 +130,7 @@ func markRecovered(db *sql.DB, tenant int64, trace, component, model, operation 
 }
 
 type alertRow struct {
+	TimeHint string
 	ID                                                int64
 	Time, Component, Detail, Trace, Outcome, Location string
 	Important, Unread, Selected, Recovered            bool
@@ -150,7 +151,7 @@ WITH visible AS (
  WHERE $3::bigint=0 OR g=(SELECT g FROM visible WHERE id=$3)
  GROUP BY g ORDER BY latest DESC LIMIT 51 OFFSET $4
 )
-SELECT a.id,to_char(created_at AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI:SS'),
+SELECT a.id,a.created_at,
  component,detail,trace,result,model,attempt,recovered,location,important,a.g,
  important AND NOT EXISTS(SELECT 1 FROM alert_reads WHERE tenant_id=$1 AND login=$6 AND log_id=a.id)
  FROM visible a JOIN groups_page p ON p.g=a.g ORDER BY p.latest DESC,a.id`
@@ -163,7 +164,7 @@ func showAlerts(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acc
 		offset = max(offset, 0)
 		id, _ := strconv.ParseInt(q.Get("id"), 10, 64)
 		important := r.URL.Path == "/alerts"
-		p := panelPage{Alerts: important, Logs: !important, Admin: true, Login: u.Login, SingleLog: id > 0, TraceFilter: q.Get("trace")}
+		p := panelPage{Alerts: important, Logs: !important, Admin: true, Login: u.Login, SingleLog: id > 0, TraceFilter: q.Get("trace"), Timezones: newTimezoneSettings(r, u.Timezone)}
 		rows, err := db.QueryContext(r.Context(), alertQuery, t.ID, important, id, offset, p.TraceFilter, u.Login)
 		if err != nil {
 			panelError(w, "Журнал недоступен", 503, err)
@@ -173,10 +174,13 @@ func showAlerts(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acc
 		for rows.Next() {
 			var a alertRow
 			var result, model, n, key string
-			if err := rows.Scan(&a.ID, &a.Time, &a.Component, &a.Detail, &a.Trace, &result, &model, &n, &a.Recovered, &a.Location, &a.Important, &key, &a.Unread); err != nil {
+			var at time.Time
+			if err := rows.Scan(&a.ID, &at, &a.Component, &a.Detail, &a.Trace, &result, &model, &n, &a.Recovered, &a.Location, &a.Important, &key, &a.Unread); err != nil {
 				panelError(w, "Ошибка чтения журнала", 503, err)
 				return
 			}
+			a.Time = at.In(viewerLocation(r)).Format("02.01.2006 15:04:05")
+			a.TimeHint = timeHint(r.Context(), at)
 			if len(p.Groups) == 0 || p.Groups[len(p.Groups)-1].Key != key {
 				if len(p.Groups) == 50 {
 					p.Next = offset + 50

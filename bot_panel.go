@@ -12,13 +12,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	_ "time/tzdata"
 )
 
 type botFixture struct{}
 
-func (botFixture) GetBranches(context.Context) ([]BookingBranch, error) {
-	return []BookingBranch{{ID: 1, Name: "Тверская", TimeZone: "Europe/Moscow"}, {ID: 2, Name: "Арбат", TimeZone: "Europe/Moscow"}}, nil
+func (botFixture) GetBranches(ctx context.Context) ([]BookingBranch, error) {
+	zone := organizationLocation(ctx).String()
+	return []BookingBranch{{ID: 1, Name: "Тверская", TimeZone: zone}, {ID: 2, Name: "Арбат", TimeZone: zone}}, nil
 }
 
 func (botFixture) GetServices(_ context.Context, branch int64) ([]BookingService, error) {
@@ -36,14 +36,11 @@ func (botFixture) GetMasters(_ context.Context, branch, service int64) ([]Bookin
 	return []BookingMaster{{ID: 1, Name: "Анна", Specialization: "Мастер маникюра", ServiceIDs: []int64{1}}}, nil
 }
 
-func (botFixture) SearchAvailableSlots(_ context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
+func (botFixture) SearchAvailableSlots(ctx context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
 	if q.BranchID < 1 || q.BranchID > 2 || q.ServiceID != 1 || q.MasterID < 0 || q.MasterID > 1 || !validBookingRange(q.Date, q.Date, 0) {
 		return nil, bookingError(BookingInvalidInput)
 	}
-	zone, err := time.LoadLocation("Europe/Moscow")
-	if err != nil {
-		return nil, err
-	}
+	zone := organizationLocation(ctx)
 	result := []BookingSlot{}
 	for _, clock := range []string{"18:30", "19:00"} {
 		start, err := time.ParseInLocation(time.DateTime, q.Date+" "+clock+":00", zone)
@@ -171,7 +168,7 @@ func showBot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, 
 			traceCtx = context.WithValue(traceCtx, botPhoneContextKey{}, singleBotPhone(message))
 			traceCtx = withConversationMemory(traceCtx, memoryRequest{db: db, tenant: current.ID, login: user.Login, botID: id, version: version, last: requestID, message: message})
 			traceCtx, judge := startJudge(traceCtx, model, state)
-			turn := botRun(traceCtx, booking, model, state, message, requestID, time.Now(), debug)
+			turn := botRun(traceCtx, booking, model, state, message, requestID, time.Now().In(organizationLocation(ctx)), debug)
 			judge.finish(&turn)
 			defer storeBotDebugTrace(ctx, db, debug, current.ID, "test_panel", user.Login, id, 0, turn)
 			if ctx.Err() != nil {
@@ -212,6 +209,9 @@ func showBot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, 
 			if rows.Scan(&raw) != nil || json.Unmarshal(raw, &turn) != nil {
 				panelError(w, "История тестового диалога недоступна", 503)
 				return
+			}
+			if !turn.CreatedAt.IsZero() {
+				turn.CreatedAt = turn.CreatedAt.In(viewerLocation(r))
 			}
 			page.Turns = append(page.Turns, turn)
 		}
@@ -288,6 +288,7 @@ func renderBot(w http.ResponseWriter, page botPage, status int) {
 }
 
 type bookingCheckPage struct {
+	Viewer *time.Location
 	Trace        string
 	Error        string
 	Branches     []BookingBranch
@@ -305,7 +306,7 @@ type bookingCheckPage struct {
 
 func showBookingCheck(credentials credentialStore) func(http.ResponseWriter, *http.Request, tenant, account) {
 	return func(w http.ResponseWriter, r *http.Request, current tenant, _ account) {
-		page := bookingCheckPage{Trace: botID()}
+		page := bookingCheckPage{Trace: botID(), Viewer: viewerLocation(r)}
 		ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), bookingTraceKey{}, page.Trace), 12*time.Minute)
 		defer cancel()
 		ctx = context.WithValue(ctx, diagnosticsContextKey{}, diagnosticsEnabled(ctx, credentials.db))

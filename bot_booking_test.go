@@ -323,9 +323,10 @@ func TestBotOffersNearestSlotsInBothBranchesAndChecksSelectedBranch(t *testing.T
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 10, 21, 0, 0, 0, zone)
+	ctx := context.WithValue(context.Background(), requestZones{}, requestZones{zone, time.UTC})
 	booking := botFixture{}
 	model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchIDs: []int64{1, 2}, ServiceID: 1, Nearest: true}}
-	offer := botRun(context.Background(), booking, model, botState{},
+	offer := botRun(ctx, booking, model, botState{},
 		"Ближайшие окна на маникюр на Тверской или Арбате", botID(), now, true)
 	if offer.State.Handoff != nil || len(offer.State.Options) != 2 || offer.State.Step != "slot" ||
 		!strings.Contains(offer.Reply, "Тверская · 11 декабря · 18:30") || !strings.Contains(offer.Reply, "Арбат · 11 декабря · 18:30") {
@@ -340,19 +341,19 @@ func TestBotOffersNearestSlotsInBothBranchesAndChecksSelectedBranch(t *testing.T
 		t.Fatal(err)
 	}
 	model.decision = botDecision{Intent: "intent_booking_create", Time: "18:30"}
-	ambiguous := botRun(context.Background(), booking, model, saved, "В 18:30", botID(), now.Add(time.Minute), true)
+	ambiguous := botRun(ctx, booking, model, saved, "В 18:30", botID(), now.Add(time.Minute), true)
 	if ambiguous.State.Selected != nil || !strings.Contains(ambiguous.Reply, botPrompt("flexible_offer_question")) ||
 		!strings.Contains(ambiguous.Reply, "Тверская") || !strings.Contains(ambiguous.Reply, "Арбат") {
 		t.Fatalf("did not disambiguate equal times: %+v", ambiguous)
 	}
 	model.decision.BranchIDs = []int64{2}
-	picked := botRun(context.Background(), booking, model, ambiguous.State, "На Арбате в 18:30", botID(), now.Add(2*time.Minute), true)
+	picked := botRun(ctx, booking, model, ambiguous.State, "На Арбате в 18:30", botID(), now.Add(2*time.Minute), true)
 	if picked.State.Selected == nil || picked.State.Branch.ID != 2 || picked.State.Selected.BranchID != 2 ||
 		picked.State.Step != "confirmation" || picked.State.Date != "2026-12-11" {
 		t.Fatalf("did not bind selected slot to the correct branch: %+v", picked)
 	}
 	model.decision = botDecision{Intent: "intent_booking_create", Confirm: true}
-	confirmed := botRun(context.Background(), booking, model, picked.State, "Подтверждаю", botID(), now.Add(3*time.Minute), true)
+	confirmed := botRun(ctx, booking, model, picked.State, "Подтверждаю", botID(), now.Add(3*time.Minute), true)
 	if confirmed.State.ConfirmedOfferID != picked.State.OfferID || confirmed.State.Branch.ID != 2 {
 		t.Fatalf("did not confirm the same branch and offer: %+v", confirmed)
 	}
@@ -871,7 +872,10 @@ func TestBotCancellationClarifiesThenRechecks(t *testing.T) {
 	}}
 	model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_cancel", BranchIDs: []int64{2},
 		AppointmentRequest: botAppointmentRequest{Mode: "current", Fact: "general", MutationSupported: true}}}
-	ctx := context.WithValue(context.Background(), botPhoneContextKey{}, "79991234567")
+	zone, err := parseTimezone("Europe/Moscow")
+	if err != nil { t.Fatal(err) }
+	base := context.WithValue(context.Background(), requestZones{}, requestZones{zone, time.UTC})
+	ctx := context.WithValue(base, botPhoneContextKey{}, "79991234567")
 	first := botRun(ctx, catalog, model, botState{}, "Отмените запись", "synthetic-cancel", now, true)
 	if first.State.Step != "cancel_choice" || first.Reply == "" || catalog.calls != 1 {
 		t.Fatalf("unexpected first turn: %+v", first)
@@ -893,7 +897,7 @@ func TestBotCancellationClarifiesThenRechecks(t *testing.T) {
 	}
 	model.decision.BranchIDs = nil
 	model.decision.Time = "14:00"
-	ctx = context.WithValue(context.Background(), botCancelPhoneContextKey{}, phone)
+	ctx = context.WithValue(base, botCancelPhoneContextKey{}, phone)
 	second := botRun(ctx, catalog, model, previous, "На 14:00", "synthetic-cancel-recheck", now, true)
 	if catalog.calls != 2 || second.State.Handoff == nil || !strings.Contains(second.State.Handoff.Summary, "14:00") || second.Reply != "" {
 		t.Fatalf("unexpected cancellation recheck: %+v", second)

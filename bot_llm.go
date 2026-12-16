@@ -220,6 +220,8 @@ func modelText(message string) string {
 }
 
 type modelEntity struct {
+	TimeZone string `json:",omitempty"`
+	Today string `json:",omitempty"`
 	Category string `json:",omitempty"`
 	ID             int64
 	Name           string
@@ -238,6 +240,7 @@ func botModelPayload(ctx context.Context, in botModelInput, intents []string, st
 		History                       []dialogPreviewLine
 		Message                       string
 		Today                         string
+		CurrentDateTime, TimeZone, Tomorrow, Weekday string
 		Intent                        string
 		Step                          string
 		ExpectedAnswerFor             string `json:",omitempty"`
@@ -249,6 +252,8 @@ func botModelPayload(ctx context.Context, in botModelInput, intents []string, st
 		Intents                       []string `json:",omitempty"`
 	}{
 		bookingPreferences: in.State.bookingPreferences, Nearest: in.State.Nearest, AfterExclusive: in.State.AfterExclusive,
+		CurrentDateTime: in.Now.Format(time.RFC3339), TimeZone: in.Now.Location().String(),
+		Tomorrow: in.Now.AddDate(0, 0, 1).Format(time.DateOnly), Weekday: in.Now.Weekday().String(),
 		MasterLevels: slices.Sorted(maps.Keys(activeSpecBundle.bookingContext.Levels)),
 		History:      history, Message: modelText(in.Message), Today: in.Now.Format("2006-01-02"), Intent: in.State.Intent, Step: in.State.Step,
 		ExpectedAnswerFor: in.State.ExpectedAnswerFor,
@@ -263,7 +268,9 @@ func botModelPayload(ctx context.Context, in botModelInput, intents []string, st
 		catalog.Participants = contractNode(people.Type(), "Participants").project(people)
 	}
 	for _, branch := range in.Branches {
-		catalog.Branches = append(catalog.Branches, modelEntity{ID: branch.ID, Name: branch.Name, Address: branch.Address})
+		local := bookingLocalTime(in.Now, branch)
+		catalog.Branches = append(catalog.Branches, modelEntity{ID: branch.ID, Name: branch.Name, Address: branch.Address,
+			TimeZone: local.Location().String(), Today: local.Format(time.DateOnly)})
 	}
 	for _, service := range in.Services {
 		catalog.Services = append(catalog.Services, modelEntity{ID: service.ID, Name: service.Name})

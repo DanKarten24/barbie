@@ -47,6 +47,7 @@ type judgeCall struct {
 	Input, Output json.RawMessage
 }
 type judgeSession struct {
+	location         *time.Location
 	model            polzaModel
 	jobs             []judgeCall
 	Before           json.RawMessage
@@ -63,7 +64,7 @@ func startJudge(ctx context.Context, model botModel, before botState) (context.C
 	if !ok || m.config.Judge == "" || m.config.JudgeStages == "" {
 		return ctx, nil
 	}
-	j := &judgeSession{model: m, Catalog: make(map[int64][]BookingService)}
+	j := &judgeSession{location: organizationLocation(ctx), model: m, Catalog: make(map[int64][]BookingService)}
 	j.Before, _ = json.Marshal(before)
 	return context.WithValue(ctx, judgeKey{}, j), j
 }
@@ -125,7 +126,14 @@ func (v judgeVerdict) valid() bool {
 }
 
 func (j *judgeSession) input(turn botTurn, job judgeCall) any {
-	data := map[string]any{"Target": job, "Now": turn.CreatedAt.In(dialogTimeZone), "Message": turn.Message, "History": j.History, "HistoryTruncated": j.HistoryTruncated, "Before": j.Before}
+	now := turn.CreatedAt
+	if !turn.ReferenceAt.IsZero() {
+		now = turn.ReferenceAt
+	}
+	if j.location != nil {
+		now = now.In(j.location)
+	}
+	data := map[string]any{"Target": job, "Now": now, "Message": turn.Message, "History": j.History, "HistoryTruncated": j.HistoryTruncated, "Before": j.Before}
 	if job.Stage == "final" {
 		data["After"] = turn.State
 		data["UXRules"] = activeSpecBundle.uxRules
@@ -283,7 +291,7 @@ func showQuality(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, ac
 			Rows       []row
 			Filter     string
 			Issues     []qualityIssue
-		}{Navigation: panelPage{Settings: true, Admin: true, Login: u.Login}}
+		}{Navigation: panelPage{Settings: true, Admin: true, Login: u.Login, Timezones: newTimezoneSettings(r, u.Timezone)}}
 		for rows.Next() {
 			var v row
 			if rows.Scan(&v.Stage, &v.Total, &v.Pass, &v.Fail, &v.Uncertain, &v.Errors) != nil {
@@ -308,7 +316,7 @@ func showQuality(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, ac
 					return
 				}
 			}
-			page.Issues, err = qualityIssues(r.Context(), db, t.ID, u.Login, stage)
+			page.Issues, err = qualityIssues(r.Context(), db, t.ID, u.Login, stage, viewerLocation(r))
 			if err != nil {
 				panelError(w, "Не удалось загрузить замечания", 503)
 				return
@@ -323,7 +331,7 @@ type qualityIssue struct {
 	Available                  bool
 }
 
-func qualityIssues(ctx context.Context, db *sql.DB, tenantID int64, login, stage string) ([]qualityIssue, error) {
+func qualityIssues(ctx context.Context, db *sql.DB, tenantID int64, login, stage string, location *time.Location) ([]qualityIssue, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT j.trace_id, j.stage, j.created_at, d.trace_id IS NOT NULL,
 		       CASE WHEN d.trace_id IS NOT NULL THEN j.detail ELSE '' END
@@ -345,7 +353,7 @@ func qualityIssues(ctx context.Context, db *sql.DB, tenantID int64, login, stage
 		if err := rows.Scan(&issue.Trace, &issue.Stage, &created, &issue.Available, &issue.Detail); err != nil {
 			return nil, err
 		}
-		issue.Date = created.In(dialogTimeZone).Format("02.01 15:04")
+		issue.Date = created.In(location).Format("02.01 15:04")
 		issue.Stage = judgeLabel(issue.Stage)
 		issues = append(issues, issue)
 	}
@@ -375,5 +383,6 @@ func showQualityTrace(w http.ResponseWriter, r *http.Request, db *sql.DB, t tena
 	}
 	// The JSON redactor can mistake runs of digits in a trace ID for a phone number.
 	turn.TraceID = trace
+	turn.CreatedAt = turn.CreatedAt.In(viewerLocation(r))
 	renderChecked(w, "preview-debug", turn)
 }

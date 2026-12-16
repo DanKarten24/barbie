@@ -84,15 +84,15 @@ func (r memoryRequest) lines(ctx context.Context, now time.Time) ([]memoryLine, 
 			if err := rows.Scan(&id, &at, &text, &reply); err != nil {
 				return nil, err
 			}
-			lines = append(lines, memoryLine{id, "client", modelText(text), at.In(dialogTimeZone)})
+			lines = append(lines, memoryLine{id, "client", modelText(text), at.In(now.Location())})
 			if reply != "" {
-				lines = append(lines, memoryLine{id + "-reply", "operator", modelText(reply), at.In(dialogTimeZone)})
+				lines = append(lines, memoryLine{id + "-reply", "operator", modelText(reply), at.In(now.Location())})
 			}
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}
-		return append(lines, memoryLine{r.last, "client", modelText(r.message), now.In(dialogTimeZone)}), nil
+		return append(lines, memoryLine{r.last, "client", modelText(r.message), now}), nil
 	}
 	through, err := strconv.ParseInt(r.last, 10, 64)
 	if err != nil || through <= 0 {
@@ -111,7 +111,7 @@ func (r memoryRequest) lines(ctx context.Context, now time.Time) ([]memoryLine, 
 		if m.Outgoing {
 			role = "operator"
 		}
-		lines = append(lines, memoryLine{m.Local, role, modelText(m.Text), at.In(dialogTimeZone)})
+		lines = append(lines, memoryLine{m.Local, role, modelText(m.Text), at.In(now.Location())})
 	}
 	if len(lines) == 0 || lines[len(lines)-1].ID != r.last {
 		return nil, memoryFailure{"сообщение не найдено в истории (cursor_missing)", nil}
@@ -136,6 +136,9 @@ func memoryDigests(lines []memoryLine, bot bool, name ...string) []string {
 	hash := sha256.New()
 	encoder := json.NewEncoder(hash)
 	encoder.Encode(botPrompt("conversation_memory"))
+	if bot && len(lines) > 0 {
+		encoder.Encode(lines[0].SentAt.Location().String())
+	}
 	if len(name) > 0 && name[0] != "" {
 		encoder.Encode(name[0])
 	}
@@ -316,17 +319,15 @@ func firstReplyTime(lines []memoryLine, now time.Time, replay bool) time.Time {
 		return time.Time{}
 	}
 	if replay {
-		now = lines[len(lines)-1].SentAt
+		now = lines[len(lines)-1].SentAt.In(now.Location())
 	}
-	local := now.In(dialogTimeZone)
-	year, month, day := local.Date()
-	midnight := time.Date(year, month, day, 0, 0, 0, 0, dialogTimeZone)
+	today := now.Format(time.DateOnly)
 	for _, line := range lines {
-		if line.Role == "operator" && !line.SentAt.Before(midnight) && !line.SentAt.After(now) {
+		if line.Role == "operator" && !line.SentAt.After(now) && line.SentAt.In(now.Location()).Format(time.DateOnly) == today {
 			return time.Time{}
 		}
 	}
-	return local
+	return now
 }
 
 type memoryResult struct {
@@ -357,7 +358,11 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 		case <-current.(chan struct{}):
 		}
 	}
-	lines, err := r.lines(ctx, turn.CreatedAt)
+	now := turn.CreatedAt.In(organizationLocation(ctx))
+	if !turn.ReferenceAt.IsZero() {
+		now = turn.ReferenceAt.In(now.Location())
+	}
+	lines, err := r.lines(ctx, now)
 	if err != nil {
 		var failure memoryFailure
 		if errors.As(err, &failure) {
@@ -368,7 +373,7 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	// Use the full, cursor-bounded history even on a memory cache hit.
 	if j := currentJudge(ctx); j != nil { j.history(lines) }
 	result.historyLoaded = true
-	result.greetingAt = firstReplyTime(lines, turn.CreatedAt, r.replay)
+	result.greetingAt = firstReplyTime(lines, now, r.replay)
 	name := memoryClientName(r.clientName)
 	if r.botID == "" {
 		var displayName string
@@ -397,7 +402,7 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 		return result, memoryFailure{"чтение снимка (snapshot_read)", err}
 	}
 	if branch := facts["Branch"]; (strings.HasPrefix(branch.Source, "staff:") || strings.HasPrefix(branch.Source, "visit:")) &&
-		branch.SentAt.In(dialogTimeZone).Format(time.DateOnly) != turn.CreatedAt.In(dialogTimeZone).Format(time.DateOnly) {
+		branch.SentAt.In(now.Location()).Format(time.DateOnly) != now.Format(time.DateOnly) {
 		delete(facts, "Branch")
 	}
 	normalizeServiceFact(facts)
@@ -450,7 +455,7 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	result.digest = digests[len(digests)-1]
 	result.After = maps.Clone(facts)
 	// Keep future explicit dates across midnight, expire stale relative requests.
-	if schedule, ok := facts["Schedule"]; ok && !schedule.current(turn.CreatedAt) {
+	if schedule, ok := facts["Schedule"]; ok && !schedule.current(now) {
 		delete(result.After, "Schedule")
 	}
 	for _, line := range lines[max(0, len(lines)-1-limits.RecentMessages) : len(lines)-1] {
@@ -464,10 +469,10 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 var memoryDate = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}\b`)
 
 func (fact memoryFact) current(now time.Time) bool {
-	today := now.In(dialogTimeZone).Format(time.DateOnly)
+	today := now.Format(time.DateOnly)
 	dates := memoryDate.FindAllString(fact.Value, -1)
 	if len(dates) == 0 {
-		return fact.SentAt.In(dialogTimeZone).Format(time.DateOnly) == today
+		return fact.SentAt.In(now.Location()).Format(time.DateOnly) == today
 	}
 	return slices.ContainsFunc(dates, func(date string) bool { return validBookingRange(date, date, 0) && date >= today })
 }

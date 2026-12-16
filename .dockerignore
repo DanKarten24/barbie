@@ -4,6 +4,9 @@
 !go.sum
 !main.go
 !tenant.go
+!timezone.go
+!timezone_settings.go
+!booking_clock.go
 !migrate.go
 !migrations/
 !migrations/*.sql

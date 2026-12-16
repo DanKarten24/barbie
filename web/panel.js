@@ -1,3 +1,76 @@
+const profileZone = document.querySelector("#profile-timezone");
+if (profileZone) {
+  const form = profileZone.querySelector("form");
+  const mode = form.elements.mode;
+  const input = form.elements.timezone;
+  const orgInput = document.querySelector("#organization-zone");
+  const device = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const cookie = "barbie_timezone=" + encodeURIComponent(device);
+  const current = () => document.cookie.split(/;\s*/).includes(cookie);
+  if (!current()) {
+    document.cookie = cookie + "; Path=/; Max-Age=31536000; SameSite=Lax" +
+      (location.protocol === "https:" ? "; Secure" : "");
+    if (profileZone.dataset.mode === "auto" && current() && profileZone.dataset.viewer !== device) {
+      location.reload();
+    }
+  }
+  const options = document.querySelector("#timezone-options");
+  const cities = {"Europe/Moscow":"Москва", "Asia/Tomsk":"Томск", "Asia/Novosibirsk":"Новосибирск",
+    "Asia/Yekaterinburg":"Екатеринбург", "Asia/Krasnoyarsk":"Красноярск", "Asia/Omsk":"Омск",
+    "Asia/Irkutsk":"Иркутск", "Asia/Vladivostok":"Владивосток", "Europe/Samara":"Самара",
+    "Europe/Kaliningrad":"Калининград"};
+  const zones = new Set([device, profileZone.dataset.organization, "UTC", ...Object.keys(cities),
+    ...(Intl.supportedValuesOf?.("timeZone") || [])]);
+  for (const zone of zones) {
+    const option = document.createElement("option");
+    option.value = zone;
+    option.label = cities[zone] || zone.replaceAll("_", " ");
+    options.append(option);
+  }
+  function preview(field, zone) {
+    const box = field.form.querySelector(".timezone-preview");
+    try {
+      const time = new Intl.DateTimeFormat("ru-RU", {timeZone: zone, hour:"2-digit", minute:"2-digit"});
+      box.querySelector("time").textContent = time.format(new Date());
+      box.querySelector("span").textContent = cities[zone] || zone;
+    } catch {
+      box.querySelector("time").textContent = "";
+      box.querySelector("span").textContent = "Выберите город из списка";
+    }
+  }
+  function refreshZone() {
+    const manual = mode.value === "manual";
+    input.disabled = !manual;
+    input.required = manual;
+    input.parentElement.hidden = !manual;
+    preview(input, manual ? input.value : mode.value === "auto" ? device : profileZone.dataset.organization);
+    if (orgInput) preview(orgInput, orgInput.value);
+  }
+  form.addEventListener("input", refreshZone);
+  orgInput?.addEventListener("input", refreshZone);
+  refreshZone();
+  document.querySelector(".profile").addEventListener("click", () => {
+    form.reset();
+    refreshZone();
+    profileZone.showModal();
+  });
+  profileZone.querySelector("[data-profile-close]").addEventListener("click", () => profileZone.close());
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const error = form.querySelector("[role=alert]");
+    error.hidden = true;
+    try {
+      const response = await fetch(form.action, {method:"POST", headers:{Accept:"application/json"},
+        body:new URLSearchParams(new FormData(form))});
+      if (response.status !== 204) throw new Error();
+      location.reload();
+    } catch {
+      error.textContent = "Не удалось сохранить часовой пояс. Проверьте выбор и повторите попытку.";
+      error.hidden = false;
+    }
+  });
+}
+
 const toggle = document.querySelector(".toggle");
 
 toggle.addEventListener("click", () => {
@@ -124,7 +197,7 @@ function drawHistory() {
   let day = "";
   let replacement;
   for (const [id, row] of ordered().slice(-visible)) {
-    const date = new Date(row.Timestamp).toLocaleDateString("ru-RU", {timeZone:"Europe/Moscow"});
+    const date = row.LocalDay;
     if (date !== day) {
       const label = document.createElement("div");
       label.className = "chat-day";
@@ -152,6 +225,7 @@ function drawHistory() {
     }
     const time = document.createElement("time");
     time.dateTime = row.Timestamp;
+    time.title = row.TimeHint || "";
     time.textContent = row.Time;
     bubble.append(time);
     if (historyList.hasAttribute("data-replay") && !row.Outgoing && row.Local && row.Text.trim()) {

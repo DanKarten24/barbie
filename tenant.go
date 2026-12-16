@@ -22,6 +22,7 @@ type tenant struct {
 }
 
 type account struct {
+	Timezone, OrganizationZone string
 	Login string
 	Role  string
 }
@@ -94,12 +95,13 @@ func sessionAccount(ctx context.Context, db *sql.DB, current tenant, cookie *htt
 	hash := sha256.Sum256(token)
 	var user account
 	err = db.QueryRowContext(ctx, `
-		SELECT u.email, m.role
+		SELECT u.email, m.role, u.timezone, t.timezone
 		FROM sessions s
 		JOIN memberships m USING (tenant_id, user_id)
 		JOIN users u ON u.id = s.user_id
+		JOIN tenants t ON t.id = s.tenant_id
 		WHERE s.token_hash = $1 AND s.tenant_id = $2 AND s.expires_at > now()
-	`, hash[:], current.ID).Scan(&user.Login, &user.Role)
+	`, hash[:], current.ID).Scan(&user.Login, &user.Role, &user.Timezone, &user.OrganizationZone)
 	return user, err
 }
 
@@ -126,7 +128,12 @@ func requireAccount(db *sql.DB, domain string, page, adminOnly bool, next func(h
 			panelError(w, "Доступ запрещён", http.StatusForbidden)
 			return
 		}
-		next(w, r, current, user)
+		zoned, err := withRequestZones(r, user.OrganizationZone, user.Timezone)
+		if err != nil {
+			panelError(w, "Не удалось определить часовой пояс панели", http.StatusServiceUnavailable, err)
+			return
+		}
+		next(w, zoned, current, user)
 	})
 }
 

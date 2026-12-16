@@ -64,6 +64,7 @@ func (s credentialStore) renderSettings(w http.ResponseWriter, r *http.Request, 
 	page.Admin = true
 	page.ManageDiagnostics = canManageDiagnostics(user)
 	page.Settings = true
+	page.Timezones = newTimezoneSettings(r, user.Timezone)
 	page.Integrations = forms
 	renderPanel(w, "panel.html", status, page)
 }

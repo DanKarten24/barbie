@@ -35,8 +35,7 @@ runtime_contract:
         description: "Нормализованная дата для контекста"
       - name: timezone
         type: string
-        description: "Часовой пояс клиента"
-        default: "Europe/Moscow"
+        description: "Часовой пояс из настроек организации для интерпретации времени клиента"
       - name: alternative_id
         type: string
         description: "Идентификатор связанной альтернативы поиска, если время относится только к одной date/time ветке"

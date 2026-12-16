@@ -13,7 +13,7 @@ import (
 func TestDailyGreeting(t *testing.T) {
 	policy := activeSpecBundle.dailyGreeting
 	at := func(hour int) time.Time {
-		return time.Date(2026, 12, 14, hour, 0, 0, 0, dialogTimeZone).UTC()
+		return time.Date(2026, 12, 14, hour, 0, 0, 0, time.FixedZone("org", 7*3600))
 	}
 	lines := []memoryLine{
 		{"1", "operator", "До встречи!", at(-1)},
@@ -38,7 +38,7 @@ func TestDailyGreeting(t *testing.T) {
 		t.Fatal("repeat greeting")
 	}
 	if policy.render(body, firstReplyTime(lines, at(24), false)) != "Здравствуйте! "+body {
-		t.Fatal("new Moscow day")
+		t.Fatal("new organization day")
 	}
 	source := activeSpecBundle.Sources[uxSpecPath]
 	var invalid dailyGreetingPolicy

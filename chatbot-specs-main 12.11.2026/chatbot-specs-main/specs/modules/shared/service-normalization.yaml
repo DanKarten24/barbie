@@ -14,7 +14,7 @@ metadata:
 runtime_contract:
   bot_base_services:
     # Все записи за полные дни. Доля среди допустимых вариантов, при равенстве уточняем.
-    popularity: {enabled: true, days: 90, hour_msk: 3, minimum: 10, min_percent: 50}
+    popularity: {enabled: true, days: 90, hour_local: 3, minimum: 10, min_percent: 50}
     rules:
     - id: manicure
       phrases: [маникюр, маникюра, обычный маникюр, простой маникюр, классический маникюр, маникюр без покрытия]

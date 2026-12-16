@@ -447,7 +447,7 @@ func (f botFlexibleInput) searchAlternatives(candidates []botFlexibleBranch, sta
 			}
 			return nil, err
 		}
-		filtered, rejected := botFilterSlots(raw, q.BranchID, q.ServiceID, q.MasterID, task.candidate.Masters, q.Date, "", false, f.Now)
+		filtered, rejected := botFilterSlots(raw, q.BranchID, q.ServiceID, q.MasterID, task.candidate.Masters, q.Date, "", false, task.candidate.Today)
 		before := len(matches)
 		for _, slot := range filtered {
 			if recheck != nil && !sameBotSlot(*recheck, slot) {

@@ -40,29 +40,59 @@
       {{if .Admin}}<a class="settings" href="/alerts" title="Алерты" aria-label="Алерты" {{if .Alerts}}aria-current="page"{{end}}><span class="alarm-icon" aria-hidden="true">⚠<i id="alarm-dot" hidden></i></span><span class="label">Алерты</span></a><a href="/logs" title="Логи" aria-label="Логи" {{if .Logs}}aria-current="page"{{end}}><span aria-hidden="true">☷</span><span class="label">Логи</span></a><a href="/settings" title="Настройки" aria-label="Настройки" {{if .Settings}}aria-current="page"{{end}}><span aria-hidden="true">⚙</span><span class="label">Настройки</span></a>{{end}}
     </nav>
   </aside>
-  <header class="topbar"><span class="profile">{{.Login}}</span></header>
+  <header class="topbar"><button class="profile" type="button" aria-haspopup="dialog" aria-controls="profile-timezone" title="Открыть профиль">{{.Login}}</button></header>
+  <dialog id="profile-timezone" aria-labelledby="profile-title" data-mode="{{.Timezones.Mode}}" data-organization="{{.Timezones.Organization}}" data-viewer="{{.Timezones.Viewer}}">
+    <form class="integration-form timezone-form" method="post" action="/profile/timezone">
+      <h2 id="profile-title">Профиль</h2>
+      <p class="field-status">{{.Login}}</p>
+      <label for="timezone-mode">Время в панели</label>
+      <select id="timezone-mode" name="mode">
+        <option value="auto" {{if eq .Timezones.Mode "auto"}}selected{{end}}>Автоматически по устройству</option>
+        <option value="organization" {{if eq .Timezones.Mode "organization"}}selected{{end}}>Как в организации</option>
+        <option value="manual" {{if eq .Timezones.Mode "manual"}}selected{{end}}>Выбрать вручную</option>
+      </select>
+      <div class="timezone-picker" {{if ne .Timezones.Mode "manual"}}hidden{{end}}>
+        <label for="profile-zone">Часовой пояс</label>
+        <input id="profile-zone" name="timezone" value="{{.Timezones.Viewer}}" list="timezone-options" autocomplete="off" placeholder="Начните вводить город">
+      </div>
+      <p class="timezone-preview"><time>{{.Timezones.Clock}}</time> <span>{{.Timezones.Viewer}}</span></p>
+      <p class="error" role="alert" hidden></p>
+      <div class="integration-actions">
+        <button class="submit">Сохранить</button>
+        <button class="test-connection" type="button" data-profile-close>Закрыть</button>
+      </div>
+    </form>
+  </dialog>
+  <datalist id="timezone-options"></datalist>
   {{end}}
   <main aria-label="{{if .Alerts}}Алерты{{else if .Logs}}Логи{{else if .Settings}}Настройки{{else}}Диалоги{{end}}">
     {{if .Alerts}}
     <section class="alerts"><h1>Алерты</h1>
-    <table><thead><tr><th>Время (МСК)</th><th>Источник</th><th>Что случилось</th><th>Подробности</th></tr></thead>
-    <tbody>{{range .Rows}}<tr data-alert="{{.ID}}"><td>{{if .Unread}}<strong class="alarm-new">Новое</strong> {{end}}{{.Time}}</td><td>{{.Component}}</td><td>{{.Detail}}</td><td><a href="/logs?id={{.ID}}#log-{{.ID}}">Открыть в логах →</a></td></tr>{{else}}<tr><td colspan="4">Важных событий пока нет</td></tr>{{end}}</tbody></table>
+    <table><thead><tr><th>Время ({{.Timezones.Viewer}})</th><th>Источник</th><th>Что случилось</th><th>Подробности</th></tr></thead>
+    <tbody>{{range .Rows}}<tr data-alert="{{.ID}}"><td>{{if .Unread}}<strong class="alarm-new">Новое</strong> {{end}}<time title="{{.TimeHint}}">{{.Time}}</time></td><td>{{.Component}}</td><td>{{.Detail}}</td><td><a href="/logs?id={{.ID}}#log-{{.ID}}">Открыть в логах →</a></td></tr>{{else}}<tr><td colspan="4">Важных событий пока нет</td></tr>{{end}}</tbody></table>
     {{if .Next}}<a href="/alerts?offset={{.Next}}">Ранее →</a>{{end}}</section>
     {{else if .Logs}}
     <section class="alerts"><h1>Логи</h1>
     <form class="trace-search" action="/logs"><input name="trace" aria-label="Trace ID" placeholder="Поиск по Trace ID" value="{{.TraceFilter}}"><button>Найти</button>{{if or .SingleLog .TraceFilter .Next}}<a href="/logs">Все логи</a>{{end}}</form>
     {{range .Groups}}
     <details class="log-group" {{if or $.SingleLog $.TraceFilter}}open{{end}}>
-      <summary><time>{{.Time}} МСК</time> {{if .Important}}<strong class="alarm-new">Алерт</strong>{{else if .Recovered}}<strong class="retry-ok">Повтор помог</strong>{{end}} {{.Summary}} <small>Записей · {{len .Rows}}</small></summary>
+      <summary><time>{{.Time}} {{$.Timezones.Viewer}}</time> {{if .Important}}<strong class="alarm-new">Алерт</strong>{{else if .Recovered}}<strong class="retry-ok">Повтор помог</strong>{{end}} {{.Summary}} <small>Записей · {{len .Rows}}</small></summary>
       {{if .Trace}}<p>Trace ID <code>{{.Trace}}</code></p>{{end}}
-      <table><thead><tr><th>Время (МСК)</th><th>Источник</th><th>Что случилось</th><th>Детали</th><th>Повтор</th></tr></thead>
-      <tbody>{{range .Rows}}<tr id="log-{{.ID}}" {{if .Selected}}class="log-selected"{{end}}><td>{{.Time}}</td><td>{{.Component}}</td><td>{{.Detail}}</td><td>{{.Location}}</td><td>{{.Outcome}}</td></tr>{{end}}</tbody></table>
+      <table><thead><tr><th>Время ({{$.Timezones.Viewer}})</th><th>Источник</th><th>Что случилось</th><th>Детали</th><th>Повтор</th></tr></thead>
+      <tbody>{{range .Rows}}<tr id="log-{{.ID}}" {{if .Selected}}class="log-selected"{{end}}><td><time title="{{.TimeHint}}">{{.Time}}</time></td><td>{{.Component}}</td><td>{{.Detail}}</td><td>{{.Location}}</td><td>{{.Outcome}}</td></tr>{{end}}</tbody></table>
     </details>{{else}}<p>Записей не найдено</p>{{end}}
     {{if .Next}}<a href="/logs?offset={{.Next}}">Ранее →</a>{{end}}</section>
     {{else if .Settings}}
     <section class="integration-settings">
       {{if .ManageDiagnostics}}<nav><a href="/diagnostics">Диагностика</a></nav>{{end}}
       <h1>Настройки</h1>
+      <form class="integration-form timezone-form" id="organization-timezone" method="post" action="/settings/timezone">
+        <h2>Часовой пояс организации</h2>
+        <label for="organization-zone">Город или часовой пояс</label>
+        <input id="organization-zone" name="timezone" value="{{.Timezones.Organization}}" list="timezone-options" autocomplete="off" placeholder="Начните вводить город" required>
+        <p class="timezone-preview"><time></time> <span>{{.Timezones.Organization}}</span></p>
+        <div class="integration-actions"><button class="submit">Сохранить</button></div>
+      </form>
       <section class="integration-form dialog-modes" aria-label="Режим работы диалогов">
         <h2>Режим работы диалогов</h2>
         <label><input type="radio" disabled> Полная автоматизация</label>
@@ -171,7 +201,7 @@
               {{if .Sender}}<small>{{.Sender}}</small>{{end}}
               {{if .Text}}<p>{{.Text}}</p>{{end}}
               {{if .HasAttachments}}<p class="chat-attachment">Вложение в Umnico</p>{{end}}
-              <time datetime="{{.Timestamp}}">{{.Time}}</time>
+              <time datetime="{{.Timestamp}}" title="{{.TimeHint}}">{{.Time}}</time>
               {{if and $.DialogReplay (not .Outgoing) .Text .Local}}<button type="button" class="dialog-replay" value="{{.Local}}" title="Проверить ответ бота до этого сообщения" aria-label="Проверить ответ бота до этого сообщения"><span aria-hidden="true">▷</span></button>{{end}}
             </article>
             {{end}}
@@ -254,7 +284,7 @@
         <span class="dialog-preview-text">{{if .Text}}{{.Text}}{{else if .HasAttachments}}Вложение{{end}}</span>
       </span>
     </span>
-    <time class="dialog-date" datetime="{{.Timestamp}}">{{.Date}}</time>
+    <time class="dialog-date" datetime="{{.Timestamp}}" title="{{.TimeHint}}">{{.Date}}</time>
   </a>
   {{else}}
   <p class="dialog-empty">Пока нет сообщений</p>
@@ -276,6 +306,7 @@
     <a class="preview-debug-button preview-refresh" href="?preview=1{{if .Through}}&amp;through={{.Through}}{{end}}" onclick="const status = window.parent.document.getElementById('preview-loading'); if (status) { if (!status.hidden) return false; status.hidden = false; }" aria-label="Сформировать ответ заново" title="Сформировать ответ заново"><span aria-hidden="true">↻</span></a>
     <span style="margin-left:auto">{{if .Through}}Тест по выбранному сообщению{{else}}Ручной режим{{end}}</span>
   </div>
+  {{if and .Through .Turn.TraceID}}<p class="field-status">На момент сообщения · {{.Turn.ReferenceAt.Format "02.01.2006 15:04 UTC-07:00"}}. Данные YCLIENTS актуальны на момент проверки.</p>{{end}}
   {{if .Turn.State.Handoff}}
   <p><em>Передаю оператору</em></p>
   {{else if not .Turn.NoReply}}

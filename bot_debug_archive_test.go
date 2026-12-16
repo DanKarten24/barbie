@@ -8,7 +8,7 @@ import (
 )
 
 func TestBotDebugExpiryAfterSevenDays(t *testing.T) {
-	midnight := time.Date(2026, 12, 15, 0, 0, 0, 0, dialogTimeZone)
+	midnight := time.Date(2026, 12, 15, 0, 0, 0, 0, time.FixedZone("org", 7*3600))
 	for _, start := range []time.Time{midnight.Add(-time.Second), midnight, midnight.Add(time.Hour)} {
 		if got := botDebugExpiry(start).Sub(start); got != 168*time.Hour {
 			t.Fatalf("lifetime at %v: %v", start, got)

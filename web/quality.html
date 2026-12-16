@@ -30,7 +30,7 @@
   {{if .Issues}}
   <div class="pop-grid quality-issues">
     <table>
-      <thead><tr><th>Время</th><th>Trace ID</th><th>Этап</th><th>Замечание</th></tr></thead>
+      <thead><tr><th>Время ({{.Navigation.Timezones.Viewer}})</th><th>Trace ID</th><th>Этап</th><th>Замечание</th></tr></thead>
       <tbody>{{range .Issues}}
         <tr><td>{{.Date}}</td><td>{{if .Available}}<button type="button" data-quality-trace="{{.Trace}}" aria-haspopup="dialog">{{.Trace}}</button>{{else}}<code>{{.Trace}}</code>{{end}}</td>
           <td>{{.Stage}}</td><td>{{if .Detail}}{{.Detail}}{{else}}Подробности Debug недоступны{{end}}</td></tr>

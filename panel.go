@@ -24,6 +24,7 @@ var panelTemplates = template.Must(template.ParseFS(panelFiles, "web/*.html"))
 const passwordCost = 12
 
 type panelPage struct {
+	Timezones timezoneSettings
 	Alerts            bool
 	Logs              bool
 	SingleLog         bool
@@ -112,6 +113,8 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	popularity := requireAccount(db, domain, true, true, showPopularity(db))
 	mux.Handle("GET /popularity", popularity)
 	mux.Handle("GET /settings", requireAccount(db, domain, true, true, credentials.showSettings))
+	mux.Handle("POST /settings/timezone", requireAccount(db, domain, true, true, saveOrganizationTimezone(db)))
+	mux.Handle("POST /profile/timezone", requireAccount(db, domain, true, false, saveViewerTimezone(db)))
 	mux.Handle("POST /settings/debug", requireAccount(db, domain, true, true, saveBotDebugSetting(db)))
 	mux.Handle("POST /settings/llm", requireAccount(db, domain, true, true, credentials.saveLLMSettings))
 	mux.Handle("POST /settings/{provider}", requireAccount(db, domain, true, true, credentials.saveSettings))

@@ -17,7 +17,7 @@ func TestUpcomingPagesAcrossYears(t *testing.T) {
 	otherCompany.ID, otherCompany.CompanyID = 3, 55
 	deleted.ID, deleted.Deleted = 4, []byte("true")
 	next.ID, next.DateTime = 5, row.DateTime.AddDate(2, 0, 0)
-	items, err := readAppointmentPages(q, branch, 33, false, func(query url.Values, data *[]ycAppointmentRow) (int, error) {
+	items, err := readAppointmentPages(q, branch, 33, false, time.Now(), func(query url.Values, data *[]ycAppointmentRow) (int, error) {
 		if query.Has("end_date") || query.Get("start_date") != q.DateFrom || query.Get("client_id") != "33" {
 			t.Fatal("wrong upcoming scope")
 		}
@@ -38,7 +38,7 @@ func TestUpcomingPagesAcrossYears(t *testing.T) {
 
 func TestUpcomingIncompletePages(t *testing.T) {
 	q := BookingClientQuery{BranchID: 1, DateFrom: "2026-12-16"}
-	items, err := readAppointmentPages(q, BookingBranch{ID: 1, CompanyID: 22}, 33, false, func(query url.Values, data *[]ycAppointmentRow) (int, error) {
+	items, err := readAppointmentPages(q, BookingBranch{ID: 1, CompanyID: 22}, 33, false, time.Now(), func(query url.Values, data *[]ycAppointmentRow) (int, error) {
 		if query.Get("page") == "1" {
 			row := ycAppointmentRow{ID: 1, CompanyID: 22, DateTime: time.Now().AddDate(3, 0, 0)}
 			row.Client.ID = 33

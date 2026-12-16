@@ -217,6 +217,7 @@ type botEvent struct {
 }
 
 type botTurn struct {
+	ReferenceAt time.Time `json:",omitzero"`
 	AppointmentLookup *appointmentLookupSummary `json:"-"`
 	JudgeCount int `json:",omitempty"`
 	TraceID     string
@@ -327,6 +328,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	turn = botTurn{TraceID: trace, Message: message, State: previous, CreatedAt: now}
 	traceLog := &botTrace{turn: &turn, debug: detailed}
 	ctx = context.WithValue(ctx, botTraceContextKey{}, traceLog)
+	ctx = context.WithValue(ctx, bookingInstantKey{}, now)
 	state := &turn.State
 	if detailed {
 		traceLog.last = traceParameters(previous)
@@ -865,10 +867,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		traceLog.data(d.Intent, action)
 	}
 	routingNow := func(branch BookingBranch) time.Time {
-		if zone, err := time.LoadLocation(branch.TimeZone); err == nil {
-			return now.In(zone)
-		}
-		return now
+		return bookingLocalTime(now, branch)
 	}
 	if previous.Intent == "intent_booking_create" && (action == "read_promo_information" || action == "read_branch_information" || action == "read_service_information") {
 		// Side questions must not replace the active branch or selected slot.
@@ -920,6 +919,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		addEvent("branch-directory-read", "ok", "tenant_catalog", catalogStart)
 		traceLog.catalogBranches(branches)
 		in.Branches = branches
+		in.Now = bookingScopeTime(now, branches, previous.Branch.ID)
 		request, err := route(in, instruction, "booking-extraction", "appointment_scope_checked")
 		if err != nil {
 			return turn
@@ -928,7 +928,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		comparison := request.AppointmentRequest.ComparisonDate
 		if mode == "current" && fact == "master" && !mutation && assignedMasterQuestion(message) {
 			// A past day in "тот, который был ..." describes the previous visit.
-			if date := explicitPastVisit(message, now.In(dialogTimeZone)); date != "" {
+			reference := in.Now
+			if len(request.BranchIDs) == 1 {
+				reference = bookingScopeTime(now, branches, request.BranchIDs[0])
+			}
+			if date := explicitPastVisit(message, reference); date != "" {
 				comparison = date
 				if request.Date == date {
 					request.Date = ""
@@ -1232,7 +1236,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				}
 				addEvent("slot-search", "ok", "branch_service_master_date_verified", start)
 				valid, rejected := botFilterSlots(slots, branch.ID, item.Services[0].ID, item.MasterID,
-					[]BookingMaster{{ID: item.MasterID}}, target, "", false, now)
+					[]BookingMaster{{ID: item.MasterID}}, target, "", false, today)
 				traceSlots(ctx, branch.ID, item.Services[0].ID, item.MasterID, target, botState{}, slots, valid, rejected)
 				if len(valid) != 0 {
 					state.Handoff.Summary += " " + botPrompt("replacement_slots_found")
@@ -1560,11 +1564,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			}
 		}
 	}
-	initialBranch := previous.Branch
-	if initialBranch.ID == 0 {
-		initialBranch = branches[0]
-	}
-	in.Now, in.Branches = routingNow(initialBranch), branches
+	in.Now, in.Branches = bookingScopeTime(now, branches, previous.Branch.ID), branches
 	in.State.Intent = state.Intent
 	dispatch("Вызываю нормализацию филиала", "Найти филиал из сообщения в каталоге сети")
 	d, err = route(in, botBranchInstruction, "booking-extraction", "branch_parameters_checked")
@@ -2232,7 +2232,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			addEvent("slot-search", "error", "slot_query_failed", start)
 			return nil, err
 		}
-		filtered, rejected := botFilterSlots(slots, state.Branch.ID, state.Service.ID, state.Master.ID, masters, state.Date, state.After, state.AfterExclusive, now)
+		filtered, rejected := botFilterSlots(slots, state.Branch.ID, state.Service.ID, state.Master.ID, masters, state.Date, state.After, state.AfterExclusive, in.Now)
 		addEvent("slot-search", "ok", "branch_service_master_date_verified", start)
 		traceSlots(ctx, state.Branch.ID, state.Service.ID, state.Master.ID, state.Date, *state, slots, filtered, rejected)
 		return filtered, nil
@@ -2381,7 +2381,7 @@ func explicitPastVisit(message string, now time.Time) string {
 func pastMaster(ctx context.Context, records Booking, branches []BookingBranch, phone, date string, now time.Time) (BookingAppointment, error) {
 	var visits []BookingAppointment
 	for _, branch := range branches {
-		zone, err := time.LoadLocation(branch.TimeZone)
+		zone, err := bookingLocation(branch, now.Location())
 		if err != nil {
 			return BookingAppointment{}, err
 		}
@@ -2706,7 +2706,7 @@ func (turn botTurn) TestTime() string {
 	if turn.CreatedAt.IsZero() {
 		return ""
 	}
-	return turn.CreatedAt.In(dialogTimeZone).Format("02.01.2006 15:04:05 МСК")
+	return turn.CreatedAt.Format("02.01.2006 15:04:05 UTC-07:00")
 }
 
 func (turn botTurn) ReplyActionLabel() string {
@@ -3277,10 +3277,7 @@ func (f botFlexibleInput) optionsText(prefix string, slots []BookingSlot, candid
 }
 
 func (f botFlexibleInput) resolveBranch(branch BookingBranch) (botFlexibleBranch, bool, bool) {
-	candidate := botFlexibleBranch{Branch: branch, Today: f.Now}
-	if zone, err := time.LoadLocation(branch.TimeZone); err == nil {
-		candidate.Today = f.Now.In(zone)
-	}
+	candidate := botFlexibleBranch{Branch: branch, Today: bookingLocalTime(f.Now, branch)}
 	in := f.Input
 	in.Services, in.Masters = nil, nil
 	in.Now, in.State.Branch, in.State.Service, in.State.Master = candidate.Today, branch, BookingService{}, BookingMaster{}
@@ -3408,7 +3405,7 @@ func (f botFlexibleInput) search(candidate botFlexibleBranch, state botState) ([
 			f.Event("slot-search", "error", "slot_query_failed", started)
 			return nil, err
 		}
-		filtered, rejected := botFilterSlots(slots, candidate.Branch.ID, candidate.Service.ID, candidate.Master.ID, candidate.Masters, date, state.After, state.AfterExclusive, f.Now)
+		filtered, rejected := botFilterSlots(slots, candidate.Branch.ID, candidate.Service.ID, candidate.Master.ID, candidate.Masters, date, state.After, state.AfterExclusive, candidate.Today)
 		if state.PreferredTime != "" {
 			filtered = slices.DeleteFunc(filtered, func(slot BookingSlot) bool {
 				if slot.StartAt.Format("15:04") != state.PreferredTime {

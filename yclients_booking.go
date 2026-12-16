@@ -187,6 +187,9 @@ func (b yclientsBooking) branch(ctx context.Context, id int64) (BookingBranch, e
 	if err != nil {
 		return branch, bookingError(BookingUnavailable)
 	}
+	if _, err := bookingLocation(branch, organizationLocation(ctx)); err != nil {
+		return branch, err
+	}
 	return branch, nil
 }
 
@@ -201,6 +204,9 @@ func (b yclientsBooking) GetBranches(ctx context.Context) ([]BookingBranch, erro
 		var branch BookingBranch
 		if err := rows.Scan(&branch.ID, &branch.CompanyID, &branch.TimeZone); err != nil {
 			return nil, bookingError(BookingUnavailable)
+		}
+		if _, err := bookingLocation(branch, organizationLocation(ctx)); err != nil {
+			return nil, err
 		}
 		result = append(result, branch)
 	}
@@ -394,7 +400,7 @@ func (b yclientsBooking) SearchAvailableSlots(ctx context.Context, q BookingSlot
 	if err != nil {
 		return nil, err
 	}
-	location, err := time.LoadLocation(branch.TimeZone)
+	location, err := bookingLocation(branch, organizationLocation(ctx))
 	if err != nil {
 		return nil, bookingError(BookingNotConfigured)
 	}
@@ -404,7 +410,7 @@ func (b yclientsBooking) SearchAvailableSlots(ctx context.Context, q BookingSlot
 	}
 	result := []BookingSlot{}
 	query := url.Values{"service_ids[]": {strconv.FormatInt(q.ServiceID, 10)}}
-	now := time.Now()
+	now := bookingInstant(ctx)
 	for _, master := range masters {
 		if slices.Contains(q.ExcludedMasterIDs, master.ID) || (q.MasterID != 0 && q.MasterID != master.ID) {
 			continue
@@ -537,7 +543,7 @@ func (b yclientsBooking) appointments(ctx context.Context, q BookingClientQuery,
 	if err := b.checkDialogClient(ctx, branch.CompanyID, clientID, q.Phone); err != nil {
 		return nil, err
 	}
-	return readAppointmentPages(q, branch, clientID, history, func(query url.Values, data *[]ycAppointmentRow) (int, error) {
+	return readAppointmentPages(q, branch, clientID, history, bookingInstant(ctx), func(query url.Values, data *[]ycAppointmentRow) (int, error) {
 		return b.request(ctx, "appointments", fmt.Sprintf("/records/%d", branch.CompanyID), query, nil, true, data)
 	})
 }
@@ -555,13 +561,16 @@ type ycAppointmentRow struct {
 	Services   []ycService
 }
 
-func readAppointmentPages(q BookingClientQuery, branch BookingBranch, clientID int64, history bool, read func(url.Values, *[]ycAppointmentRow) (int, error)) ([]BookingAppointment, error) {
+func readAppointmentPages(q BookingClientQuery, branch BookingBranch, clientID int64, history bool, now time.Time, read func(url.Values, *[]ycAppointmentRow) (int, error)) ([]BookingAppointment, error) {
+	zone, err := bookingLocation(branch, now.Location())
+	if err != nil {
+		return nil, err
+	}
 	query := url.Values{"start_date": {q.DateFrom}, "count": {"100"}, "client_id": {strconv.FormatInt(clientID, 10)}}
 	if q.DateTo != "" {
 		query.Set("end_date", q.DateTo)
 	}
 	result := []BookingAppointment{}
-	now := time.Now()
 	seen := map[ycID]bool{}
 	expected := 0
 	for page := 1; page <= 30; page++ {
@@ -584,6 +593,7 @@ func readAppointmentPages(q BookingClientQuery, branch BookingBranch, clientID i
 			if int64(row.CompanyID) != branch.CompanyID || int64(row.Client.ID) != clientID || row.DateTime.IsZero() {
 				continue
 			}
+			row.DateTime = row.DateTime.In(zone)
 			date := row.DateTime.Format(time.DateOnly)
 			if date < q.DateFrom || (q.DateTo != "" && date > q.DateTo) || (history && (row.Attendance != 1 || !row.DateTime.Before(now))) {
 				continue

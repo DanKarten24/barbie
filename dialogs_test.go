@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -39,7 +38,9 @@ func TestUmnicoHistoryRequests(t *testing.T) {
 	}))
 	defer stub.Close()
 
-	ctx := context.Background()
+	req, err := withRequestZones(httptest.NewRequest("GET", "/", nil), "Asia/Tomsk", "Europe/Moscow")
+	if err != nil { t.Fatal(err) }
+	ctx := req.Context()
 	api := umnicoMessaging{client: stub.Client(), baseURL: stub.URL, token: "test"}
 	dialog := dialogKey{"umnico", "12", "34"}
 	key := []byte("signing key")
@@ -57,7 +58,7 @@ func TestUmnicoHistoryRequests(t *testing.T) {
 	}
 	message := first.Messages[0]
 	if message.Sender != "alice" || message.Outgoing || message.Channel != "9" ||
-		message.Timestamp != "2026-12-07T10:01:02.345Z" || message.Time != "13:01" {
+		message.Timestamp != "2026-12-07T10:01:02.345Z" || message.Time != "13:01" || !strings.Contains(message.TimeHint, "17:01:02") {
 		t.Fatalf("message: %+v", message)
 	}
 	last, err := api.readHistory(ctx, key, 1, dialog, source, first.Next)

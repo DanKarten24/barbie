@@ -95,6 +95,14 @@ nav .settings { margin-top: auto; }
   border-bottom: 1px solid #dee3eb;
 }
 .profile { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar .profile { background: transparent; color: inherit; border: 0; padding: 6px; font: inherit; cursor: pointer; }
+.topbar .profile:hover { text-decoration: underline; }
+#profile-timezone { width: min(390px, 92vw); border: 0; border-radius: 12px; padding: 0; color: inherit; }
+#profile-timezone::backdrop { background: rgb(15 23 42 / .42); }
+#profile-timezone form { margin: 0; padding: 24px; }
+.timezone-form label { margin: 10px 0 6px; display: block; }
+.timezone-preview { color: #536175; font-size: 14px; }
+.timezone-preview time { font-weight: 600; color: #172033; margin-right: 6px; }
 .panel main {
   min-width: 0;
   margin: 16px;

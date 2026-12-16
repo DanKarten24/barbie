@@ -246,10 +246,11 @@ func latestAttendedVisit(ctx context.Context, booking Booking, branches []Bookin
 	var latest BookingAppointment
 	var ambiguous bool
 	for _, b := range branches {
-		today := now
-		if loc, err := time.LoadLocation(b.TimeZone); err == nil {
-			today = now.In(loc)
+		zone, err := bookingLocation(b, now.Location())
+		if err != nil {
+			return BookingAppointment{}, err
 		}
+		today := now.In(zone)
 		visits, err := booking.GetVisitHistory(ctx, BookingClientQuery{BranchID: b.ID, Phone: phone, DateFrom: today.AddDate(0, 0, -activeSpecBundle.readLimits.AppointmentHistoryDays).Format(time.DateOnly), DateTo: today.Format(time.DateOnly)})
 		if err != nil {
 			return BookingAppointment{}, err
