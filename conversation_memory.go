@@ -38,6 +38,7 @@ type memoryLine struct {
 }
 
 type memoryFact struct {
+	AnyMaster bool `json:",omitempty"`
 	BranchID int64 `json:",omitempty"`
 	CatalogID int64 `json:",omitempty"`
 	CatalogName string `json:",omitempty"`
@@ -256,7 +257,8 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 			}
 			source = "name:" + source
 		}
-		next[change.Field] = memoryFact{Value: value, Source: source, SentAt: line.SentAt}
+		next[change.Field] = memoryFact{Value: value, Source: source, SentAt: line.SentAt,
+			AnyMaster: change.Field == "Master" && botPattern("any_master").MatchString(value)}
 	}
 	// A bare correction can follow an offer even when the extractor omits a change.
 	if len(input.New) > 0 && !patch.Reset && !seen["Service"] && strings.Contains(serviceKey(next["Service"].Value), activeSpecBundle.language.HaircutRoot) {
@@ -726,14 +728,20 @@ func uniqueMemoryMaster(fact memoryFact, branch int64, masters []BookingMaster) 
 
 func memoryDefaults(ctx context.Context, d *botDecision) {
 	facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
-	if len(facts) == 0 {
-		return
-	}
 	if d.RequestedService == "" && !d.ChangeService && len(d.Participants) == 0 {
 		d.RequestedService = facts["Service"].Value
 	}
-	if d.RequestedMaster == "" && !d.AnyMaster && d.MasterLevel == "" && !slices.ContainsFunc(d.Alternatives, alternativeMasters) {
-		d.RequestedMaster = facts["Master"].Value
+	if !d.AnyMaster && !slices.ContainsFunc(d.Alternatives, alternativeMasters) {
+		fact := facts["Master"]
+		fromMemory := d.RequestedMaster == "" && d.MasterLevel == ""
+		if fromMemory {
+			d.RequestedMaster = fact.Value
+		}
+		// Older snapshots only stored the phrase. Never resolve it as a staff name.
+		if (fromMemory && fact.AnyMaster) || botPattern("any_master").MatchString(serviceKey(d.RequestedMaster)) {
+			d.RequestedMaster = ""
+			d.AnyMaster = d.MasterLevel == ""
+		}
 	}
 	collapseSharedMaster(d)
 	if !d.AnyMaster && d.MasterLevel == "" && d.RequestedMaster == "" && !slices.ContainsFunc(d.Alternatives, alternativeMasters) {

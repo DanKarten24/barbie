@@ -1571,7 +1571,12 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if err != nil {
 		return turn
 	}
+	explicitAny := d.AnyMaster || d.RequestedMaster != ""
 	memoryDefaults(ctx, &d)
+	// A remembered unrestricted preference must not invalidate an active slot offer.
+	if d.AnyMaster && !explicitAny && previous.Step != "" && previous.RequestedMaster == "" && previous.MasterLevel == "" {
+		d.AnyMaster = false
+	}
 	if *activeSpecBundle.dialogPolicy.RememberedSchedule && !d.ClearTime && !d.DateNeedsClarification && !d.Nearest && !d.Alternative && !d.Confirm &&
 		d.Date == "" && d.DateFrom == "" && d.DateTo == "" && d.Month == "" && len(d.Alternatives) == 0 &&
 		state.Date == "" && state.DateFrom == "" && state.DateTo == "" && len(state.Alternatives) == 0 {
@@ -2021,7 +2026,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	masterMissing := func() {
 		state.Master = BookingMaster{}
 		action := decide("flexible_before_search", map[string]bool{
-			"master_missing": true, "named_master": state.RequestedMaster != "", "service_missing": true,
+			"master_missing": true, "named_master": state.RequestedMaster != "", "service_missing": state.Service.ID == 0,
 		})
 		if action == "handoff" {
 			handoff(state.Intent)
@@ -2987,6 +2992,7 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 	}
 	var candidates []botFlexibleBranch
 	masterNotFound := false
+	var blocked []botBranchBooking
 	for _, branch := range branches {
 		candidate, missingMaster, ok := f.resolveBranch(branch)
 		if !ok {
@@ -3000,10 +3006,13 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 		if candidate.ServiceAmbiguous {
 			// Ambiguity is not permission to drop this branch and offer
 			// slots in another one. Use the normal service_missing rule.
-			candidates, state.FlexibleBooking, masterNotFound = nil, nil, false
+			candidates, state.FlexibleBooking, blocked, masterNotFound = nil, nil, nil, false
 			break
 		}
 		masterNotFound = masterNotFound || missingMaster
+		if missingMaster && candidate.Service.ID != 0 {
+			blocked = append(blocked, botBranchBooking{branch.ID, candidate.Service.ID, 0})
+		}
 		if candidate.Service.ID != 0 && !missingMaster {
 			candidates = append(candidates, candidate)
 			state.FlexibleBooking = append(state.FlexibleBooking, botBranchBooking{branch.ID, candidate.Service.ID, candidate.Master.ID})
@@ -3013,11 +3022,14 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 		state.Step, state.Pending, draft.Action = step, []string{step}, action
 	}
 	clearOffer := state.clearOffer
+	if len(candidates) == 0 {
+		state.FlexibleBooking = blocked
+	}
 	if action := f.Decide("flexible_before_search", map[string]bool{
 		"named_master": state.RequestedMaster != "",
 		"master_missing": len(candidates) == 0 && masterNotFound,
 		"branch_missing": len(candidates) == 0 && len(state.BranchChoices) == 0,
-		"service_missing": len(candidates) == 0,
+		"service_missing": len(state.FlexibleBooking) == 0,
 		"date_missing": !alternativeDates(state.Alternatives) && state.Date == "" && state.DateFrom == "" && state.DateTo == "" && !state.Nearest,
 	}); action != "search_slots" {
 		clearOffer()

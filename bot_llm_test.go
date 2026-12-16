@@ -83,6 +83,7 @@ func TestEditableDialogPolicy(t *testing.T) {
 	setSpecTestValue(t, sources, routerSpecPath, true, "bot_dialog_policy", "nearest_for_open_availability")
 	setSpecTestValue(t, sources, routerSpecPath, []string{"ведущий"}, "bot_language", "master_titles")
 	setSpecTestValue(t, sources, routerSpecPath, "вакансии", "bot_language", "patterns", "open_availability")
+	setSpecTestValue(t, sources, routerSpecPath, "^без выбора$", "bot_language", "patterns", "any_master")
 	setSpecTestValue(t, sources, routerSpecPath, []map[string]any{{"rule": "price_only", "from": []string{"unknown"}}}, "bot_language", "route_corrections")
 	setSpecTestValue(t, sources, uxSpecPath, "{amount} руб.", "bot_prompts", "price_exact")
 	bundle, err := compileSpecBundle(specBundle{Sources: sources})
@@ -91,6 +92,11 @@ func TestEditableDialogPolicy(t *testing.T) {
 	}
 	activeSpecBundle = bundle
 	amount := 1200.0
+	pref := botDecision{RequestedMaster: "без выбора"}
+	memoryDefaults(context.Background(), &pref)
+	if !pref.AnyMaster || pref.RequestedMaster != "" {
+		t.Fatal("custom master preference ignored")
+	}
 	if *bundle.dialogPolicy.VisitBranch || !staffNameMatches("Анна", "Анна Белова ведущий") ||
 		catalogPriceText(BookingService{PriceMin: &amount, PriceMax: &amount}) != "1200 руб." {
 		t.Fatal("dialog policy or wording ignored")
@@ -116,6 +122,7 @@ func TestDialogPolicyRejectsInvalidRules(t *testing.T) {
 		value     any
 	}{
 		{"bot_language.patterns", "assigned_master", "("},
+		{"bot_language.patterns", "any_master", "("},
 		{"bot_language", "route_corrections", []map[string]any{{"rule": "invalid_action", "from": []string{"unknown"}}}},
 		{"bot_language", "max_participants", 0},
 		{"bot_dialog_policy", "automatic_visit_branch", nil},

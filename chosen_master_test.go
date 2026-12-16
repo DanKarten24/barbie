@@ -64,8 +64,11 @@ func TestKeepChosenMaster(t *testing.T) {
 		m.decision.Time = ""
 		c.missing = true
 		turn := run(botState{})
-		if len(c.queries) != 0 || turn.State.Step != "service" || !strings.Contains(turn.Reply, "Екатерина Е") || strings.Contains(turn.Reply, "друг") || strings.Contains(turn.Reply, "время") {
+		if len(c.queries) != 0 || turn.State.Step != "master" || !strings.Contains(turn.Reply, "друг") || strings.Contains(turn.Reply, "время") {
 			t.Fatalf("unverified rejection %v: %s %s", flex, turn.State.Step, turn.Reply)
+		}
+		if (!flex && turn.State.Service.ID != 1) || (flex && (len(turn.State.FlexibleBooking) != 1 || turn.State.FlexibleBooking[0].ServiceID != 1)) {
+			t.Fatal("lost service on master mismatch")
 		}
 		c.missing = false
 		c.empty = false
@@ -127,7 +130,46 @@ func TestNamedMasterNearestDifferentService(t *testing.T) {
 	c := &otherServiceCatalog{}
 	m := chosenStaffModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchIDs: []int64{1}, RequestedService: "Уход за волосами", RequestedMaster: "Марина К", Nearest: true, Wishes: "желательно вечером"}}}
 	turn := botRun(context.Background(), c, m, botState{}, "Какие ещё дни есть?", botID(), time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC), false)
-	if turn.State.RequestedMaster != "Марина К" || turn.State.Step != "service" || !strings.Contains(turn.Reply, "Марина К") || len(c.queries) != 0 || turn.ReplyActionLabel() != "Уточнить услугу" {
+	if turn.State.RequestedMaster != "Марина К" || turn.State.Step != "master" || len(c.queries) != 0 || turn.ReplyActionLabel() != "Предложить другого мастера" {
 		t.Fatal(turn.Reply, turn.State.Step, c.queries)
+	}
+}
+
+func TestAnyMasterFromMemory(t *testing.T) {
+	for _, value := range []string{"любой", "Нет, можно к любому", "без разницы", "к кому угодно", "нет предпочтений"} {
+		input := memoryInput{New: []memoryLine{{ID: "1", Role: "client", Text: value}}}
+		facts, err := applyMemoryPatch(input, memoryPatch{Set: []memoryChange{{"Master", value, "1"}}})
+		if err != nil || !facts["Master"].AnyMaster {
+			t.Fatal(value, err)
+		}
+		ctx := context.WithValue(context.Background(), memoryFactsKey{}, facts)
+		d := botDecision{RequestedMaster: "Анна"}
+		memoryDefaults(ctx, &d)
+		if d.AnyMaster || d.RequestedMaster != "Анна" {
+			t.Fatal("explicit choice lost")
+		}
+	}
+	if botPattern("any_master").MatchString("к любому, кроме Яны") {
+		t.Fatal("exclusion lost")
+	}
+	ctx := context.WithValue(context.Background(), memoryFactsKey{}, conversationFacts{
+		"Master": {Value: "любой"}, "Service": {Value: "маникюр с покрытием гель-лаком"},
+	})
+	for _, nearest := range []bool{false, true} {
+		c := &chosenStaffCatalog{}
+		d := botDecision{Intent: "intent_booking_create", BranchIDs: []int64{2}, Nearest: nearest, After: "12:00"}
+		if !nearest {
+			d.Date = "2026-12-27"
+		}
+		m := chosenStaffModel{scriptedBotModel{decision: d}}
+		turn := botRun(ctx, c, m, botState{}, "Гель лак с покрытием", botID(), time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC), false)
+		if turn.State.RequestedMaster != "" || len(c.queries) == 0 || len(turn.State.Options) == 0 {
+			t.Fatalf("nearest=%t step=%s queries=%v", nearest, turn.State.Step, c.queries)
+		}
+		for _, q := range c.queries {
+			if q.MasterID != 0 || q.ServiceID != 1 || q.BranchID != 2 {
+				t.Fatal(q)
+			}
+		}
 	}
 }
