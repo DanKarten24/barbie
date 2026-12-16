@@ -16,12 +16,12 @@ import (
 // Expose only catalog reads even if the underlying adapter implements Booking.
 type sandboxCatalog struct{ BookingCatalog }
 
-func (c sandboxCatalog) serviceCounts(ctx context.Context, branch int64, ids []int64) (map[int64]int, error) {
+func (c sandboxCatalog) serviceCounts(ctx context.Context, q popularityQuery) (map[int64]int, error) {
 	reader, ok := c.BookingCatalog.(popularityReader)
 	if !ok {
 		return nil, errors.New("sandbox catalog lacks popularity reader")
 	}
-	return reader.serviceCounts(ctx, branch, ids)
+	return reader.serviceCounts(ctx, q)
 }
 
 type sandboxLine struct {

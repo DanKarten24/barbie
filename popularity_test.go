@@ -14,11 +14,15 @@ import (
 
 type rankedCatalog struct {
 	lashCatalog
+	query *popularityQuery
 	counts map[int64]int
 	fail   bool
 }
 
-func (b rankedCatalog) serviceCounts(context.Context, int64, []int64) (map[int64]int, error) {
+func (b rankedCatalog) serviceCounts(_ context.Context, q popularityQuery) (map[int64]int, error) {
+	if b.query != nil {
+		*b.query = q
+	}
 	if b.fail {
 		return nil, errors.New("test")
 	}
@@ -60,7 +64,7 @@ func TestPopularityLimits(t *testing.T) {
 	for _, tc := range []struct {
 		a, b, c int
 		want    int64
-	}{{84, 28, 21, 11}, {18, 17, 4, 11}, {11, 10, 9, 11}, {10, 9, 0, 0}, {10, 10, 0, 0}, {9, 0, 0, 0}, {0, 31, 3, 12}} {
+	}{{84, 28, 21, 11}, {18, 17, 4, 11}, {11, 10, 9, 11}, {10, 9, 0, 11}, {10, 10, 0, 12}, {1, 0, 0, 11}, {0, 0, 0, 0}, {0, 31, 3, 12}} {
 		b.counts = map[int64]int{11: tc.a, 12: tc.b, 13: tc.c}
 		got, _, err := activeSpecBundle.baseServices.Popularity.choose(context.Background(), b, in, []int64{11, 12, 13})
 		if err != nil || got != tc.want {
@@ -73,13 +77,13 @@ func TestPopularityLimits(t *testing.T) {
 		}
 	}
 }
-func TestPopularityThresholdSpec(t *testing.T) {
+func TestPopularityScopeSpec(t *testing.T) {
 	src := activeSpecBundle.Sources[servicePolicyPath]
-	for _, value := range []string{"bookings_above: 11", "bookings_above: -1", ""} {
+	for _, value := range []string{"scope: branch", "scope: organization", "scope: global", ""} {
 		var policy baseServicePolicy
-		err := policy.compile(strings.Replace(src, "bookings_above: 10", value, 1), activeSpecBundle.bookingContext.Levels)
-		if value != "bookings_above: 11" {
-			if err == nil || !strings.Contains(err.Error(), "bookings_above") {
+		err := policy.compile(strings.Replace(src, "scope: organization", value, 1), activeSpecBundle.bookingContext.Levels)
+		if value == "" || value == "scope: global" {
+			if err == nil || !strings.Contains(err.Error(), "popularity.scope") {
 				t.Fatal(value, err)
 			}
 			continue
@@ -87,11 +91,12 @@ func TestPopularityThresholdSpec(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		b := rankedCatalog{counts: map[int64]int{11: 11, 12: 8}}
+		var query popularityQuery
+		b := rankedCatalog{query: &query, counts: map[int64]int{11: 2, 12: 1}}
 		menu, _ := b.GetServices(context.Background(), 1)
 		id, _, err := policy.Popularity.choose(context.Background(), b, botModelInput{Services: menu}, []int64{11, 12})
-		if err != nil || id != 0 {
-			t.Fatal("changed threshold ignored", id, err)
+		if err != nil || id != 11 || "scope: "+query.Scope != value || len(query.Names) != 2 || query.Names[0] != serviceKey(menu[0].Name) {
+			t.Fatal("changed scope ignored", id, query, err)
 		}
 	}
 }
@@ -145,8 +150,8 @@ func TestPopularityPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = db.Exec(`INSERT INTO tenants(slug,name) VALUES ('first','First'),('other','Other');
- INSERT INTO yclients_branches(tenant_id,company_id,timezone) VALUES(1,111,'Europe/Moscow'),(2,222,'Europe/Moscow');
- INSERT INTO service_popularity_sync(tenant_id,branch_id) VALUES(1,1),(2,2)`)
+ INSERT INTO yclients_branches(tenant_id,company_id,timezone) VALUES(1,111,'Europe/Moscow'),(2,222,'Europe/Moscow'),(1,333,'Europe/Moscow');
+ INSERT INTO service_popularity_sync(tenant_id,branch_id) VALUES(1,1),(2,2),(1,3)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,25 +162,46 @@ func TestPopularityPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	counts, err := b.serviceCounts(ctx, 1, []int64{7})
-	if err != nil || counts[7] != 10 {
+	for _, row := range []struct{ tenant, branch int64; n int }{{1, 3, 6}, {2, 2, 700}} {
+		if err := publishPopularity(ctx, db, row.tenant, row.branch, "Другой", "2026-09-16", "2026-12-14", "2026-12-14", dailyCounts{
+			{"2026-12-14", 17}: {Title: " СНЯТИЕ ", Bookings: row.n},
+			{"2026-12-14", 18}: {Title: "Укладка", Bookings: 4},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := popularityQuery{Branch: 1, Scope: "organization", IDs: []int64{7, 8}, Names: []string{"снятие", "укладка"}}
+	counts, err := b.serviceCounts(ctx, q)
+	if err != nil || counts[7] != 16 || counts[8] != 4 || len(counts) != 2 {
+		t.Fatal(counts, err)
+	}
+	q.Scope = "branch"
+	counts, err = b.serviceCounts(ctx, q)
+	if err != nil || counts[7] != 10 || len(counts) != 1 {
 		t.Fatal(counts, err)
 	}
 	b.tenantID = 2
-	counts, err = b.serviceCounts(ctx, 1, []int64{7})
+	q.Scope = "organization"
+	counts, err = b.serviceCounts(ctx, q)
 	if err != nil || len(counts) != 0 {
 		t.Fatal(counts, err)
 	}
 	for _, id := range []int64{1, 2} {
 		w := httptest.NewRecorder()
 		showPopularity(db)(w, httptest.NewRequest("GET", "/popularity?branch=999&q=unused", nil), tenant{ID: id}, account{})
+		// The shared navigation has a timezone selector, independent of report filters.
+		_, report, found := strings.Cut(w.Body.String(), `<main class="pop-main"`)
+		if !found {
+			t.Fatal("missing popularity report", w.Code)
+		}
 		for _, removed := range []string{"pop-filters", "← Настройки", "<select", `name="q"`} {
-			if strings.Contains(w.Body.String(), removed) {
+			if strings.Contains(report, removed) {
 				t.Fatalf("unexpected control %q", removed)
 			}
 		}
-		if !strings.Contains(w.Body.String(), "sidebar-menu") || strings.Count(w.Body.String(), "</th>") != 3 || !strings.Contains(w.Body.String(), "рейтинг филиала") {
-			t.Fatal("missing menu, heading or three-column table")
+		if !strings.Contains(w.Body.String(), "sidebar-menu") || strings.Count(w.Body.String(), "</th>") != 4 || !strings.Contains(w.Body.String(), "По сети") ||
+			strings.Contains(w.Body.String(), "<strong>16</strong>") != (id == 1) {
+			t.Fatal("missing menu, network totals or four-column table", w.Code)
 		}
 		if w.Code != 200 || strings.Contains(w.Body.String(), "Снятие") != (id == 1) {
 			t.Fatal(id, w.Code)

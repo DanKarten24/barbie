@@ -15,13 +15,13 @@ runtime_contract:
   bot_base_services:
     availability:
       check_before_branch_question: true
-    # Первая услуга рейтинга филиала (записи по убыванию, затем название).
-    # Число записей у лидера должно быть строго больше порога.
+    # Сравниваем только варианты выбранного филиала. Суммируем записи
+    # одноимённых услуг организации без порога. Без статистики уточняем.
     popularity:
       enabled: true
       days: 90
       hour_local: 3
-      bookings_above: 10
+      scope: organization
       exclude_title_fragments: [welcome, акци, "%", детск, доплат, "доп. услуг", "доп к ", скидк, "в качестве доп", "каждую среду"]
     rules:
     - id: manicure

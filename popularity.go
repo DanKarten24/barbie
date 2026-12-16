@@ -9,15 +9,37 @@ import (
 	"time"
 )
 
-type popularityReader interface {
-	serviceCounts(context.Context, int64, []int64) (map[int64]int, error)
+type popularityQuery struct {
+	Branch int64
+	Scope  string
+	IDs    []int64
+	Names  []string
 }
 
-func (b yclientsBooking) serviceCounts(ctx context.Context, branch int64, ids []int64) (map[int64]int, error) {
+type popularityReader interface {
+	serviceCounts(context.Context, popularityQuery) (map[int64]int, error)
+}
+
+// Keep the panel and booking lookup on the same tenant-scoped snapshot.
+const popularityRowsSQL = `WITH demand AS (
+ SELECT p.branch_id,p.service_id,s.branch_name,p.title,p.bookings,
+ lower(trim(regexp_replace(p.title,'[[:space:]]+',' ','g'))) AS title_key
+ FROM service_popularity p JOIN service_popularity_sync s USING(tenant_id,branch_id)
+ WHERE p.tenant_id=$1 AND s.updated_at>now()-interval '72 hours'
+)`
+
+func (b yclientsBooking) serviceCounts(ctx context.Context, q popularityQuery) (map[int64]int, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	rows, err := b.store.db.QueryContext(ctx, `SELECT p.service_id,p.bookings FROM service_popularity p JOIN service_popularity_sync s USING(tenant_id,branch_id)
- WHERE p.tenant_id=$1 AND p.branch_id=$2 AND p.service_id=ANY($3::bigint[]) AND s.updated_at>now()-interval '72 hours'`, b.tenantID, branch, ids)
+	// Candidate IDs belong to the live local catalog. A local service may have
+	// no bookings yet, so use its current title even when it has no local row.
+	rows, err := b.store.db.QueryContext(ctx, popularityRowsSQL+`
+ SELECT c.id,sum(d.bookings)::bigint
+ FROM unnest($3::bigint[],$4::text[]) AS c(id,title_key)
+ JOIN demand d ON ($5='organization' AND d.title_key=c.title_key)
+               OR ($5='branch' AND d.branch_id=$2 AND d.service_id=c.id)
+ WHERE EXISTS (SELECT 1 FROM yclients_branches WHERE tenant_id=$1 AND id=$2)
+ GROUP BY c.id`, b.tenantID, q.Branch, q.IDs, q.Names, q.Scope)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +86,11 @@ func (p popularityPolicy) choose(ctx context.Context, b BookingCatalog, in botMo
 		}
 		ranks = append(ranks, serviceRank{ID: id, Name: name})
 	}
-	counts, err := reader.serviceCounts(ctx, in.State.Branch.ID, ids)
+	q := popularityQuery{Branch: in.State.Branch.ID, Scope: p.Scope, IDs: ids}
+	for _, rank := range ranks {
+		q.Names = append(q.Names, serviceKey(rank.Name))
+	}
+	counts, err := reader.serviceCounts(ctx, q)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -75,7 +101,7 @@ func (p popularityPolicy) choose(ctx context.Context, b BookingCatalog, in botMo
 		return cmp.Or(cmp.Compare(b.Bookings, a.Bookings), cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
 	})
 	top := ranks[0]
-	if top.Bookings <= p.BookingsAbove {
+	if top.Bookings == 0 {
 		return 0, ranks, nil
 	}
 	return top.ID, ranks, nil

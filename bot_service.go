@@ -26,7 +26,7 @@ type popularityPolicy struct {
 	Enabled bool `yaml:"enabled"`
 	Days int `yaml:"days"`
 	Hour *int `yaml:"hour_local"`
-	BookingsAbove int `yaml:"bookings_above"`
+	Scope string `yaml:"scope"`
 	ExcludeTitleFragments []string `yaml:"exclude_title_fragments"`
 }
 
@@ -61,8 +61,8 @@ func (p *baseServicePolicy) compile(source string, levels map[string]string) err
 	if hour := p.Popularity.Hour; hour == nil || *hour < 0 || *hour > 23 {
 		return fmt.Errorf("%s: invalid bot_base_services.popularity.hour_local", servicePolicyPath)
 	}
-	if p.Popularity.BookingsAbove < 1 {
-		return fmt.Errorf("%s: invalid bot_base_services.popularity.bookings_above", servicePolicyPath)
+	if p.Popularity.Scope != "organization" && p.Popularity.Scope != "branch" {
+		return fmt.Errorf("%s: invalid bot_base_services.popularity.scope", servicePolicyPath)
 	}
 	if len(p.Popularity.ExcludeTitleFragments) == 0 || slices.ContainsFunc(p.Popularity.ExcludeTitleFragments, func(s string) bool { return strings.TrimSpace(s) == "" }) {
 		return fmt.Errorf("%s: invalid bot_base_services.popularity.exclude_title_fragments", servicePolicyPath)

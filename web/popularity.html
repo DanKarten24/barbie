@@ -12,15 +12,15 @@
 <main class="pop-main" aria-label="Популярность услуг">
 <section class="pop-report">
   <h1>Популярность услуг</h1>
-  <p>Если под запрос клиента подходят несколько услуг, бот использует рейтинг филиала, чтобы выбрать наиболее популярную.</p>
+  <p>{{if .Network}}Бот сравнивает доступные в выбранном филиале варианты по числу записей во всей сети. Для услуг с одинаковым названием показана общая сумма по филиалам.{{else}}Бот сравнивает варианты по числу записей в выбранном филиале.{{end}}</p>
   <div class="pop-grid">
     <table>
-      <thead><tr><th>Услуга</th><th>Филиал</th><th aria-sort="descending">Записей</th></tr></thead>
+      <thead><tr><th>Услуга</th><th>Филиал</th><th{{if not .Network}} aria-sort="descending"{{end}}>В филиале</th><th{{if .Network}} aria-sort="descending"{{end}}>По сети</th></tr></thead>
       <tbody>
         {{range .Rows}}
-        <tr><td>{{.Title}}</td><td>{{.Branch}}</td><td><strong>{{.Bookings}}</strong></td></tr>
+        <tr><td>{{.Title}}</td><td>{{.Branch}}</td><td>{{.Bookings}}</td><td><strong>{{.Total}}</strong></td></tr>
         {{else}}
-        <tr><td colspan="3">Данных о записях пока нет</td></tr>
+        <tr><td colspan="4">Данных о записях пока нет</td></tr>
         {{end}}
       </tbody>
     </table>

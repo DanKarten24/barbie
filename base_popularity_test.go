@@ -37,10 +37,10 @@ func (c *baseRankCatalog) GetMasters(_ context.Context, _ int64, service int64) 
 	return staff, nil
 }
 
-func (c *baseRankCatalog) serviceCounts(_ context.Context, branch int64, ids []int64) (map[int64]int, error) {
+func (c *baseRankCatalog) serviceCounts(_ context.Context, q popularityQuery) (map[int64]int, error) {
 	c.lookups++
-	c.branch = branch
-	c.ranked = slices.Clone(ids)
+	c.branch = q.Branch
+	c.ranked = slices.Clone(q.IDs)
 	if c.fail {
 		return nil, errors.New("test popularity unavailable")
 	}
