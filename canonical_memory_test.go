@@ -43,6 +43,62 @@ func TestCanonicalBranchMemory(t *testing.T) {
 	}
 }
 
+type branchFocusCatalog struct{ memoryBranchFixture }
+
+func (branchFocusCatalog) GetServices(context.Context, int64) ([]BookingService, error) {
+	return []BookingService{{ID: 1, Name: "Снятие наращенных ресниц"}}, nil
+}
+
+func TestBookingBranchFocusOnDateChange(t *testing.T) {
+	now := time.Date(2026, 12, 16, 8, 0, 0, 0, time.UTC)
+	history := []dialogPreviewLine{
+		{"client", "Можно записаться на снятие наращенных ресниц?"},
+		{"operator", "На Сакко есть время в 11:30"},
+		{"client", "А на Гоголя когда есть места?"},
+		{"client", "Это завтра?"},
+		{"operator", "Да, на Сакко завтра"},
+		{"operator", "На Гоголя 33 в 11:00 или 16:00"},
+		{"operator", "Вам ещё актуально?"},
+	}
+	for _, tc := range []struct {
+		name    string
+		memory  bool
+		branch  int64
+		want    int64
+		message string
+	}{
+		{"memory only", true, 0, 2, "Да, в пятницу"},
+		{"history extraction only", false, 2, 2, "Да, в пятницу"},
+		{"new client choice", true, 1, 1, "В пятницу на Сакко"},
+		{"operator only", false, 0, 0, "Да, в пятницу"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := history
+			if tc.want == 0 {
+				lines = append(append([]dialogPreviewLine{}, history[:2]...), history[4:]...)
+			}
+			ctx := context.WithValue(context.Background(), dialogPreviewContextKey{}, lines)
+			if tc.memory {
+				input := memoryInput{New: []memoryLine{{"3", "client", history[2].Text, now}}}
+				facts, err := applyMemoryPatch(input, memoryPatch{Set: []memoryChange{{"Branch", "Гоголя", "3"}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx = context.WithValue(ctx, memoryFactsKey{}, facts)
+			}
+			d := botDecision{Intent: "intent_booking_create", ResumeBooking: true, RequestedService: "снятие наращенных ресниц", ServiceID: 1, Date: "2026-12-18"}
+			if tc.branch != 0 {
+				d.BranchIDs = []int64{tc.branch}
+			}
+			turn := botRun(ctx, branchFocusCatalog{}, scriptedBotModel{decision: d}, botState{}, tc.message, botID(), now, false)
+			s := turn.State
+			if s.Branch.ID != tc.want || (s.Step == "branch") != (tc.want == 0) || s.Date != d.Date || s.Selected != nil {
+				t.Fatalf("branch=%d step=%s date=%s", s.Branch.ID, s.Step, s.Date)
+			}
+		})
+	}
+}
+
 func TestCanonicalPreferences(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	facts, err := applyMemoryPatch(memoryInput{ClientName: "Анна", New: []memoryLine{{"1", "client", "Да", now}}}, memoryPatch{Set: []memoryChange{{"Level", "ТОП-мастер", "1"}, {"Schedule", "2026-12-26 в 9:30", "1"}, {"Wishes", "у   окна", "1"}, {"OtherRecipient", "Да", "1"}}})

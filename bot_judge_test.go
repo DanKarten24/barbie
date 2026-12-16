@@ -48,6 +48,7 @@ func TestJudgeUsesSharedStageRules(t *testing.T) {
 	defer func() { activeSpecBundle = previous }()
 	sources := maps.Clone(previous.Sources)
 	setSpecTestValue(t, sources, routerSpecPath, "VISIT_TEST", "bot_prompts", "visit_branch")
+	setSpecTestValue(t, sources, routerSpecPath, "FOCUS_TEST", "bot_prompts", "booking_branch_focus")
 	setSpecTestValue(t, sources, routerSpecPath, "DATE_TEST", "bot_prompts", "booking_calendar")
 	setSpecTestValue(t, sources, routerSpecPath, "SERVICE_TEST", "bot_prompts", "service_fragments")
 	setSpecTestValue(t, sources, routerSpecPath, "CLOCK_TEST", "bot_prompts", "salon_clock")
@@ -63,6 +64,7 @@ func TestJudgeUsesSharedStageRules(t *testing.T) {
 	activeSpecBundle = bundle
 	for marker, keys := range map[string][]string{
 		"VISIT_TEST":   {"conversation_memory", "prior_preferences", "memory_usage"},
+		"FOCUS_TEST":   {"conversation_memory", "branch"},
 		"DATE_TEST":    {"branch", "timing"},
 		"SERVICE_TEST": {"conversation_memory", "branch", "service"},
 		"CLOCK_TEST":   {"branch", "timing", botAppointmentInstruction, "prepare_cancel", "prepare_reschedule"},
@@ -103,6 +105,8 @@ func TestJudgeUsesSharedStageRules(t *testing.T) {
 func TestJudgeRejectsBrokenRuleSources(t *testing.T) {
 	for _, tc := range []struct{ path, key, value string }{
 		{routerSpecPath, "visit_branch", " "},
+		{routerSpecPath, "booking_branch_focus", " "},
+		{routerSpecPath, "branch", "{rule:booking_branch_focus} {rule:booking_branch_focus}"},
 		{routerSpecPath, "booking_calendar", "{rule:booking_calendar}"},
 		{routerSpecPath, "memory_usage", "{rule:unknown}"},
 		{routerSpecPath, "prior_preferences", "{rule:visit_branch} {rule:visit_branch}"},

@@ -561,7 +561,7 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		keys []string
 	}{
 		{routerSpecPath, []string{botRouterInstruction,
-			"staff_strength", "salon_clock", "visit_branch", "service_fragments", "booking_calendar", "booking_availability",
+			"staff_strength", "salon_clock", "visit_branch", "booking_branch_focus", "service_fragments", "booking_calendar", "booking_availability",
 			"untrusted_context", "price_only", "prior_preferences", "structured_normalization", "calendar_relations", "ordinals", "history_filters", "context_precedence", botBranchInstruction, botServiceInstruction, botTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
 		{"specs/core/orchestrator.yaml", []string{"clarify",
 			"quality_step", "quality_final",
@@ -593,10 +593,10 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		}
 	}
 	for key, rules := range map[string][]string{
-		"conversation_memory":  {"staff_strength", "visit_branch", "service_fragments"},
+		"conversation_memory":  {"staff_strength", "visit_branch", "booking_branch_focus", "service_fragments"},
 		"memory_usage":         {"visit_branch"},
 		"prior_preferences":    {"visit_branch"},
-		botBranchInstruction:  {"staff_strength", "salon_clock", "booking_calendar", "booking_availability", "service_fragments"},
+		botBranchInstruction:  {"staff_strength", "salon_clock", "booking_calendar", "booking_availability", "service_fragments", "booking_branch_focus"},
 		botTimingInstruction:  {"salon_clock", "booking_calendar", "booking_availability"},
 		botServiceInstruction: {"service_fragments"},
 		botAppointmentInstruction: {"salon_clock"},
