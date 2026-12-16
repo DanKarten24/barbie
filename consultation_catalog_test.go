@@ -28,7 +28,7 @@ type consultationModel struct{ scriptedBotModel }
 
 func (m consultationModel) Extract(ctx context.Context, instruction string, in botModelInput) (botDecision, botUsage, error) {
 	if instruction == botServiceInformationInstruction {
-		return botDecision{BranchIDs: m.decision.BranchIDs, Consultation: m.decision.Consultation}, botUsage{}, nil
+		return botDecision{BranchIDs: m.decision.BranchIDs, MasterLevel: m.decision.MasterLevel, Consultation: m.decision.Consultation}, botUsage{}, nil
 	}
 	return botDecision{ServiceID: m.decision.ServiceID, CandidateIDs: m.decision.CandidateIDs}, botUsage{}, nil
 }
@@ -85,6 +85,37 @@ func TestNetworkConsultation(t *testing.T) {
 		}
 	}
 	t.Fatal("partial catalog treated as complete")
+}
+
+func TestConsultationUsesCurrentLevel(t *testing.T) {
+	a, b, e := 1790., 2290., 2990.
+	menu := []BookingService{
+		{ID: 1, Name: "Женская стрижка", PriceMin: &a, PriceMax: &a},
+		{ID: 2, Name: "Женская стрижка — Топ-мастер", PriceMin: &b, PriceMax: &b},
+		{ID: 3, Name: "Женская стрижка — Мастер-эксперт", PriceMin: &e, PriceMax: &e},
+	}
+	c := &consultationFixture{menus: map[int64][]BookingService{1: menu, 2: menu[:2]}}
+	prev := botState{Intent: "intent_booking_create", Branch: BookingBranch{ID: 1}, Service: menu[2]}
+	prev.MasterLevel = "expert"
+	for _, tc := range []struct {
+		level string
+		branch int64
+		price string
+	}{
+		{"standard", 1, "1790"}, {"top", 1, "2290"}, {"expert", 1, "2990"}, {"expert", 2, ""},
+	} {
+		d := botDecision{Intent: "intent_consultation", BranchIDs: []int64{tc.branch}, MasterLevel: tc.level,
+			ServiceID: 1, Consultation: botConsultation{PriceRequested: true}}
+		turn := botRun(context.Background(), c, consultationModel{scriptedBotModel{decision: d}}, prev, "Сколько стоит?", botID(), time.Now(), false)
+		if turn.State.MasterLevel != "expert" || turn.State.Service.ID != 3 {
+			t.Fatal("consultation replaced booking", turn.State)
+		}
+		for _, price := range []string{"1790", "2290", "2990"} {
+			if strings.Contains(turn.Reply, price+" ₽") != (price == tc.price) {
+				t.Fatal(tc, turn.Reply)
+			}
+		}
+	}
 }
 
 func TestConsultationIDs(t *testing.T) {

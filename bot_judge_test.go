@@ -49,6 +49,7 @@ func TestJudgeUsesSharedStageRules(t *testing.T) {
 	sources := maps.Clone(previous.Sources)
 	setSpecTestValue(t, sources, routerSpecPath, "VISIT_TEST", "bot_prompts", "visit_branch")
 	setSpecTestValue(t, sources, routerSpecPath, "FOCUS_TEST", "bot_prompts", "booking_branch_focus")
+	setSpecTestValue(t, sources, routerSpecPath, "LEVEL_TEST", "bot_prompts", "staff_levels")
 	setSpecTestValue(t, sources, routerSpecPath, "DATE_TEST", "bot_prompts", "booking_calendar")
 	setSpecTestValue(t, sources, routerSpecPath, "SERVICE_TEST", "bot_prompts", "service_fragments")
 	setSpecTestValue(t, sources, routerSpecPath, "CLOCK_TEST", "bot_prompts", "salon_clock")
@@ -56,7 +57,7 @@ func TestJudgeUsesSharedStageRules(t *testing.T) {
 	setSpecTestValue(t, sources, appointmentSpecPath, "APPT_TEST", "bot_prompts", "appointment_dates")
 	const path = "specs/core/orchestrator.yaml"
 	setSpecTestValue(t, sources, path, "STEP_TEST", "bot_prompts", "quality_step")
-	setSpecTestValue(t, sources, path, "FINAL_TEST", "bot_prompts", "quality_final")
+	setSpecTestValue(t, sources, path, "{rule:staff_levels} FINAL_TEST", "bot_prompts", "quality_final")
 	bundle, err := compileSpecBundle(specBundle{Sources: sources})
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +66,7 @@ func TestJudgeUsesSharedStageRules(t *testing.T) {
 	for marker, keys := range map[string][]string{
 		"VISIT_TEST":   {"conversation_memory", "prior_preferences", "memory_usage"},
 		"FOCUS_TEST":   {"conversation_memory", "branch"},
+		"LEVEL_TEST":   {"conversation_memory", "branch", "service", "service_information", "quality_final"},
 		"DATE_TEST":    {"branch", "timing"},
 		"SERVICE_TEST": {"conversation_memory", "branch", "service"},
 		"CLOCK_TEST":   {"branch", "timing", botAppointmentInstruction, "prepare_cancel", "prepare_reschedule"},

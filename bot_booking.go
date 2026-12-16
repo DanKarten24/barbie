@@ -720,6 +720,14 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}
 	rankServices := func(in botModelInput, d *botDecision) {
 		started := time.Now()
+		if in.State.MasterLevel != "" {
+			d.CandidateIDs = servicesAtLevel(in.Services, d.CandidateIDs, in.State.MasterLevel)
+			if len(d.CandidateIDs) == 1 {
+				d.ServiceID = d.CandidateIDs[0]
+				state.rememberProposal(in, d.ServiceID, proposals)
+				return
+			}
+		}
 		id, ranks, readErr := activeSpecBundle.baseServices.Popularity.choose(ctx, booking, in, d.CandidateIDs)
 		reason, status := "Нужно уточнить услугу", "ok"
 		if readErr != nil {
@@ -960,6 +968,8 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			return "", ""
 		}
 		info := query.Consultation
+		in.State.MasterLevel = query.MasterLevel
+		in.State.LevelRequired = false
 		if priceOnly {
 			info.PriceRequested = true
 		}
@@ -1003,7 +1013,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		in.State.Branch, in.State.Service = BookingBranch{}, BookingService{}
 		if len(catalog.branches) == 1 {
 			in.State.Branch = catalog.branches[0]
-			if previous.Branch.ID == in.State.Branch.ID && previous.RequestedService == in.State.RequestedService {
+			if previous.Branch.ID == in.State.Branch.ID && previous.RequestedService == in.State.RequestedService && previous.MasterLevel == query.MasterLevel && previous.OfferTier == "" {
 				in.State.Service = previous.Service
 			}
 		}
@@ -1018,6 +1028,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		ids := match.CandidateIDs
 		if match.ServiceID != 0 {
 			ids = []int64{match.ServiceID}
+		}
+		if query.MasterLevel != "" {
+			ids = servicesAtLevel(catalog.options, ids, query.MasterLevel)
 		}
 		lines, missingPrice, missingDuration := catalog.lines(ids, info)
 		if j := currentJudge(ctx); j != nil {
@@ -2134,7 +2147,10 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			// Re-resolve on this branch even if timing returned a different ID.
 			if branchChoice.AnyMaster {
 				choice.AnyMaster, choice.MasterID = true, 0
-			} else if name := input.State.RequestedMaster; name != "" {
+			} else if input.State.MasterLevel != "" {
+				choice.AnyMaster = false
+			}
+			if name := input.State.RequestedMaster; name != "" && !branchChoice.AnyMaster {
 				choice.AnyMaster = false
 				choice.MasterID = uniqueMemoryMaster(memoryFact{Value: name}, branch, input.Masters).ID
 			}
@@ -2307,7 +2323,12 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		ask("service", "ask_service")
 		return turn
 	}
-	if !recheckStaff && wrongServiceTier(state.Service, state.MasterLevel, services) {
+	level := state.MasterLevel
+	if recheckStaff && state.OfferTier != "" {
+		level = state.OfferTier
+	}
+	if wrongServiceTier(state.Service, level, services) ||
+		(recheckStaff && (state.Service.Name != previous.Service.Name || state.LevelRequired && level != state.MasterLevel)) {
 		resetOffer()
 		state.Master = BookingMaster{}
 		masterMissing()
@@ -2337,10 +2358,6 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	addEvent("master-directory-read", "ok", "service_binding", start)
 	in.State = *state
 	allMasters := masters
-	level := state.MasterLevel
-	if recheckStaff && state.OfferTier != "" {
-		level = state.OfferTier
-	}
 	masters = serviceStaff(masters, state.Service, level, services...)
 	traceMasters(ctx, state.Branch.ID, state.Service.ID, level, allMasters, masters)
 	if state.MasterLevel != "" && len(masters) == 0 && (!state.hasStaffPreference() || recheckStaff) {

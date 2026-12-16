@@ -286,6 +286,55 @@ func TestCatalogLevelPolicy(t *testing.T) {
 	}
 }
 
+func TestLevelConsistency(t *testing.T) {
+	for _, alias := range []string{"мастеру-эксперту", "мастер—эксперт", "топ-мастеру", "топмастер", "мастеру"} {
+		code := normalizeMemoryValue("Level", alias)
+		if activeSpecBundle.bookingContext.Levels[code] == "" {
+			t.Fatal(alias)
+		}
+	}
+	sources := maps.Clone(activeSpecBundle.Sources)
+	setSpecTestValue(t, sources, routerSpecPath, "standard", "bot_language", "level_aliases", "мастер-эксперт")
+	if _, err := compileSpecBundle(specBundle{Sources: sources}); err == nil || !strings.Contains(err.Error(), "level_aliases") {
+		t.Fatal("inconsistent memory level accepted", err)
+	}
+	sources = maps.Clone(activeSpecBundle.Sources)
+	sources[servicePolicyPath] = strings.Replace(sources[servicePolicyPath], "expert: Женская стрижка — Мастер-эксперт", "expert: Женская стрижка - Топ-мастер", 1)
+	if _, err := compileSpecBundle(specBundle{Sources: sources}); err == nil || !strings.Contains(err.Error(), "by_level.expert") {
+		t.Fatal("inconsistent service level accepted", err)
+	}
+}
+
+func TestRecheckTierAndStaff(t *testing.T) {
+	c := &preferenceCatalog{}
+	menu, _ := c.GetServices(context.Background(), 1)
+	if ids := servicesAtLevel(menu, []int64{3, 1, 2}, "top"); !slices.Equal(ids, []int64{2}) {
+		t.Fatal(ids)
+	}
+	if got := serviceStaff([]BookingMaster{{ID: 2, Specialization: "топмастер", ServiceIDs: []int64{1}}}, menu[0], "standard", menu...); len(got) != 0 {
+		t.Fatal("contradictory level", got)
+	}
+	now := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
+	choice := botDecision{Intent: "intent_booking_create", BranchIDs: []int64{2}, RequestedService: "женская стрижка", Date: "2026-12-17", MasterLevel: "standard"}
+	run := func(prev botState, d botDecision) botTurn {
+		c.queries = nil
+		return botRun(context.Background(), c, scriptedBotModel{decision: d}, prev, "Стрижка", botID(), now, false)
+	}
+	offer := run(botState{}, choice)
+	if len(offer.State.Options) == 0 || offer.State.OfferTier != "top" {
+		t.Fatal(offer.Reply)
+	}
+	selected := run(offer.State, botDecision{Intent: choice.Intent, Time: offer.State.Options[0].StartAt.Format("15:04")})
+	if selected.State.Selected == nil {
+		t.Fatal(selected.Reply)
+	}
+	selected.State.Service.Name = menu[2].Name
+	confirmed := run(selected.State, botDecision{Intent: choice.Intent, Confirm: true})
+	if confirmed.State.Selected != nil || confirmed.State.Step == "confirmed_draft" || len(c.queries) != 0 {
+		t.Fatal("confirmed changed service", confirmed.Reply)
+	}
+}
+
 func TestPreferenceSpec(t *testing.T) {
 	for _, order := range []string{"[top, standard, expert]", "[top, top, expert]"} {
 		sources := maps.Clone(activeSpecBundle.Sources)

@@ -14,6 +14,9 @@ func (s botState) hasStaffPreference() bool {
 // provides no level. Never override a contradictory or ambiguous staff title.
 func serviceStaff(all []BookingMaster, service BookingService, level string, menu ...BookingService) []BookingMaster {
 	p := activeSpecBundle.bookingContext
+	if wrongServiceTier(service, level, menu) {
+		return nil
+	}
 	staff := p.eligible(all, level)
 	if level == "" || !*p.UseServiceLevel {
 		return staff
@@ -23,7 +26,7 @@ func serviceStaff(all []BookingMaster, service BookingService, level string, men
 			if !slices.Contains(m.ServiceIDs, service.ID) {
 				continue
 			}
-			known := false
+			known := activeSpecBundle.language.LevelAliases[serviceKey(m.Specialization)] != ""
 			for _, pattern := range p.patterns {
 				known = known || pattern.MatchString(strings.TrimSpace(m.Specialization))
 			}
@@ -44,6 +47,41 @@ func catalogTitle(name string) (string, string) {
 	}
 	level := activeSpecBundle.language.LevelAliases[name[m[2]:m[3]]]
 	return name[:m[0]], level
+}
+
+// Keep the procedure and every qualifier intact. Combined consultation IDs
+// and branch-local booking IDs are resolved only inside the supplied menu.
+func servicesAtLevel(menu []BookingService, ids []int64, level string) []int64 {
+	if level == "" {
+		return ids
+	}
+	var result []int64
+	for _, id := range ids {
+		i := slices.IndexFunc(menu, func(item BookingService) bool { return item.ID == id })
+		if i < 0 {
+			return nil
+		}
+		rule, actual, ok := serviceTier(menu[i], menu)
+		if !ok {
+			return nil
+		}
+		if actual != "" && actual != level {
+			target := serviceKey(rule.target(level))
+			id = 0
+			for _, item := range menu {
+				if target != "" && serviceKey(item.Name) == target {
+					if id != 0 {
+						return nil
+					}
+					id = item.ID
+				}
+			}
+		}
+		if id > 0 && !slices.Contains(result, id) {
+			result = append(result, id)
+		}
+	}
+	return result
 }
 
 func serviceTier(service BookingService, menu []BookingService) (baseServiceRule, string, bool) {

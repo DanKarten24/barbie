@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -539,6 +540,19 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if err := bundle.baseServices.compile(bundle.Sources[servicePolicyPath], bundle.bookingContext.Levels); err != nil {
 		return nil, err
 	}
+	for code, label := range bundle.bookingContext.TierNames {
+		if bundle.language.LevelAliases[serviceKey(label)] != code || bundle.language.LevelAliases[code] != code {
+			return nil, fmt.Errorf("%s: bot_language.level_aliases conflicts with level_labels.%s", routerSpecPath, code)
+		}
+	}
+	for _, rule := range bundle.baseServices.Rules {
+		for code, title := range rule.ByLevel {
+			m := bundle.bookingContext.levelSuffix.FindStringSubmatch(serviceKey(title))
+			if m != nil && bundle.language.LevelAliases[m[1]] != code || m == nil && code != bundle.bookingContext.CatalogBaseLevel {
+				return nil, fmt.Errorf("%s: by_level.%s for %s conflicts with catalog_level_suffix", servicePolicyPath, code, rule.ID)
+			}
+		}
+	}
 	if err := compilePromptBindings(&bundle); err != nil {
 		return nil, err
 	}
@@ -561,7 +575,7 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		keys []string
 	}{
 		{routerSpecPath, []string{botRouterInstruction,
-			"staff_strength", "salon_clock", "visit_branch", "booking_branch_focus", "service_fragments", "booking_calendar", "booking_availability",
+			"staff_levels", "staff_strength", "salon_clock", "visit_branch", "booking_branch_focus", "service_fragments", "booking_calendar", "booking_availability",
 			"untrusted_context", "price_only", "prior_preferences", "structured_normalization", "calendar_relations", "ordinals", "history_filters", "context_precedence", botBranchInstruction, botServiceInstruction, botTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
 		{"specs/core/orchestrator.yaml", []string{"clarify",
 			"quality_step", "quality_final",
@@ -595,12 +609,14 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		}
 	}
 	for key, rules := range map[string][]string{
-		"conversation_memory":  {"staff_strength", "visit_branch", "booking_branch_focus", "service_fragments"},
+		"conversation_memory":  {"staff_levels", "staff_strength", "visit_branch", "booking_branch_focus", "service_fragments"},
 		"memory_usage":         {"visit_branch"},
 		"prior_preferences":    {"visit_branch"},
-		botBranchInstruction:  {"staff_strength", "salon_clock", "booking_calendar", "booking_availability", "service_fragments", "booking_branch_focus"},
+		botBranchInstruction:  {"staff_levels", "staff_strength", "salon_clock", "booking_calendar", "booking_availability", "service_fragments", "booking_branch_focus"},
 		botTimingInstruction:  {"salon_clock", "booking_calendar", "booking_availability"},
-		botServiceInstruction: {"service_fragments"},
+		botServiceInstruction: {"staff_levels", "service_fragments"},
+		botServiceInformationInstruction: {"staff_levels"},
+		"quality_final": {"staff_levels"},
 		botAppointmentInstruction: {"salon_clock"},
 		"prepare_cancel": {"salon_clock", "appointment_dates"},
 		"prepare_reschedule": {"salon_clock", "appointment_dates"},

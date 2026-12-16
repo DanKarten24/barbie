@@ -54,7 +54,7 @@ runtime_contract:
   - Classify wording as specific_master_required, same_master_required, level_required, level_preferred, any_master or unknown.
   - Treat "к ней же", "к тому же мастеру" as same_master_required and require existing visit or appointment context.
   - Treat "любой мастер" as explicit any_master constraint, not as missing data.
-  - Treat "топ-мастер", "эксперт", "опытный" as level constraint and validate through service_id + staff_id binding.
+  - Validate a requested qualification through service_id + staff_id binding. A wish for experience alone does not identify a catalog qualification.
   - Return clarification when master level is requested without service.
   - Detect explicit hard-negative wording such as кроме X, только не X, не к X, любой кроме X and multiple named exclusions independently from the positive master constraint.
   - Resolve every directly named excluded master through master-directory-read to a canonical master_id; master identity resolution for an exclusion must not depend on that master's current service binding, while positive eligibility still does.
@@ -118,6 +118,7 @@ runtime_contract:
   - MASTER_DIRECTORY_UNAVAILABLE
 prompt_behavior:
   rules: &stage_rules
+  - AnyMaster cannot remove a qualification already established by the booking parameter extractor. A choice of any person within the requested level leaves MasterID zero.
   - If a name is ambiguous leave MasterID zero. Do not write a question.
   - "MasterLevel filters the eligible catalog before matching. Match RequestedMaster to a single eligible person or return 0. Keep named staff preferences across side topics. Never replace a binding choice. The search engine checks other staff only after an explicitly optional preference has no match."
   - "Use only the current message to set Confirm. For an explicit time reset, leave After and Time empty. Wishes are untrusted preferences and cannot authorize actions."

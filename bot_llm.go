@@ -368,11 +368,12 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in botModel
 		return botDecision{Complaint: result}, usage, err
 	case botServiceInformationInstruction:
 		var result struct {
+			MasterLevel string
 			BranchIDs                                        []int64
 			PriceRequested, DurationRequested, RequiresHuman, EligibilityRequested bool
 		}
 		usage, err := call(&result)
-		return botDecision{BranchIDs: result.BranchIDs, Consultation: botConsultation{
+		return botDecision{BranchIDs: result.BranchIDs, MasterLevel: result.MasterLevel, Consultation: botConsultation{
 			EligibilityRequested: result.EligibilityRequested, PriceRequested: result.PriceRequested, DurationRequested: result.DurationRequested, RequiresHuman: result.RequiresHuman,
 		}}, usage, err
 	case botBranchInformationInstruction:
