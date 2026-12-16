@@ -159,6 +159,30 @@ nav .settings { margin-top: auto; }
   border-right: 1px solid #e6eaf0;
 }
 .dialog-list h1 { margin: 0; padding: 18px 16px 12px; font-size: 19px; }
+.sandbox-heading, .sandbox-entry { display: flex; align-items: center; }
+.sandbox-heading { justify-content: space-between; padding-right: 10px; }
+.sandbox-heading a {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  color: #295eae;
+  font-size: 25px;
+  text-decoration: none;
+}
+.sandbox-heading a:hover { background: #edf4ff; }
+.sandbox-entry {
+  gap: 9px;
+  margin: 0 6px 4px;
+  padding: 10px 6px;
+  border-radius: 10px;
+  background: #f0f8f6;
+  color: #126154;
+  text-decoration: none;
+}
+.sandbox-entry:hover { background: #def2ed; }
+.sandbox-entry .dialog-avatar { background: #d3eee7; font-size: 18px; }
 .dialog-empty { margin: 0; padding: 14px 16px; color: #677386; font-size: 13px; }
 .dialog-link {
   display: grid;

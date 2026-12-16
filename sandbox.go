@@ -1,0 +1,216 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Expose only catalog reads even if the underlying adapter implements Booking.
+type sandboxCatalog struct{ BookingCatalog }
+
+type sandboxLine struct {
+	ID, Role, Text, At string
+	Turn               *botTurn `json:",omitempty"`
+}
+
+type sandboxPage struct {
+	Revision, Phone, Zone, Now string
+	Lines                      []sandboxLine
+}
+
+const sandboxTime = "2006-01-02T15:04"
+
+func sandboxDate(at string, zone *time.Location) (time.Time, error) {
+	t, err := time.ParseInLocation(sandboxTime, at, zone)
+	if err != nil || t.Year() < 1 || t.Format(sandboxTime) != at {
+		return time.Time{}, errors.New("invalid sandbox date")
+	}
+	return t, nil
+}
+
+// Invalidate generated snapshots from the first changed position, retaining
+// the administrator's later messages. Equal timestamps preserve input order.
+func (p *sandboxPage) apply(form url.Values, zone *time.Location) bool {
+	action := form.Get("action")
+	if action == "clear" {
+		p.Lines = []sandboxLine{}
+		return true
+	}
+	i := slices.IndexFunc(p.Lines, func(l sandboxLine) bool { return l.ID == form.Get("id") })
+	if action != "add" && i < 0 {
+		return false
+	}
+	start := i
+	switch action {
+	case "run", "truncate":
+		if action == "run" && p.Lines[i].Role != "client" {
+			return false
+		}
+		p.Lines = p.Lines[:i+1]
+		return true
+	case "delete":
+		p.Lines = slices.Delete(p.Lines, i, i+1)
+	case "add", "edit":
+		l := sandboxLine{ID: botID(), Role: form.Get("role"), Text: strings.TrimSpace(form.Get("text")), At: form.Get("at")}
+		if _, err := sandboxDate(l.At, zone); err != nil || (l.Role != "client" && l.Role != "operator") || l.Text == "" || len(l.Text) > 4000 || strings.ContainsRune(l.Text, 0) {
+			return false
+		}
+		if action == "edit" {
+			if p.Lines[i].Role == "bot" {
+				return false
+			}
+			l.ID = p.Lines[i].ID
+			p.Lines[i] = l
+		} else {
+			start = len(p.Lines)
+			p.Lines = append(p.Lines, l)
+		}
+		slices.SortStableFunc(p.Lines, func(a, b sandboxLine) int { return strings.Compare(a.At, b.At) })
+		start = min(start, slices.IndexFunc(p.Lines, func(row sandboxLine) bool { return row.ID == l.ID }))
+	default:
+		return false
+	}
+	kept := slices.DeleteFunc(p.Lines[start:], func(l sandboxLine) bool { return l.Role == "bot" })
+	p.Lines = p.Lines[:start+len(kept)]
+	return true
+}
+
+func (p *sandboxPage) generate(ctx context.Context, tenantID int64, source BookingCatalog, model botModel, trace string, debug bool) (botTurn, error) {
+	var state botState
+	var lines []memoryLine
+	var history []dialogPreviewLine
+	for i, l := range p.Lines {
+		at, err := sandboxDate(l.At, organizationLocation(ctx))
+		if err != nil {
+			return botTurn{}, err
+		}
+		role := l.Role
+		if l.Turn != nil {
+			state = l.Turn.State
+			role = "operator"
+		}
+		if l.Text == "" {
+			continue
+		}
+		lines = append(lines, memoryLine{l.ID, role, l.Text, at})
+		if i < len(p.Lines)-1 {
+			history = append(history, dialogPreviewLine{role, l.Text})
+		}
+	}
+	last := lines[len(lines)-1]
+	ctx = context.WithValue(ctx, bookingTraceKey{}, trace)
+	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
+	ctx = context.WithValue(ctx, botPhoneContextKey{}, bookingPhone(p.Phone))
+	ctx = withConversationMemory(ctx, memoryRequest{tenant: tenantID, botID: trace, replay: true, last: last.ID, message: last.Text, sandbox: lines})
+	turn := botRun(ctx, sandboxCatalog{source}, model, state, last.Text, trace, last.SentAt, debug)
+	turn.ReferenceAt = last.SentAt
+	return turn, nil
+}
+
+func sandboxLog(db *sql.DB, tenantID int64, turn botTurn) {
+	for _, e := range turn.Events {
+		if e.LogID == 0 && (e.Result == "error" || ((e.Model != "" || e.Component == "YCLIENTS" || e.Tokens != nil) && e.Result != "ok")) {
+			writeTraceAlert(db, tenantID, e.Component, e.Result+" · "+e.Reason, caller(0), turn.TraceID)
+		}
+	}
+}
+
+func showSandbox(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, *http.Request, tenant, account) {
+	return func(w http.ResponseWriter, r *http.Request, current tenant, user account) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		if user.Role != "admin" {
+			panelError(w, "Доступ запрещён", 403)
+			return
+		}
+		ctx := r.Context()
+		zone := organizationLocation(ctx)
+		p := sandboxPage{Zone: zone.String(), Now: time.Now().In(zone).Format(sandboxTime), Phone: os.Getenv("SANDBOX_CLIENT_PHONE")}
+		if p.Phone == "" {
+			p.Phone = "+70000000000"
+		}
+		var raw []byte
+		err := db.QueryRowContext(ctx, "SELECT revision,lines FROM sandbox_dialogs WHERE tenant_id=$1 AND login=$2", current.ID, user.Login).Scan(&p.Revision, &raw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) || err == nil && json.Unmarshal(raw, &p.Lines) != nil {
+			panelError(w, "Не удалось загрузить тестовый диалог", 503)
+			return
+		}
+		if r.Method == http.MethodGet {
+			if len(p.Lines) > 0 {
+				p.Now = p.Lines[len(p.Lines)-1].At
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			renderChecked(w, "sandbox.html", p)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 32768)
+		if r.ParseForm() != nil {
+			panelError(w, "Не удалось прочитать форму тестового диалога", 400)
+			return
+		}
+		conflict := "Тестовый диалог уже изменён. Обновите страницу."
+		if r.PostForm.Get("revision") != p.Revision {
+			panelError(w, conflict, 409)
+			return
+		}
+		if !p.apply(r.PostForm, zone) {
+			panelError(w, "Проверьте действие, автора, дату и текст реплики (до 4000 байт)", 400)
+			return
+		}
+		if r.PostForm.Get("action") == "run" {
+			trace := botID()
+			if out, ok := w.(*statusWriter); ok {
+				out.trace = trace
+			}
+			model, err := credentials.botModel(ctx, current.ID)
+			if err != nil {
+				panelError(w, "Проверьте настройки языковой модели организации", 503)
+				return
+			}
+			debug, err := botDebugEnabled(ctx, db, current.ID)
+			if err != nil {
+				panelError(w, "Не удалось загрузить настройки диагностики", 503)
+				return
+			}
+			turn, err := p.generate(ctx, current.ID, credentials.booking(current.ID), model, trace, debug)
+			if err != nil {
+				panelError(w, "Не удалось определить время тестовой реплики", 400)
+				return
+			}
+			sandboxLog(db, current.ID, turn)
+			if ctx.Err() != nil {
+				panelError(w, "Запуск тестового диалога прерван", 408)
+				return
+			}
+			p.Lines = append(p.Lines, sandboxLine{ID: botID(), Role: "bot", Text: turn.Reply, At: turn.ReferenceAt.Format(sandboxTime), Turn: &turn})
+		}
+		data, err := json.Marshal(p.Lines)
+		if err != nil {
+			panelError(w, "Не удалось подготовить тестовый диалог к сохранению", 500)
+			return
+		}
+		// Clearing also rotates the revision, so an outstanding run can never
+		// recreate the old conversation, including across tabs and app restarts.
+		var revision string
+		err = db.QueryRowContext(ctx, `INSERT INTO sandbox_dialogs(tenant_id,login,revision,lines)
+   VALUES($1,$2,$3,$4) ON CONFLICT(tenant_id,login) DO UPDATE SET
+   revision=excluded.revision,lines=excluded.lines WHERE sandbox_dialogs.revision=$5 RETURNING revision`,
+			current.ID, user.Login, botID(), data, p.Revision).Scan(&revision)
+		if errors.Is(err, sql.ErrNoRows) {
+			panelError(w, conflict, 409)
+			return
+		}
+		if err != nil {
+			panelError(w, "Не удалось сохранить тестовый диалог", 503)
+			return
+		}
+		http.Redirect(w, r, "/sandbox", http.StatusSeeOther)
+	}
+}

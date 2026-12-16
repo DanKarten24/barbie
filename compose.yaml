@@ -31,6 +31,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *app-environment
+      SANDBOX_CLIENT_PHONE: "${SANDBOX_CLIENT_PHONE:-+70000000000}"
       BASE_DOMAIN: "${BASE_DOMAIN:-localhost}"
       DETAILED_DIAGNOSTICS: "${DETAILED_DIAGNOSTICS:-0}"
       SPEC_BUNDLE_PATH: /etc/barbie/specs/spec-bundle.json

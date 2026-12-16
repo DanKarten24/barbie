@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Тестовый диалог · Barbie</title>
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; background:#edf0f6; color:#1d2735; font:15px/1.45 system-ui,sans-serif }
+    main { max-width:980px; margin:auto; height:100vh; height:100dvh; display:grid; grid-template-rows:auto minmax(160px,1fr) auto; background:white }
+    header,footer { padding:16px 24px }
+    .row { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+    .push { margin-left:auto }
+    h1 { font-size:18px; margin:0 }
+    a,summary { color:#354abc; text-decoration:none; cursor:pointer }
+    button,input,select,textarea { font:inherit; border:1px solid #d5dce9; border-radius:9px; color:inherit; background:white; padding:8px 12px; min-width:0 }
+    button { cursor:pointer; font-weight:550; color:#3044ad }
+    button:hover { background:#edf1ff }
+    :focus-visible { outline:2px solid #405de3; outline-offset:2px }
+    .danger { color:#ad2541 }
+    .primary { color:white; background:#405de3; border-color:transparent }
+    .primary:hover { background:#344cca }
+    #thread { overflow:auto; background:#f6f7fa; border-block:1px solid #e3e7ed; padding:18px 24px }
+    article { width:fit-content; min-width:min(225px,100%); max-width:84%; border:1px solid #e1e6ee; background:white; border-radius:14px 14px 14px 3px; margin:0 0 14px; padding:10px 14px; overflow-wrap:anywhere }
+    .operator,.bot { margin-left:auto; border-radius:14px 14px 3px 14px; background:#e9edff; border-color:#dbe1ff }
+    .bot { background:#e1f5ee; border-color:#cfeadf }
+    .text { white-space:pre-wrap; margin:6px 0 }
+    .meta,details,.notice,.tools button { font-size:13px }
+    .meta,.empty,.notice { color:#536074 }
+    .notice { margin:10px 0 0 }
+    .empty { text-align:center; margin:7vh auto; max-width:390px }
+    .tools button { background:transparent; padding:3px 0; border:none }
+    .tools button:hover, a:hover { text-decoration:underline }
+    .tools { gap:12px }
+    details { margin:6px 0 }
+    ol { padding-left:20px }
+    textarea { display:block; width:100%; margin:10px 0; resize:vertical; max-height:28vh }
+    #busy { color:#354abc }
+    @media(max-width:600px) {
+      body { font-size:14px }
+      header,footer,#thread { padding:10px }
+      article { max-width:96% }
+      button,select,input { padding:7px }
+      h1 { font-size:16px }
+      .row { gap:6px }
+      .tools { gap:10px }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="row">
+      <a href="/">← Диалоги</a>
+      <div><h1>Тестовый клиент</h1><div class="meta">{{.Phone}}</div></div>
+      <form class="push" method="post" action="/sandbox">
+        <input type="hidden" name="revision" value="{{.Revision}}">
+        <button class="danger" name="action" value="clear">Очистить диалог</button>
+      </form>
+    </div>
+    <p class="notice">Umnico отключён. При запуске бот передаёт контекст провайдеру языковой модели и может читать услуги, мастеров и свободное время из YCLIENTS. Поиск клиентов и изменение записей отключены. Используйте вымышленные данные.</p>
+  </header>
+  <section id="thread" aria-label="Тестовая переписка">
+    {{$last := ""}}{{$role := ""}}
+    {{range .Lines}}
+      {{$last = .ID}}{{$role = .Role}}
+      <article class="{{.Role}}">
+        <div class="row">
+          <strong>{{if eq .Role "client"}}Клиент{{else if eq .Role "operator"}}Оператор{{else}}Бот{{end}}</strong>
+          <time class="meta push" datetime="{{.At}}">{{.At}}</time>
+        </div>
+        <div class="text">{{.Text}}</div>
+        {{with .Turn}}
+          {{if .DraftFailed}}<strong class="danger">Не удалось подготовить ответ</strong>
+          {{else if .State.Handoff}}<strong>Бот выбрал передачу оператору</strong>
+          {{else if .NoReply}}<strong>Бот решил не отвечать</strong>{{end}}
+          <details>
+            <summary>Диагностика{{with .Intent}} · {{.}}{{end}}</summary>
+            {{with .State.Step}}Шаг · {{.}}<br>{{end}}
+            Trace ID · <code>{{.TraceID}}</code>
+            <ol>{{range .Events}}
+              <li{{if eq .Result "error"}} class="danger"{{end}}>{{.Component}} · {{.Result}} · {{.DurationMS}} мс{{with .Reason}} — {{.}}{{end}}{{with .Why}} ({{.}}){{end}}</li>
+            {{end}}</ol>
+          </details>
+        {{end}}
+        <form class="row tools" method="post" action="/sandbox">
+          <input type="hidden" name="revision" value="{{$.Revision}}">
+          <input type="hidden" name="id" value="{{.ID}}">
+          {{if eq .Role "client"}}<button name="action" value="run">▶ Запустить здесь</button>{{end}}
+          {{if ne .Role "bot"}}<button type="button" data-edit="{{.Role}}">Изменить</button>{{end}}
+          <button name="action" value="truncate">Продолжить отсюда</button>
+          <button class="danger" name="action" value="delete">Удалить</button>
+        </form>
+      </article>
+    {{else}}
+      <div class="empty"><strong>Начните с реплики клиента</strong><p>Добавьте сообщения от лица клиента и оператора. Чтобы проверить реакцию бота, запустите его на реплике клиента.</p></div>
+    {{end}}
+  </section>
+  <footer>
+    <form method="post" action="/sandbox" id="compose" autocomplete="off">
+      <input type="hidden" name="revision" value="{{.Revision}}">
+      <input type="hidden" name="id" value="">
+      <div class="row">
+        <select name="role" aria-label="Автор"><option value="client">Клиент</option><option value="operator">Оператор</option></select>
+        <input type="datetime-local" name="at" aria-label="Дата и время" value="{{.Now}}" required>
+        <button type="button" id="now">Сейчас</button>
+        <span class="meta" id="zone">{{.Zone}}</span>
+      </div>
+      <textarea name="text" rows="2" required aria-label="Текст реплики" placeholder="Введите реплику"></textarea>
+      <div class="row">
+        <button name="action" value="add" id="save">Добавить реплику</button>
+        <button type="reset" hidden id="cancel">Отмена</button>
+        <span id="busy" role="status"></span>
+        {{if eq $role "client"}}<button form="launch" id="run" class="primary push" name="action" value="run">▶ Запустить бота</button>{{end}}
+      </div>
+    </form>
+    <form method="post" action="/sandbox" id="launch">
+      <input type="hidden" name="revision" value="{{.Revision}}">
+      <input type="hidden" name="id" value="{{$last}}">
+    </form>
+  </footer>
+</main>
+<script>
+  const thread = document.querySelector('#thread');
+  const form = document.querySelector('#compose');
+  const fields = form.elements;
+  const save = document.querySelector('#save');
+  const cancel = document.querySelector('#cancel');
+  const run = document.querySelector('#run');
+  for (const time of thread.querySelectorAll('time')) {
+    const [day, clock] = time.dateTime.split('T');
+    time.textContent = day.split('-').reverse().join('.') + ' · ' + clock;
+  }
+  thread.scrollTop = thread.scrollHeight;
+  document.querySelector('#now').onclick = () => {
+    const fmt = new Intl.DateTimeFormat('sv-SE', {
+      timeZone:document.querySelector('#zone').textContent, year:'numeric', month:'2-digit',
+      day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23'
+    });
+    fields.at.value = fmt.format(new Date()).replace(' ', 'T');
+  };
+  function editing(active) {
+    save.value = active ? 'edit' : 'add';
+    save.textContent = active ? 'Сохранить изменения' : 'Добавить реплику';
+    cancel.hidden = !active;
+    if (run) run.hidden = active;
+  }
+  form.onreset = () => {
+    fields.namedItem('id').value = '';
+    editing(false);
+  };
+  for (const button of thread.querySelectorAll('[data-edit]')) {
+    button.onclick = () => {
+      const line = button.closest('article');
+      fields.namedItem('id').value = button.form.elements.namedItem('id').value;
+      fields.role.value = button.dataset.edit;
+      fields.at.value = line.querySelector('time').dateTime;
+      fields.text.value = line.querySelector('.text').textContent;
+      editing(true);
+      fields.text.focus();
+    };
+  }
+  let pending = false;
+  document.addEventListener('submit', event => {
+    const action = event.submitter?.value;
+    const later = event.target.closest('article')?.nextElementSibling;
+    let question = '';
+    if (action === 'clear') question = 'Удалить всю тестовую переписку, диагностику и память бота?';
+    if (action === 'delete') question = 'Удалить реплику и последующие ответы бота?';
+    if (action === 'edit') question = 'Сохранить изменения? Последующие ответы бота будут сброшены.';
+    if (action === 'truncate' || (action === 'run' && later)) question = 'Удалить все последующие реплики и продолжить с этого места?';
+    if (action === 'add' && [...thread.querySelectorAll('.bot time')].some(t => t.dateTime > fields.at.value))
+      question = 'Добавить реплику задним числом? Последующие ответы бота будут сброшены.';
+    if (event.target !== form && fields.text.value.trim()) question += ' Несохранённая реплика будет потеряна. Продолжить?';
+    if (pending || !action || (question && !confirm(question))) return event.preventDefault();
+    pending = true;
+    document.querySelector('#busy').textContent = action === 'run' ? 'Бот обрабатывает историю…' : 'Сохранение…';
+  });
+  window.addEventListener('pageshow', () => {
+    pending = false;
+    document.querySelector('#busy').textContent = '';
+  });
+</script>
+</body>
+</html>

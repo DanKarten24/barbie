@@ -22,6 +22,7 @@ type memoryFactsKey struct{}
 type priorMemoryKey struct{}
 
 type memoryRequest struct {
+	sandbox        []memoryLine // Non-nil supplies the entire prefix, including the current client message.
 	db             *sql.DB
 	tenant         int64
 	key            dialogKey
@@ -73,6 +74,12 @@ func (r memoryRequest) scope() string {
 }
 
 func (r memoryRequest) lines(ctx context.Context, now time.Time) ([]memoryLine, error) {
+	if r.sandbox != nil {
+		if len(r.sandbox) == 0 || r.sandbox[len(r.sandbox)-1].Role != "client" {
+			return nil, memoryFailure{"нет сообщения клиента (sandbox_history)", nil}
+		}
+		return r.sandbox, nil
+	}
 	var lines []memoryLine
 	if r.botID != "" {
 		rows, err := r.db.QueryContext(ctx, `SELECT request_id,created_at,coalesce(turn->>'Message',''),coalesce(turn->>'Reply','')
@@ -393,7 +400,7 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	result.historyLoaded = true
 	result.greetingAt = firstReplyTime(lines, now, r.replay)
 	name := memoryClientName(r.clientName)
-	if r.botID == "" {
+	if r.sandbox == nil && r.botID == "" {
 		var displayName string
 		err := r.db.QueryRowContext(ctx, `SELECT COALESCE(display_name,'') FROM dialog_profiles
  WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4`,
@@ -408,16 +415,18 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	digests := memoryDigests(lines, r.botID != "", name)
 	var raw []byte
 	var offset int
-	err = r.db.QueryRowContext(ctx, `SELECT message_count,facts FROM conversation_memory
+	facts := conversationFacts{}
+	if r.sandbox == nil {
+		err = r.db.QueryRowContext(ctx, `SELECT message_count,facts FROM conversation_memory
  WHERE tenant_id=$1 AND scope=$2 AND digest=ANY($3::text[])
  ORDER BY message_count DESC LIMIT 1`, r.tenant, scope, digests).Scan(&offset, &raw)
-	facts := conversationFacts{}
-	if err == nil {
-		if offset < 1 || offset > len(lines) || json.Unmarshal(raw, &facts) != nil || facts == nil {
-			return result, memoryFailure{"повреждён сохранённый снимок (snapshot_invalid)", nil}
+		if err == nil {
+			if offset < 1 || offset > len(lines) || json.Unmarshal(raw, &facts) != nil || facts == nil {
+				return result, memoryFailure{"повреждён сохранённый снимок (snapshot_invalid)", nil}
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return result, memoryFailure{"чтение снимка (snapshot_read)", err}
 		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return result, memoryFailure{"чтение снимка (snapshot_read)", err}
 	}
 	if branch := facts["Branch"]; (strings.HasPrefix(branch.Source, "staff:") || strings.HasPrefix(branch.Source, "visit:")) &&
 		branch.SentAt.In(now.Location()).Format(time.DateOnly) != now.Format(time.DateOnly) {
@@ -452,19 +461,23 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 		if err != nil {
 			return result, err
 		}
-		data, err := json.Marshal(next)
-		if err != nil {
-			return result, memoryFailure{"кодирование снимка (snapshot_encode)", err}
-		}
-		err = r.db.QueryRowContext(ctx, `INSERT INTO conversation_memory(tenant_id,scope,digest,message_count,facts)
+		if r.sandbox != nil {
+			facts = next
+		} else {
+			data, err := json.Marshal(next)
+			if err != nil {
+				return result, memoryFailure{"кодирование снимка (snapshot_encode)", err}
+			}
+			err = r.db.QueryRowContext(ctx, `INSERT INTO conversation_memory(tenant_id,scope,digest,message_count,facts)
     VALUES($1,$2,$3,$4,$5) ON CONFLICT(tenant_id,scope,digest)
     DO UPDATE SET facts=conversation_memory.facts RETURNING facts`, r.tenant, scope, digests[end-1], end, data).Scan(&raw)
-		if err != nil {
-			return result, memoryFailure{"запись снимка (snapshot_write)", err}
-		}
-		facts = conversationFacts{}
-		if err := json.Unmarshal(raw, &facts); err != nil {
-			return result, memoryFailure{"разбор сохранённого снимка (snapshot_decode)", err}
+			if err != nil {
+				return result, memoryFailure{"запись снимка (snapshot_write)", err}
+			}
+			facts = conversationFacts{}
+			if err := json.Unmarshal(raw, &facts); err != nil {
+				return result, memoryFailure{"разбор сохранённого снимка (snapshot_decode)", err}
+			}
 		}
 		normalizeServiceFact(facts)
 		result.Processed += end - offset
@@ -616,6 +629,13 @@ func findStaffBranch(ctx context.Context, catalog BookingCatalog, branches []Boo
 
 func (r memoryRequest) rememberDerivedBranch(ctx context.Context, memory memoryResult, branch BookingBranch, source string, now time.Time) error {
 	fact := memoryFact{Value: shortBranchName(branch.Name), Source: fmt.Sprintf("%s:%d", source, branch.ID), SentAt: now, BranchID: branch.ID}
+	if r.sandbox != nil {
+		old, exists := memory.After["Branch"]
+		if !exists || strings.HasPrefix(old.Source, "visit:") || (source == "staff" && strings.HasPrefix(old.Source, "staff:")) {
+			memory.After["Branch"] = fact
+		}
+		return nil
+	}
 	raw, err := json.Marshal(fact)
 	if err != nil {
 		return err
@@ -669,6 +689,10 @@ func (r memoryRequest) saveCatalogFact(ctx context.Context, memory memoryResult,
 		return nil
 	}
 	if old.Value == "" || old == fact {
+		return nil
+	}
+	if r.sandbox != nil {
+		memory.After[field] = fact
 		return nil
 	}
 	raw, err := json.Marshal(fact)
