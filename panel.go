@@ -24,6 +24,7 @@ var panelTemplates = template.Must(template.ParseFS(panelFiles, "web/*.html"))
 const passwordCost = 12
 
 type panelPage struct {
+	Sandbox           bool
 	Timezones timezoneSettings
 	Alerts            bool
 	Logs              bool

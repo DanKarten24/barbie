@@ -273,19 +273,15 @@
 
 {{define "dialog-list"}}
 <section class="dialog-list" data-through="{{.DialogThrough}}" aria-label="Список диалогов">
+  <h1>Диалоги</h1>
   {{if .Admin}}
-  <div class="sandbox-heading">
-    <h1>Диалоги</h1>
-    <a href="/sandbox" aria-label="Открыть тестовый диалог" title="Открыть тестовый диалог">+</a>
-  </div>
-  <a class="sandbox-entry" href="/sandbox">
+  <a class="sandbox-entry" href="/sandbox"{{if .Sandbox}} aria-current="page"{{end}}>
     <span class="dialog-avatar" aria-hidden="true">🧪</span>
     <span class="dialog-preview">
       <strong class="dialog-name">Тестовый диалог</strong>
-      <span class="dialog-preview-line">Без отправки клиентам</span>
     </span>
   </a>
-  {{else}}<h1>Диалоги</h1>{{end}}
+  {{end}}
   {{range .Dialogs}}
   <a class="dialog-link" href="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}"{{if .Selected}} aria-current="page"{{end}}>
     {{template "avatar" .}}

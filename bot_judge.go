@@ -48,6 +48,7 @@ type judgeCall struct {
 	Input, Output json.RawMessage
 }
 type judgeSession struct {
+	sandbox          bool
 	location         *time.Location
 	model            polzaModel
 	jobs             []judgeCall
@@ -223,9 +224,13 @@ func (j *judgeSession) run(turn botTurn, debug bool) {
 				}
 			}
 			save, done := context.WithTimeout(context.Background(), 3*time.Second)
-			_, err = m.db.ExecContext(save, `INSERT INTO judge_results(tenant_id,trace_id,ordinal,stage,verdict,detail,expires_at,requests,llm_usage)
+			query := `INSERT INTO judge_results(tenant_id,trace_id,ordinal,stage,verdict,detail,expires_at,requests,llm_usage)
     VALUES($1,$2,$3,$4,$5,CASE WHEN $7::timestamptz>now() THEN $6::text ELSE '' END,$7,CASE WHEN $7::timestamptz>now() THEN $8::text[] ELSE '{}' END,jsonb_build_object('InputTokens',$9::bigint,'OutputTokens',$10::bigint,'Cost',$11::numeric,'DurationMS',$12::bigint,'Incomplete',$13::boolean))
-    ON CONFLICT DO NOTHING`, m.tenantID, turn.TraceID, i, job.Stage, v.Verdict, detail, botDebugExpiry(turn.CreatedAt), requests, usage.InputTokens, usage.OutputTokens, usage.Cost, time.Since(started).Milliseconds(), trace.turn.MissingCost())
+    ON CONFLICT DO NOTHING`
+			if j.sandbox {
+				query = sandboxJudgeSQL
+			}
+			_, err = m.db.ExecContext(save, query, m.tenantID, turn.TraceID, i, job.Stage, v.Verdict, detail, botDebugExpiry(turn.CreatedAt), requests, usage.InputTokens, usage.OutputTokens, usage.Cost, time.Since(started).Milliseconds(), trace.turn.MissingCost())
 			done()
 			if err != nil {
 				j.problem(turn, "Не удалось сохранить вердикт · "+safeCause(err))
@@ -248,7 +253,13 @@ func showJudge(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acco
 		rows, err := db.QueryContext(r.Context(), `SELECT j.ordinal,j.stage,j.verdict,j.detail,array_to_json(j.requests),COALESCE(j.llm_usage,'null'::jsonb) FROM judge_results j
     JOIN bot_debug_traces d USING(tenant_id,trace_id)
     JOIN tenant_debug_settings s USING(tenant_id)
-    WHERE j.tenant_id=$1 AND j.trace_id=$2 AND d.login=$3 AND s.enabled AND j.expires_at>now() AND d.expires_at>now() ORDER BY j.ordinal`, t.ID, trace, u.Login)
+    WHERE j.tenant_id=$1 AND j.trace_id=$2 AND d.login=$3 AND s.enabled AND j.expires_at>now() AND d.expires_at>now()
+    UNION ALL
+    SELECT v.ordinal,v.stage,v.verdict,v.detail,v.requests,v.usage
+    FROM bot_debug_traces d JOIN tenant_debug_settings s USING(tenant_id)
+    CROSS JOIN LATERAL jsonb_to_recordset(d.turn->'SandboxChecks') AS v(ordinal int,stage text,verdict text,detail text,requests json,usage jsonb)
+    WHERE d.tenant_id=$1 AND d.trace_id=$2 AND d.login=$3 AND s.enabled AND d.expires_at>now()
+      AND d.source='test_panel' AND d.conversation_id='sandbox' ORDER BY 1`, t.ID, trace, u.Login)
 		if err != nil {
 			panelError(w, "Не удалось загрузить проверку", 503)
 			return
@@ -287,7 +298,7 @@ func showQuality(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, ac
 	return func(w http.ResponseWriter, r *http.Request, t tenant, u account) {
 		w.Header().Set("Cache-Control", "no-store")
 		if trace := r.URL.Query().Get("trace"); trace != "" {
-			showQualityTrace(w, r, db, t, u, trace)
+			showArchivedTrace(w, r, db, t, u, trace, false)
 			return
 		}
 		rows, err := db.QueryContext(r.Context(), `SELECT stage,count(*),count(*) FILTER(WHERE verdict='pass'),count(*) FILTER(WHERE verdict='fail'),
@@ -377,7 +388,7 @@ func qualityIssues(ctx context.Context, db *sql.DB, tenantID int64, login, stage
 	return issues, rows.Err()
 }
 
-func showQualityTrace(w http.ResponseWriter, r *http.Request, db *sql.DB, t tenant, u account, trace string) {
+func showArchivedTrace(w http.ResponseWriter, r *http.Request, db *sql.DB, t tenant, u account, trace string, sandbox bool) {
 	if !validBotID(trace) {
 		http.NotFound(w, r)
 		return
@@ -387,8 +398,9 @@ func showQualityTrace(w http.ResponseWriter, r *http.Request, db *sql.DB, t tena
 		SELECT d.turn, d.payloads FROM bot_debug_traces d
 		JOIN tenant_debug_settings s USING(tenant_id)
 		WHERE d.tenant_id=$1 AND d.login=$2 AND d.trace_id=$3 AND s.enabled AND d.expires_at>now()
-		AND EXISTS (SELECT 1 FROM judge_results j WHERE j.tenant_id=d.tenant_id AND j.trace_id=d.trace_id
-		    AND j.verdict='fail' AND j.expires_at>now())`, t.ID, u.Login, trace).Scan(&raw, &payloads)
+		AND CASE WHEN $4::boolean THEN d.source='test_panel' AND d.conversation_id='sandbox'
+		ELSE EXISTS (SELECT 1 FROM judge_results j WHERE j.tenant_id=d.tenant_id AND j.trace_id=d.trace_id
+		    AND j.verdict='fail' AND j.expires_at>now()) END`, t.ID, u.Login, trace, sandbox).Scan(&raw, &payloads)
 	if err == sql.ErrNoRows {
 		http.NotFound(w, r)
 		return

@@ -24,7 +24,11 @@ func storeBotDebugTrace(ctx context.Context, db *sql.DB, enabled bool, tenantID 
 	}
 }
 
-func insertBotDebugTrace(ctx context.Context, db *sql.DB, tenantID int64, source, login, conversationID string, through int64, turn botTurn) error {
+type debugExecutor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func insertBotDebugTrace(ctx context.Context, db debugExecutor, tenantID int64, source, login, conversationID string, through int64, turn botTurn) error {
 	raw, err := json.Marshal(turn)
 	if err != nil {
 		return err

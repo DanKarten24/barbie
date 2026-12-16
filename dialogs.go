@@ -61,25 +61,9 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			showDialogPreview(w, r, db, credentials, current, user, key)
 			return
 		}
-		var through int64
-		limit := dialogPageSize
-		if q := r.URL.Query(); q.Has("list") && q.Get("through") != "" {
-			var err error
-			through, err = strconv.ParseInt(q.Get("through"), 10, 64)
-			if err != nil || through <= 0 {
-				panelError(w, "invalid dialog cursor", http.StatusBadRequest)
-				return
-			}
-			if !q.Has("older") {
-				limit = 0
-			}
-		}
-		dialogs, selected, cursor, more, err := loadDialogs(r.Context(), db, current.ID, key, through, limit)
-		if err != nil {
-			panelError(w, "Диалоги недоступны", http.StatusServiceUnavailable, err)
+		if !populateDialogList(w, r, db, current, key, &page) {
 			return
 		}
-		page.Dialogs, page.SelectedDialog, page.DialogThrough, page.MoreDialogs = dialogs, selected, cursor, more
 		if r.URL.Query().Has("list") {
 			renderPanel(w, "dialog-list", http.StatusOK, page)
 			return
@@ -89,6 +73,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 				http.NotFound(w, r)
 				return
 			}
+			var err error
 			page.Messages, err = loadDialogMessages(r.Context(), db, current.ID, key, 0, 0)
 			if err != nil {
 				panelError(w, "Диалог недоступен", http.StatusServiceUnavailable, err)
@@ -106,6 +91,29 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 		page.ShowDialogPreview = canPreviewDialog(page.Messages)
 		renderPanel(w, "panel.html", http.StatusOK, page)
 	}
+}
+
+func populateDialogList(w http.ResponseWriter, r *http.Request, db *sql.DB, current tenant, key dialogKey, page *panelPage) bool {
+	var through int64
+	limit := dialogPageSize
+	if q := r.URL.Query(); q.Has("list") && q.Get("through") != "" {
+		var err error
+		through, err = strconv.ParseInt(q.Get("through"), 10, 64)
+		if err != nil || through <= 0 {
+			panelError(w, "invalid dialog cursor", http.StatusBadRequest)
+			return false
+		}
+		if !q.Has("older") {
+			limit = 0
+		}
+	}
+	dialogs, selected, cursor, more, err := loadDialogs(r.Context(), db, current.ID, key, through, limit)
+	if err != nil {
+		panelError(w, "Диалоги недоступны", http.StatusServiceUnavailable, err)
+		return false
+	}
+	page.Dialogs, page.SelectedDialog, page.DialogThrough, page.MoreDialogs = dialogs, selected, cursor, more
+	return true
 }
 
 func loadDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialogKey, through int64, limit int) ([]dialogSummary, *dialogSummary, int64, bool, error) {

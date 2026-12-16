@@ -17,13 +17,16 @@ import (
 type sandboxCatalog struct{ BookingCatalog }
 
 type sandboxLine struct {
+	Debug              bool `json:"-"`
 	ID, Role, Text, At string
 	Turn               *botTurn `json:",omitempty"`
 }
 
 type sandboxPage struct {
-	Revision, Phone, Zone, Now string
-	Lines                      []sandboxLine
+	Panel                panelPage
+	judge                *judgeSession
+	Revision, Phone, Now string
+	Lines                []sandboxLine
 }
 
 const sandboxTime = "2006-01-02T15:04"
@@ -34,6 +37,14 @@ func sandboxDate(at string, zone *time.Location) (time.Time, error) {
 		return time.Time{}, errors.New("invalid sandbox date")
 	}
 	return t, nil
+}
+
+func (p sandboxPage) RefreshID() string {
+	n := len(p.Lines)
+	if n >= 2 && p.Lines[n-1].Role == "bot" && p.Lines[n-2].Role == "client" {
+		return p.Lines[n-1].ID
+	}
+	return ""
 }
 
 // Invalidate generated snapshots from the first changed position, retaining
@@ -50,11 +61,13 @@ func (p *sandboxPage) apply(form url.Values, zone *time.Location) bool {
 	}
 	start := i
 	switch action {
-	case "run", "truncate":
-		if action == "run" && p.Lines[i].Role != "client" {
+	case "run":
+		return i == len(p.Lines)-1 && p.Lines[i].Role == "client"
+	case "refresh":
+		if p.RefreshID() == "" || i != len(p.Lines)-1 {
 			return false
 		}
-		p.Lines = p.Lines[:i+1]
+		p.Lines = p.Lines[:i]
 		return true
 	case "delete":
 		p.Lines = slices.Delete(p.Lines, i, i+1)
@@ -110,8 +123,13 @@ func (p *sandboxPage) generate(ctx context.Context, tenantID int64, source Booki
 	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
 	ctx = context.WithValue(ctx, botPhoneContextKey{}, bookingPhone(p.Phone))
 	ctx = withConversationMemory(ctx, memoryRequest{tenant: tenantID, botID: trace, replay: true, last: last.ID, message: last.Text, sandbox: lines})
+	if debug {
+		ctx, p.judge = startJudge(ctx, model, state)
+	}
 	turn := botRun(ctx, sandboxCatalog{source}, model, state, last.Text, trace, last.SentAt, debug)
 	turn.ReferenceAt = last.SentAt
+	turn.CreatedAt = time.Now()
+	p.judge.finish(&turn)
 	return turn, nil
 }
 
@@ -131,8 +149,22 @@ func showSandbox(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			return
 		}
 		ctx := r.Context()
+		if trace := r.URL.Query().Get("trace"); r.Method == http.MethodGet && trace != "" {
+			showArchivedTrace(w, r, db, current, user, trace, true)
+			return
+		}
 		zone := organizationLocation(ctx)
-		p := sandboxPage{Zone: zone.String(), Now: time.Now().In(zone).Format(sandboxTime), Phone: os.Getenv("SANDBOX_CLIENT_PHONE")}
+		p := sandboxPage{Now: time.Now().In(zone).Format(sandboxTime), Phone: os.Getenv("SANDBOX_CLIENT_PHONE")}
+		if r.Method == http.MethodGet {
+			p.Panel = panelPage{Admin: true, Sandbox: true, Login: user.Login, Timezones: newTimezoneSettings(r, user.Timezone)}
+			if !populateDialogList(w, r, db, current, dialogKey{}, &p.Panel) {
+				return
+			}
+			if r.URL.Query().Has("list") {
+				renderPanel(w, "dialog-list", http.StatusOK, p.Panel)
+				return
+			}
+		}
 		if p.Phone == "" {
 			p.Phone = "+70000000000"
 		}
@@ -143,6 +175,10 @@ func showSandbox(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			return
 		}
 		if r.Method == http.MethodGet {
+			if err := p.markDebug(ctx, db, current.ID, user.Login); err != nil {
+				panelError(w, "Не удалось проверить доступность Debug", 503)
+				return
+			}
 			if len(p.Lines) > 0 {
 				p.Now = p.Lines[len(p.Lines)-1].At
 			}
@@ -164,7 +200,8 @@ func showSandbox(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			panelError(w, "Проверьте действие, автора, дату и текст реплики (до 4000 байт)", 400)
 			return
 		}
-		if r.PostForm.Get("action") == "run" {
+		var archive *botTurn
+		if action := r.PostForm.Get("action"); action == "run" || action == "refresh" {
 			trace := botID()
 			if out, ok := w.(*statusWriter); ok {
 				out.trace = trace
@@ -189,6 +226,9 @@ func showSandbox(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 				panelError(w, "Запуск тестового диалога прерван", 408)
 				return
 			}
+			if debug {
+				archive = &turn
+			}
 			p.Lines = append(p.Lines, sandboxLine{ID: botID(), Role: "bot", Text: turn.Reply, At: turn.ReferenceAt.Format(sandboxTime), Turn: &turn})
 		}
 		data, err := json.Marshal(p.Lines)
@@ -198,8 +238,14 @@ func showSandbox(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 		}
 		// Clearing also rotates the revision, so an outstanding run can never
 		// recreate the old conversation, including across tabs and app restarts.
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			panelError(w, "Не удалось начать сохранение тестового диалога", 503)
+			return
+		}
+		defer tx.Rollback()
 		var revision string
-		err = db.QueryRowContext(ctx, `INSERT INTO sandbox_dialogs(tenant_id,login,revision,lines)
+		err = tx.QueryRowContext(ctx, `INSERT INTO sandbox_dialogs(tenant_id,login,revision,lines)
    VALUES($1,$2,$3,$4) ON CONFLICT(tenant_id,login) DO UPDATE SET
    revision=excluded.revision,lines=excluded.lines WHERE sandbox_dialogs.revision=$5 RETURNING revision`,
 			current.ID, user.Login, botID(), data, p.Revision).Scan(&revision)
@@ -211,6 +257,73 @@ func showSandbox(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			panelError(w, "Не удалось сохранить тестовый диалог", 503)
 			return
 		}
+		if err = p.syncDebug(ctx, tx, current.ID, user.Login, archive); err != nil {
+			panelError(w, "Не удалось сохранить Debug тестового диалога", 503, err)
+			return
+		}
+		if err = tx.Commit(); err != nil {
+			panelError(w, "Не удалось завершить сохранение тестового диалога", 503)
+			return
+		}
+		if archive != nil && p.judge != nil {
+			p.judge.sandbox = true
+			p.judge.run(*archive, true)
+		}
 		http.Redirect(w, r, "/sandbox", http.StatusSeeOther)
 	}
+}
+
+// Store sandbox checks inside the expiring trace, outside production quality
+// statistics. A late check cannot recreate a deleted trace.
+const sandboxJudgeSQL = `UPDATE bot_debug_traces SET turn=jsonb_set(turn,'{SandboxChecks}',
+ COALESCE(turn->'SandboxChecks','[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+ 'ordinal',$3::int,'stage',$4::text,'verdict',$5::text,'detail',$6::text,'requests',$8::text[],
+ 'usage',jsonb_build_object('InputTokens',$9::bigint,'OutputTokens',$10::bigint,'Cost',$11::numeric,
+ 'DurationMS',$12::bigint,'Incomplete',$13::boolean))))
+ WHERE tenant_id=$1 AND trace_id=$2 AND source='test_panel' AND conversation_id='sandbox'
+ AND expires_at>now() AND $7::timestamptz>now()`
+
+func (p *sandboxPage) markDebug(ctx context.Context, db *sql.DB, tenantID int64, login string) error {
+	byTrace := map[string]int{}
+	for i, l := range p.Lines {
+		if l.Turn != nil {
+			byTrace[l.Turn.TraceID] = i
+		}
+	}
+	if len(byTrace) == 0 {
+		return nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT trace_id FROM bot_debug_traces JOIN tenant_debug_settings USING(tenant_id)
+ WHERE tenant_id=$1 AND login=$2 AND enabled AND source='test_panel' AND conversation_id='sandbox' AND expires_at>now()`, tenantID, login)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var trace string
+		if err := rows.Scan(&trace); err != nil {
+			return err
+		}
+		if i, ok := byTrace[trace]; ok {
+			p.Lines[i].Debug = true
+		}
+	}
+	return rows.Err()
+}
+
+func (p *sandboxPage) syncDebug(ctx context.Context, tx *sql.Tx, tenantID int64, login string, turn *botTurn) error {
+	keep := []string{}
+	for _, line := range p.Lines {
+		if line.Turn != nil {
+			keep = append(keep, line.Turn.TraceID)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM bot_debug_traces WHERE tenant_id=$1 AND login=$2 AND source='test_panel'
+ AND conversation_id='sandbox' AND NOT (trace_id=ANY($3::text[]))`, tenantID, login, keep); err != nil {
+		return err
+	}
+	if turn == nil {
+		return nil
+	}
+	return insertBotDebugTrace(ctx, tx, tenantID, "test_panel", login, "sandbox", 0, *turn)
 }

@@ -515,13 +515,15 @@ async function loadJudge(box, addJudgeStep) {
   line("Проверка ещё не завершена или прервана. Обновите страницу.");
 }
 
-for (const button of document.querySelectorAll("[data-quality-trace]")) {
+for (const button of document.querySelectorAll("[data-quality-trace], [data-sandbox-trace]")) {
   button.addEventListener("click", async () => {
     button.disabled = true;
-    const cell = button.closest("td");
+    const cell = button.closest("td, article");
     cell.querySelector("[role=status]")?.remove();
     try {
-      const response = await fetch("/quality?trace=" + encodeURIComponent(button.dataset.qualityTrace), {cache: "no-store"});
+      const sandbox = button.dataset.sandboxTrace;
+      const path = sandbox ? "/sandbox?trace=" : "/quality?trace=";
+      const response = await fetch(path + encodeURIComponent(sandbox || button.dataset.qualityTrace), {cache: "no-store"});
       if (!response.ok || response.redirected) throw new Error();
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
       const dialog = document.importNode(page.querySelector("#preview-debug"), true);
