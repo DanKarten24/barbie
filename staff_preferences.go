@@ -18,21 +18,7 @@ func serviceStaff(all []BookingMaster, service BookingService, level string) []B
 	if level == "" || !*p.UseServiceLevel {
 		return staff
 	}
-	mapped := false
-	for _, rule := range activeSpecBundle.baseServices.Rules {
-		if len(rule.ByGender) > 0 {
-			continue
-		}
-		for code, name := range rule.ByLevel {
-			if serviceKey(name) == serviceKey(service.Name) {
-				if code != level || mapped {
-					return staff
-				}
-				mapped = true
-			}
-		}
-	}
-	if mapped {
+	if _, actual, ok := serviceTier(service); ok && actual == level {
 		for _, m := range all {
 			if !slices.Contains(m.ServiceIDs, service.ID) {
 				continue
@@ -56,10 +42,7 @@ func serviceTier(service BookingService) (baseServiceRule, string, bool) {
 		if len(rule.ByGender) > 0 || len(rule.ByLevel) == 0 {
 			continue
 		}
-		for level, name := range rule.ByLevel {
-			if serviceKey(name) != serviceKey(service.Name) {
-				continue
-			}
+		if level := rule.levelFor(service.Name); level != "" {
 			if tier != "" {
 				return baseServiceRule{}, "", false
 			}
@@ -87,9 +70,10 @@ func savedTierChange(in botModelInput) (botDecision, bool) {
 		if known && activeSpecBundle.baseServices.Rules[i].ID != rule.ID {
 			break
 		}
+		target := rule.target(s.MasterLevel, in.Services)
 		var id int64
 		for _, option := range in.Services {
-			if target := rule.ByLevel[s.MasterLevel]; target != "" && serviceKey(option.Name) == serviceKey(target) {
+			if target != "" && serviceKey(option.Name) == serviceKey(target) {
 				if id != 0 || option.ID <= 0 {
 					return botDecision{ServiceAmbiguous: true}, true
 				}
@@ -119,7 +103,7 @@ func tierService(c botFlexibleBranch, from, to string) BookingService {
 	if actual == "" || actual == to {
 		return c.Service
 	}
-	target := rule.ByLevel[to]
+	target := rule.target(to, c.Catalog)
 	if target == "" {
 		return BookingService{}
 	}

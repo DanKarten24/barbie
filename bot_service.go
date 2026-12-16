@@ -18,6 +18,7 @@ type baseServiceRule struct {
 	CatalogName string            `yaml:"catalog_name"`
 	RankedNames []string          `yaml:"ranked_names"`
 	ByLevel     map[string]string `yaml:"by_level"`
+	LevelVariants map[string]string `yaml:"level_variants"`
 	ByGender    map[string]string `yaml:"by_gender"`
 	Question    string            `yaml:"question"`
 }
@@ -96,10 +97,18 @@ func (p *baseServicePolicy) compile(source string, levels map[string]string) err
 				seen[key] = true
 			}
 		}
+		titles := make(map[string]bool)
 		for level, name := range r.ByLevel {
-			if levels[level] == "" || serviceKey(name) == "" {
+			if levels[level] == "" || serviceKey(name) == "" || titles[serviceKey(name)] {
 				return fmt.Errorf("%s: invalid level mapping for %s", servicePolicyPath, r.ID)
 			}
+			titles[serviceKey(name)] = true
+		}
+		for level, name := range r.LevelVariants {
+			if r.ByLevel[level] == "" || serviceKey(name) == "" || titles[serviceKey(name)] {
+				return fmt.Errorf("%s: invalid level_variants.%s for %s", servicePolicyPath, level, r.ID)
+			}
+			titles[serviceKey(name)] = true
 		}
 		for _, phrase := range r.Phrases {
 			key := serviceKey(phrase)
@@ -140,10 +149,8 @@ func (r baseServiceRule) offered(menu []BookingService, wording string) bool {
 			slices.ContainsFunc(r.RankedNames, func(title string) bool { return serviceKey(title) == name }) {
 			return true
 		}
-		for _, variant := range r.ByLevel {
-			if name == serviceKey(variant) {
-				return true
-			}
+		if r.levelFor(name) != "" {
+			return true
 		}
 	}
 	return false
@@ -165,11 +172,27 @@ func (p baseServicePolicy) availabilityRule(ctx context.Context, state botState)
 	return p.Rules[i], true
 }
 
-func (r baseServiceRule) target(level string) string {
+func (r baseServiceRule) levelFor(name string) string {
+	key := serviceKey(name)
+	for level, primary := range r.ByLevel {
+		if key != "" && (key == serviceKey(primary) || key == serviceKey(r.LevelVariants[level])) {
+			return level
+		}
+	}
+	return ""
+}
+
+func (r baseServiceRule) target(level string, menu []BookingService) string {
 	if level == "" {
 		return r.CatalogName
 	}
-	return r.ByLevel[level]
+	primary := r.ByLevel[level]
+	if variant := r.LevelVariants[level]; variant != "" && !slices.ContainsFunc(menu, func(s BookingService) bool {
+		return serviceKey(s.Name) == serviceKey(primary)
+	}) {
+		return variant
+	}
+	return primary
 }
 
 // Leave an exact catalog title to the normal service matcher when it
@@ -203,7 +226,7 @@ func (p baseServicePolicy) resolve(in botModelInput) (baseServiceRule, int64, bo
 	if len(rule.ByGender) > 0 {
 		return rule, 0, true
 	}
-	name := rule.target(in.State.MasterLevel)
+	name := rule.target(in.State.MasterLevel, in.Services)
 	var id int64
 	for _, s := range in.Services {
 		if name == "" || serviceKey(s.Name) != serviceKey(name) {
@@ -229,6 +252,9 @@ func (r baseServiceRule) fallbackIDs(in botModelInput) []int64 {
 		variants[serviceKey(name)] = false
 	}
 	for _, name := range r.ByLevel {
+		variants[serviceKey(name)] = false
+	}
+	for _, name := range r.LevelVariants {
 		variants[serviceKey(name)] = false
 	}
 	var ids []int64
@@ -314,13 +340,11 @@ func (p baseServicePolicy) forMaster(ctx context.Context, catalog BookingCatalog
 		if serviceKey(s.Name) == serviceKey(rule.CatalogName) {
 			return in, nil // Duplicate base names still require clarification.
 		}
-		for key, name := range rule.ByLevel {
-			if serviceKey(s.Name) == serviceKey(name) {
-				if level != "" {
-					return in, nil
-				}
-				level = key
+		if key := rule.levelFor(s.Name); key != "" {
+			if level != "" {
+				return in, nil
 			}
+			level = key
 		}
 	}
 	in.State.MasterLevel = level

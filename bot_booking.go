@@ -813,7 +813,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				event.Why = "Сопоставить базовую услугу и доступные варианты с каталогом филиала"
 				if detailed {
 					traceLog.data(map[string]any{"Филиал": in.State.Branch.Name, "Запрос": in.State.RequestedService,
-						"Уровень": serviceInput.State.MasterLevel, "Искомое название": rule.target(serviceInput.State.MasterLevel)},
+						"Уровень": serviceInput.State.MasterLevel, "Искомое название": rule.target(serviceInput.State.MasterLevel, serviceInput.Services)},
 						map[string]any{"ServiceID": id, "Нужно уточнение": selection.ServiceAmbiguous})
 				}
 				return selection, nil

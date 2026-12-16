@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"time"
 )
@@ -28,7 +27,7 @@ func (p staffPreference) service(wording string) string {
 		rule := policy.Rules[policy.lookup[serviceKey(phrase)]]
 		for _, service := range p.services {
 			name := serviceKey(service.Name)
-			if name == "" || name != serviceKey(rule.CatalogName) && !slices.ContainsFunc(slices.Collect(maps.Values(rule.ByLevel)), func(s string) bool { return serviceKey(s) == name }) {
+			if name == "" || name != serviceKey(rule.CatalogName) && rule.levelFor(name) == "" {
 				continue
 			}
 			if result != "" && result != phrase {

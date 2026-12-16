@@ -260,6 +260,12 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 		seen[change.Field] = true
 		source := line.ID
 		value = normalizeMemoryValue(change.Field, value)
+		if change.Field == "Level" {
+			value = activeSpecBundle.bookingContext.TierNames[value]
+			if value == "" {
+				return nil, memoryFailure{fmt.Sprintf("set[%d] · неизвестная категория (unknown_master_level)", i), errStructuredModelReply}
+			}
+		}
 		if change.Field == "GenderHint" {
 			if input.ClientName == "" || (value != "женский" && value != "мужской") || strings.HasPrefix(next["GenderHint"].Source, "haircut:") {
 				continue

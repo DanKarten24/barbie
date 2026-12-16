@@ -34,6 +34,11 @@ bot_language:
   master_titles: [топ, мастер, эксперт]
   level_aliases:
     мастер: standard
+    обычный: standard
+    обычного: standard
+    обычного мастера: standard
+    простой мастер: standard
+    просто мастер: standard
     обычный мастер: standard
     стандарт: standard
     standard: standard
@@ -41,9 +46,14 @@ bot_language:
     топ-мастер: top
     топ мастер: top
     top: top
-    эксперт: expert
-    мастер-эксперт: expert
-    expert: expert
+    топ–мастер: top
+    топ‑мастер: top
+    эксперт: standard
+    мастер-эксперт: standard
+    мастер–эксперт: standard
+    мастер‑эксперт: standard
+    мастер эксперт: standard
+    expert: standard
   haircut_root: стрижк
   correction_prefix: 'нет,'
   gender_words: {мужск: мужской, женск: женский}
@@ -115,15 +125,15 @@ bot_booking_context:
   # Только полный отказ от новой записи. Не сокращать до "нет" или "не смогу".
   explicit_decline: '(?i)(?:(?:извините|спасибо|к сожалению|планы поменялись|поменялись планы|планы изменились|изменились планы)[\s,!.—-]+)*(?:не (?:смогу|буду|хочу) записываться|не смогу записаться|записываться (?:пока )?не буду|пока не буду записываться|передумал[аи]? записываться|не записывайте меня)(?: к вам)?(?:[\s,!.—-]+(?:спасибо|благодарю)(?: за (?:ответ|помощь))?)?[\s,!.()❤🤍😊🙏️]*'
   use_service_level_binding: true
-  alternative_level_order: [standard, top, expert]
-  level_labels: {standard: мастер, top: топ-мастер, expert: мастер-эксперт}
-  level_genitive: {standard: обычного мастера, top: топ-мастера, expert: мастера-эксперта}
+  alternative_level_order: [standard, top]
+  level_labels: {standard: мастер-эксперт, top: топ-мастер}
+  level_genitive: {standard: мастера-эксперта, top: топ-мастера}
   master_levels:
-    standard: '(?i)^мастер(?:$|[ ,:/-])'
-    top: '(?i)^топ[ -]?мастер(?:$|[ ,:/-])'
-    expert: '(?i)^эксперт(?:$|[ ,:/-])'
+    standard: '(?i)^(?:мастер(?:[ ‑–—-]+эксперт)?|эксперт)(?:$|[ ,:/-])'
+    top: '(?i)^топ[ ‑–—-]*мастер(?:$|[ ,:/-])'
 bot_prompts:
   staff_strength: |-
+    There are exactly two qualifications. "мастер-эксперт", "эксперт", "обычный", "просто мастер" and "мастер" in a level choice all mean standard. "топ" and "топ-мастер" mean top. In memory use only "мастер-эксперт" or "топ-мастер" for Level. For MasterLevel use the corresponding code standard or top. A generic question about who the staff are does not select a qualification.
     After an unsuccessful search at one level, "давайте обычного тогда" replaces that level with standard as a preference. Keep the service, branch and requested day. Do not retain the old staff name or treat the old tier-specific catalog item as the requested service. "Только обычного" is binding. Never describe a different level as standard.
     LevelRequired is true only for a binding qualification constraint ("только обычный мастер", "топов не рассматриваю"). A price comparison, "просто мастер, не топ и не начинающий" or "желательно к мастеру" means standard with LevelRequired=false. A qualification never supplies a person's name. MasterPreferred is true only for explicitly optional names ("желательно к Анне", "лучше к Анне, можно к другим"). A plain name or "только к Анне" is binding. Judge each independently. Preserve these flags with their values across follow-ups unless the client changes them. "Только стрижку" restricts the service alone. A preference never relaxes a date, an exclusion, an after bound or an explicit price cap.
   booking_branch_focus: |-
