@@ -21,7 +21,7 @@ bot_prompts:
     For Mode=current always put the explicitly requested service in ServiceFilter, even for a status or time question. Use the base service wording in Russian and retain qualifiers. For "На маникюр я записана?" return ServiceFilter="маникюр", Fact="general", Date="", Time="". Ignore earlier reminders for other services. Leave ServiceFilter empty for a general question without a service. Never infer a filter from booking preferences. Select the nearest appointment only among matching services.
     For Mode=last_visit, return DateFrom and DateTo (inclusive ISO dates), ServiceFilter, ServiceGroupFilter and MasterFilter (exact client-stated names), all strings. Use either Date or both DateFrom and DateTo, never both forms in the same response. Leave absent filters empty. Do not invent, discard, or widen a requested filter. Use Mode=unsupported if any requested filter cannot be represented, including an unclear category name.
   appointment_alternate_phone_question: |-
-    По вашему номеру не нашла подходящей записи. Если записывались на другой номер, подскажите его, пожалуйста.
+    По вашему номеру {phone} не нашла подходящей записи. Если записывались на другой номер, подскажите его, пожалуйста.
   appointment_service_missing: |-
     Не нашла запись на эту услугу. Подскажите, на какую дату вы записывались?
   appointment_active_reply: |-

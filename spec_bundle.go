@@ -595,6 +595,7 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		"fix_repeat": {"{field}"},
 		"fix_parent": {"{field}"},
 		"fix_missing": {"{fields}"},
+		"appointment_alternate_phone_question": {"{phone}"},
 		"change_service_reply": {"{day}", "{time}"},
 		"change_service_summary": {"{details}", "{change}"},
 		"cancel_summary": {"{branch}", "{time}"},

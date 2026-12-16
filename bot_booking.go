@@ -1070,7 +1070,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 		if len(items) == 0 && automatic {
 			askPhone()
-			turn.Reply = botPrompt("appointment_alternate_phone_question")
+			turn.Reply = renderBotPrompt("appointment_alternate_phone_question", "{phone}", "+"+strings.TrimPrefix(phone, "+"))
 			return turn
 		}
 		if mode == "last_visit" {
