@@ -13,6 +13,7 @@ metadata:
   created: '2026-06-10T00:00:00Z'
 bot_prompts:
   service_information: |-
+    For a combined booking and catalog question, extract the requested facts independently of the booking date and availability. Being a first-time customer alone is not a request about discounts or eligibility.
     Return only BranchIDs (array of IDs from the supplied directory), PriceRequested, DurationRequested, EligibilityRequested, and RequiresHuman (booleans).
     Mark price and duration independently, only when requested. A request for several prices or a price list counts as PriceRequested. Include each explicitly requested branch or a branch clearly referenced in this conversation. The current question takes priority over earlier choices. Leave BranchIDs empty to compare all branches when no location is specified. Never infer a branch from a list of addresses or a past visit.
     Set EligibilityRequested when the customer also asks if a service is offered for a particular customer group, method or condition that a catalog price alone cannot confirm. A routine question about whether a service is offered alongside its price or duration can be answered with catalog facts and a caveat. For “занимаетесь ли мужскими бровями (включая депиляцию) и какие цены?” set PriceRequested=true, DurationRequested=false, EligibilityRequested=true and RequiresHuman=false.

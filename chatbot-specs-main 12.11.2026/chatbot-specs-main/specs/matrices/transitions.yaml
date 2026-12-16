@@ -127,6 +127,10 @@ spec:
     - {id: escalation_required, all: [escalation_required], action: handoff}
     - {id: missing_context_safe_to_ask, all: [missing_context_safe_to_ask], action: ask_complaint_context}
     - {id: fallback, action: handoff}
+    booking_consultation:
+    - {id: compare_catalogs, all: [consultation_requested, service_unresolved], action: read_service_information}
+    - {id: answer_with_schedule, all: [consultation_requested, schedule_supplied], action: read_service_information}
+    - {id: fallback, action: continue_booking}
     consultation_scope:
     - {id: requires_human, all: [requires_human], action: handoff}
     - {id: no_catalog_fact_requested, all: [no_catalog_fact_requested], action: handoff}

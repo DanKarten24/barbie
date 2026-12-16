@@ -116,6 +116,13 @@ var decisionCapabilities = map[string]decisionCapability{
 		fallback: "handoff",
 		preempt:  map[string]string{"escalation_required": "handoff"},
 	},
+	"booking_consultation": {
+		facts: []string{"consultation_requested", "service_unresolved", "schedule_supplied"},
+		requiredByAction: map[string][]string{
+			"read_service_information": {"consultation_requested"},
+		},
+		fallback: "continue_booking",
+	},
 	"consultation_scope": {
 		facts:            []string{"requires_human", "no_catalog_fact_requested"},
 		requiredByAction: map[string][]string{"handoff": {}},

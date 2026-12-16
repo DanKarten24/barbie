@@ -1,6 +1,6 @@
 # Справочник решений Barbie
 
-Точек в реестре Go — 44. Файл формируется автоматически. [Как обновить справочник](VALIDATION.md#обновление-справочника).
+Точек в реестре Go — 45. Файл формируется автоматически. [Как обновить справочник](VALIDATION.md#обновление-справочника).
 
 Найдите точку по имени из [матрицы](specs/matrices/transitions.yaml) или события `orchestrator-route`. [Правила редактирования](RUNTIME_GUIDE.md) · [Примеры](EXAMPLES.md).
 
@@ -21,6 +21,7 @@
 - [before_search](#before_search)
 - [booking_advisory](#booking_advisory)
 - [booking_branch_default](#booking_branch_default)
+- [booking_consultation](#booking_consultation)
 - [booking_path](#booking_path)
 - [branch_information](#branch_information)
 - [branch_question](#branch_question)
@@ -280,6 +281,16 @@
 | `use_history_choice` | `history_choice` | — |
 
 Последний исход — `leave_branch_unresolved`.
+
+## booking_consultation
+
+Доступные факты — `consultation_requested`, `service_unresolved`, `schedule_supplied`.
+
+| Условное действие | Обязательны все | Нужен хотя бы один |
+|---|---|---|
+| `read_service_information` | `consultation_requested` | — |
+
+Последний исход — `continue_booking`.
 
 ## booking_path
 
