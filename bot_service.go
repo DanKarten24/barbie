@@ -102,11 +102,28 @@ func (r baseServiceRule) target(level string) string {
 	return r.ByLevel[level]
 }
 
+// Leave an exact catalog title to the normal service matcher when it
+// differs from the default. Check before filtering by named master too.
+func (p baseServicePolicy) baseRuleIndex(in botModelInput) (int, bool) {
+	key := serviceKey(in.State.RequestedService)
+	i, ok := p.lookup[key]
+	if !ok || in.State.Service.ID != 0 {
+		return 0, false
+	}
+	rule := p.Rules[i]
+	if key != serviceKey(rule.CatalogName) && slices.ContainsFunc(in.Services, func(s BookingService) bool {
+		return serviceKey(s.Name) == key
+	}) {
+		return 0, false
+	}
+	return i, true
+}
+
 // Match only complete, explicit aliases. Never select by substring, price,
 // catalog order or a provider ID from another branch.
 func (p baseServicePolicy) resolve(in botModelInput) (baseServiceRule, int64, bool) {
-	i, ok := p.lookup[serviceKey(in.State.RequestedService)]
-	if !ok || in.State.Service.ID != 0 {
+	i, ok := p.baseRuleIndex(in)
+	if !ok {
 		return baseServiceRule{}, 0, false
 	}
 	rule := p.Rules[i]
@@ -175,8 +192,8 @@ func (p baseServicePolicy) recipientService(ctx context.Context, i int, state bo
 // Only use a different tier when the named master offers exactly one
 // matching variant. Keep the client's explicit level intact.
 func (p baseServicePolicy) forMaster(ctx context.Context, catalog BookingCatalog, in botModelInput) (botModelInput, error) {
-	i, ok := p.lookup[serviceKey(in.State.RequestedService)]
-	if !ok || in.State.Service.ID != 0 {
+	i, ok := p.baseRuleIndex(in)
+	if !ok {
 		return in, nil
 	}
 	phrase := p.recipientService(ctx, i, in.State)

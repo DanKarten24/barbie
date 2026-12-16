@@ -16,6 +16,64 @@ runtime_contract:
     # Все записи за полные дни. Доля среди допустимых вариантов, при равенстве уточняем.
     popularity: {enabled: true, days: 90, hour_msk: 3, minimum: 10, min_percent: 50}
     rules:
+    - id: manicure
+      phrases: [маникюр, маникюра, обычный маникюр, простой маникюр, классический маникюр, маникюр без покрытия]
+      catalog_name: "Маникюр без покрытия"
+      by_level:
+        standard: "Маникюр без покрытия"
+        top: "Маникюр без покрытия — Топ-мастер"
+      question: Какой вариант маникюра вам подойдёт?
+    - id: gel_manicure
+      phrases: [маникюр с покрытием, маникюр с гель-лаком, маникюр гель-лак, маникюр + гель-лак]
+      catalog_name: "Маникюр + гель-лак"
+      by_level:
+        standard: "Маникюр + гель-лак"
+        top: "Маникюр + гель-лак — Топ-мастер"
+      question: Какое покрытие для маникюра вам подходит?
+    - id: gel_strength
+      phrases: [маникюр с укреплением, маникюр с укреплением гелем]
+      catalog_name: "Маникюр + укрепление гелем"
+      by_level:
+        standard: "Маникюр + укрепление гелем"
+        top: "Маникюр + укрепление гелем — Топ-мастер"
+      question: Какое укрепление для маникюра вам подходит?
+    - id: pedicure
+      phrases: [педикюр, педикюра, обычный педикюр, педикюр без покрытия, смарт-педикюр, smart-педикюр]
+      catalog_name: "SMART-педикюр всей стопы без покрытия"
+      by_level:
+        standard: "SMART-педикюр всей стопы без покрытия"
+        top: "SMART-педикюр всей стопы без покрытия — Топ-мастер"
+      question: Нужна обработка всей стопы или только пальчиков?
+    - id: express_pedicure
+      phrases: [экспресс-педикюр, экспресс педикюр, экспресс-педикюр без покрытия]
+      catalog_name: "Экспресс-педикюр - обработка пальчиков без покрытия"
+      by_level:
+        standard: "Экспресс-педикюр - обработка пальчиков без покрытия"
+        top: "Экспресс-педикюр - обработка пальчиков без покрытия — Топ-мастер"
+      question: Вам подходит обработка только пальчиков?
+    - id: brow_shape
+      phrases: [коррекция бровей, коррекцию бровей, коррекция формы бровей]
+      catalog_name: "Коррекция формы: пинцет, воск"
+      question: Какая коррекция бровей вам подходит?
+    - id: brow_lamination
+      phrases: [ламинирование бровей, ламинирование бровей без окрашивания]
+      catalog_name: "Ламинирование бровей"
+      question: Какой вариант ламинирования бровей вам подходит?
+    - id: lash_extensions
+      phrases: [наращивание ресниц, классическое наращивание ресниц, наращивание ресниц классика, наращивание ресниц 1d]
+      catalog_name: "Классическое наращивание ресниц 1D"
+      by_level:
+        standard: "Классическое наращивание ресниц 1D"
+        top: "Классическое наращивание ресниц 1D — Топ-мастер"
+      question: Какой объём наращивания ресниц вам подходит?
+    - id: trim
+      phrases: [подравнивание кончиков, подровнять кончики, подравнивание волос прямым срезом]
+      catalog_name: "Подравнивание волос прямым срезом"
+      by_level:
+        standard: "Подравнивание волос прямым срезом"
+        top: "Подравнивание волос прямым срезом — Топ-мастер"
+        expert: "Подравнивание волос прямым срезом — Мастер-эксперт"
+      question: Вам подходит подравнивание прямым срезом?
     - id: lash_corners
       phrases: [наращивание уголков ресниц, наращивание ресниц уголков, "наращивание ресниц, уголков", наращивание уголков, наращивание ресниц в уголках]
       canonical: наращивание уголков ресниц
@@ -182,6 +240,7 @@ runtime_contract:
   - SERVICE_LEVEL_CONFLICT
 prompt_behavior:
   rules: &stage_rules
+  - For booking, preserve explicit components and exclusions across turns. Prefer the exact standalone procedure without extras. Return CandidateIDs for popularity only for equivalent alternatives. If the choice depends on missing length, age, body area, technique or distinct procedures, return ServiceID zero and no candidates. Never apply booking defaults to a consultation.
   - If ambiguous return ServiceID zero. Include CandidateIDs only if required by the response schema. For a rejection without a specific replacement leave the list empty. Never write a question or commentary.
 bot_prompt_bindings:
   stages: [service]
