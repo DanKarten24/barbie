@@ -561,8 +561,10 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		keys []string
 	}{
 		{routerSpecPath, []string{botRouterInstruction,
+			"salon_clock", "visit_branch", "service_fragments", "booking_calendar", "booking_availability",
 			"untrusted_context", "price_only", "prior_preferences", "structured_normalization", "calendar_relations", "ordinals", "history_filters", "context_precedence", botBranchInstruction, botServiceInstruction, botTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
 		{"specs/core/orchestrator.yaml", []string{"clarify",
+			"quality_step", "quality_final",
 			"quality_check", "example_prefix", "alternative_example", "output_contract", "array_type", "date_type", "time_type", "month_type", "fix_preamble", "fix_object", "fix_syntax", "fix_duplicate", "fix_trailing", "fix_extra", "fix_incomplete", "fix_type", "fix_format", "fix_repeat", "fix_parent", "fix_missing", "example_intent", "example_text", "example_severity", "example_mode", "example_fact"}},
 		{uxSpecPath, []string{"ux",
 			"master_unavailable_instruction", "response_order", "missing_branch_name", "missing_master_name", "unknown_price", "eligibility_note", "replacement_slots_found", "change_service_reply", "change_service_summary", "cancel_summary", "reschedule_summary", "current_master", "unknown_past_master", "same_master", "different_master", "past_master", "handoff_summary", "price_exact", "price_range", "duration_minutes", "service_details", "branch_details", "slot_line", "slot_master", "day_label", "visit_time", "last_time_pair", "clarify_visit_services", "ask_branch_addresses", "ask_previous_branch", "booking_confirmation", "close_booking_search"}},
@@ -571,7 +573,7 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		{branchInformationSpecPath, []string{botBranchInformationInstruction}},
 		{consultationSpecPath, []string{botServiceInformationInstruction}},
 		{complaintSpecPath, []string{botComplaintInstruction, "complaint_context_question"}},
-		{appointmentSpecPath, []string{botAppointmentInstruction, "appointment_phone_question", "appointment_choice_question", "appointment_alternate_phone_question", "appointment_active_reply", "appointment_service_missing", "appointment_match", "appointment_list", "appointment_row", "appointment_matching_row", "appointment_difference", "appointment_time_difference", "appointment_check_phone", "appointment_mask"}},
+		{appointmentSpecPath, []string{botAppointmentInstruction, "appointment_dates", "appointment_phone_question", "appointment_choice_question", "appointment_alternate_phone_question", "appointment_active_reply", "appointment_service_missing", "appointment_match", "appointment_list", "appointment_row", "appointment_matching_row", "appointment_difference", "appointment_time_difference", "appointment_check_phone", "appointment_mask"}},
 		{cancelSpecPath, []string{"prepare_cancel", "ask_cancel_choice", "cancel_reply"}},
 		{promoSpecPath, []string{botPromoInstruction, "welcome_explanation"}},
 		{rescheduleSpecPath, []string{"prepare_reschedule"}},
@@ -587,6 +589,30 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 				return nil, errors.New("missing bot_prompts." + key + " in " + source.path)
 			}
 			prompts[key] = document.Prompts[key]
+		}
+	}
+	for key, rules := range map[string][]string{
+		"conversation_memory":  {"visit_branch", "service_fragments"},
+		"memory_usage":         {"visit_branch"},
+		"prior_preferences":    {"visit_branch"},
+		botBranchInstruction:  {"salon_clock", "booking_calendar", "booking_availability", "service_fragments"},
+		botTimingInstruction:  {"salon_clock", "booking_calendar", "booking_availability"},
+		botServiceInstruction: {"service_fragments"},
+		botAppointmentInstruction: {"salon_clock"},
+		"prepare_cancel": {"salon_clock", "appointment_dates"},
+		"prepare_reschedule": {"salon_clock", "appointment_dates"},
+	} {
+		for _, rule := range rules {
+			ref := "{rule:" + rule + "}"
+			if strings.Count(prompts[key], ref) != 1 || strings.Contains(prompts[rule], "{rule:") {
+				return nil, errors.New("expected one direct " + ref + " in bot_prompts." + key)
+			}
+			prompts[key] = strings.Replace(prompts[key], ref, prompts[rule], 1)
+		}
+	}
+	for key, prompt := range prompts {
+		if strings.Contains(prompt, "{rule:") {
+			return nil, errors.New("unresolved rule in bot_prompts." + key)
 		}
 	}
 	for key, required := range map[string][]string{

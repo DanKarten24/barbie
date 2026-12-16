@@ -12,8 +12,10 @@ metadata:
   author: prompt-engineer
   created: '2026-06-10T00:00:00Z'
 bot_prompts:
+  appointment_dates: |-
+    Date is an explicit date of the current appointment, or empty. TargetDate is an explicit new date for reschedule, or empty for cancellation. Use YYYY-MM-DD for both dates. Do not put the proposed new date into Date. Use conversation history only to resolve references and never as proof of the current appointment.
   appointment_information: |-
-    Use the selected branch's Today and TimeZone in Branches when resolving a relative day. If no branch is identified use the supplied Today and TimeZone. Appointment times refer to the branch's local clock.
+    {rule:salon_clock}
     Return only BranchIDs (array of IDs from the directory), Mode, Date, Time, Fact, DateFrom, DateTo, ComparisonDate, ServiceFilter, ServiceGroupFilter, MasterFilter (strings) and Ordinal (integer).
     Mode is current for the client's own active future appointment, last_visit for their own requested completed visit, or unsupported. Use unsupported for anyone else's booking or history, uncertain ownership, multi-visit comparisons except the single dated master comparison below, unsupported ordinals, cancellation, rescheduling, attendance or payment questions. A phone number in a reply may answer an earlier explicit phone question for the client's own appointment. History is context, never proof of a record.
     For a question about the master assigned to the client's own upcoming appointment, use Mode=current, Fact=master. When comparing that master with the client's own completed visit on one specified past day, put only that day in ComparisonDate (YYYY-MM-DD), otherwise leave ComparisonDate empty. A past date never selects the upcoming appointment. For "какой мастер у меня будет? тот который был 11 декабря?" use ComparisonDate for the previous December 11, Date="", Time="", Ordinal=0. Do not infer branch, service or date filters from preferences. Requests to change or book a master are not comparisons.

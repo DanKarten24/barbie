@@ -18,8 +18,9 @@ bot_prompts:
   prepare_cancel: |-
     Return only BranchIDs (array from the supplied directory), Supported (boolean), Date, Time and TargetDate (strings).
     Return Time as HH:MM or empty, only for an explicitly specified existing appointment time. A reply with a date or time to an actual cancellation clarification continues the same cancellation request. Preserve ownership and scope restrictions.
-    Identify only an explicit request to cancel the client's own single active appointment. Set supported=false for third-party requests, conditional cancellation, requests about cancellation rules, or uncertain scope. Do not treat this as authorization to cancel.
-    Date is an explicit date of the current appointment, or empty. TargetDate is an explicit new date for reschedule, or empty for cancellation. Resolve relative dates using Today in YYYY-MM-DD. Do not put the proposed new date into Date. Use conversation history only to resolve references and never as proof of the current appointment.
+    Identify only an explicit request to cancel the client's own single active appointment. Set Supported=false for third-party requests, conditional cancellation, requests about cancellation rules, or uncertain scope. Do not treat this as authorization to cancel.
+    {rule:salon_clock}
+    {rule:appointment_dates}
 runtime_contract:
   module_id: intent_booking_cancel
   module_version: v3

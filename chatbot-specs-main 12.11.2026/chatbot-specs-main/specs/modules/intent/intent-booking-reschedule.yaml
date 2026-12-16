@@ -14,8 +14,9 @@ bot_prompts:
   prepare_reschedule: |-
     Return only BranchIDs (array from the supplied directory), Supported (boolean), Date, Time, ServiceChange and TargetDate (strings). Time is an explicit current appointment time HH:MM or empty, never a proposed time. Leave BranchIDs empty unless the client explicitly specifies the current branch. Never infer it from memory or past visits.
     For a request to change services on the client's own existing appointment without moving it, set Supported=true, TargetDate="", ServiceChange to a short Russian description of the requested changes including color and any uncertainty. Include relevant prior requests when answering clarifications. Example “поменять запись с френчем на запись с однотонным покрытием (темно коричневый)” means “заменить френч на тёмно-коричневое однотонное покрытие”. Never assume removal or strengthening. For other cases set ServiceChange="" and apply the following rule.
-    Identify only a simple request to move the client's own active appointment to a specified date without changing service, branch or master. Use supported=false for conditional cancellation, changes to other parameters, third-party requests, conflicting context, unclear source, or no explicit target date. Do not select or reserve any slot.
-    Date is an explicit date of the current appointment, or empty. TargetDate is an explicit new date for reschedule, or empty for cancellation. Resolve relative dates using Today in YYYY-MM-DD. Do not put the proposed new date into Date. Use conversation history only to resolve references and never as proof of the current appointment.
+    Identify only a simple request to move the client's own active appointment to a specified date without changing service, branch or master. Use Supported=false for conditional cancellation, changes to other parameters, third-party requests, conflicting context, unclear source, or no explicit target date. Do not select or reserve any slot.
+    {rule:salon_clock}
+    {rule:appointment_dates}
 runtime_contract:
   module_id: intent_booking_reschedule
   module_version: v5

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -42,6 +43,80 @@ func TestJudgeScope(t *testing.T) {
 		t.Fatal("unexpected checks")
 	}
 }
+func TestJudgeUsesSharedStageRules(t *testing.T) {
+	previous := activeSpecBundle
+	defer func() { activeSpecBundle = previous }()
+	sources := maps.Clone(previous.Sources)
+	setSpecTestValue(t, sources, routerSpecPath, "VISIT_TEST", "bot_prompts", "visit_branch")
+	setSpecTestValue(t, sources, routerSpecPath, "DATE_TEST", "bot_prompts", "booking_calendar")
+	setSpecTestValue(t, sources, routerSpecPath, "SERVICE_TEST", "bot_prompts", "service_fragments")
+	setSpecTestValue(t, sources, routerSpecPath, "CLOCK_TEST", "bot_prompts", "salon_clock")
+	setSpecTestValue(t, sources, routerSpecPath, "AVAIL_TEST", "bot_prompts", "booking_availability")
+	setSpecTestValue(t, sources, appointmentSpecPath, "APPT_TEST", "bot_prompts", "appointment_dates")
+	const path = "specs/core/orchestrator.yaml"
+	setSpecTestValue(t, sources, path, "STEP_TEST", "bot_prompts", "quality_step")
+	setSpecTestValue(t, sources, path, "FINAL_TEST", "bot_prompts", "quality_final")
+	bundle, err := compileSpecBundle(specBundle{Sources: sources})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeSpecBundle = bundle
+	for marker, keys := range map[string][]string{
+		"VISIT_TEST":   {"conversation_memory", "prior_preferences", "memory_usage"},
+		"DATE_TEST":    {"branch", "timing"},
+		"SERVICE_TEST": {"conversation_memory", "branch", "service"},
+		"CLOCK_TEST":   {"branch", "timing", botAppointmentInstruction, "prepare_cancel", "prepare_reschedule"},
+		"AVAIL_TEST":   {"branch", "timing"},
+		"APPT_TEST":    {"prepare_cancel", "prepare_reschedule"},
+	} {
+		for _, key := range keys {
+			if strings.Count(botPrompt(key), marker) != 1 {
+				t.Fatalf("%s missing or repeated in %s", marker, key)
+			}
+		}
+	}
+	_, j := startJudge(context.Background(), polzaModel{config: botModelConfig{Judge: "test", JudgeStages: ",extract,final,"}}, botState{})
+	j.capture("Память диалога", botPrompt("conversation_memory"), nil, true)
+	for range 2 {
+		j.capture("Нормализация", botPrompt("branch")+"\n"+botPrompt("memory_usage"), nil, true)
+	}
+	turn := botTurn{Reply: "test"}
+	j.finish(&turn)
+	step, final := j.jobs[0], j.jobs[2]
+	if strings.Count(step.Instruction, "VISIT_TEST") != 1 || !strings.HasSuffix(step.prompt(), "STEP_TEST") ||
+		!strings.HasSuffix(final.prompt(), "FINAL_TEST") || strings.Contains(step.prompt(), "FINAL_TEST") {
+		t.Fatal("wrong stage instructions")
+	}
+	data := j.input(turn, final).(map[string]any)
+	rules := data["Instructions"].([]string)
+	if len(rules) != 2 || rules[0] != botPrompt("conversation_memory") || rules[1] != step.Instruction {
+		t.Fatal("final check lost instructions or duplicated repeated calls")
+	}
+	for i, raw := range j.Decisions {
+		var d struct{ InstructionIndex *int }
+		if json.Unmarshal(raw, &d) != nil || d.InstructionIndex == nil || *d.InstructionIndex != min(i, 1) {
+			t.Fatal("incorrect decision reference", i)
+		}
+	}
+}
+
+func TestJudgeRejectsBrokenRuleSources(t *testing.T) {
+	for _, tc := range []struct{ path, key, value string }{
+		{routerSpecPath, "visit_branch", " "},
+		{routerSpecPath, "booking_calendar", "{rule:booking_calendar}"},
+		{routerSpecPath, "memory_usage", "{rule:unknown}"},
+		{routerSpecPath, "prior_preferences", "{rule:visit_branch} {rule:visit_branch}"},
+		{"specs/core/orchestrator.yaml", "quality_final", ""},
+		{"specs/core/orchestrator.yaml", "quality_step", " "},
+	} {
+		sources := maps.Clone(activeSpecBundle.Sources)
+		setSpecTestValue(t, sources, tc.path, tc.value, "bot_prompts", tc.key)
+		if _, err := loadBotPrompts(sources); err == nil || !strings.Contains(err.Error(), tc.key) {
+			t.Fatalf("%s: %v", tc.key, err)
+		}
+	}
+}
+
 func TestJudgeVerdict(t *testing.T) {
 	for _, v := range []judgeVerdict{{"fail", "reason", ""}, {"unknown", "reason", ""}, {"pass", "", ""}} {
 		if v.valid() {

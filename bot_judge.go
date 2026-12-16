@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -54,6 +55,7 @@ type judgeSession struct {
 	History          []memoryLine
 	HistoryTruncated bool
 	Decisions        []json.RawMessage
+	Instructions     []string
 	Catalog          map[int64][]BookingService
 	Prices           []string
 	Availability     []any
@@ -98,7 +100,12 @@ func (j *judgeSession) capture(component, instruction string, input, output any)
 			continue
 		}
 		out, _ := json.Marshal(output)
-		decision, _ := json.Marshal(map[string]any{"Stage": s.ID, "Output": json.RawMessage(out)})
+		index := slices.Index(j.Instructions, instruction)
+		if index < 0 {
+			index = len(j.Instructions)
+			j.Instructions = append(j.Instructions, instruction)
+		}
+		decision, _ := json.Marshal(map[string]any{"Stage": s.ID, "InstructionIndex": index, "Output": json.RawMessage(out)})
 		j.Decisions = append(j.Decisions, decision)
 		if s.Enabled {
 			in, _ := json.Marshal(input)
@@ -149,6 +156,7 @@ func (j *judgeSession) input(turn botTurn, job judgeCall) any {
 		data["Events"] = turn.Events
 		data["Intent"] = turn.Intent
 		data["Decisions"] = j.Decisions
+		data["Instructions"] = j.Instructions
 		data["Catalog"] = j.Catalog
 		data["Prices"] = j.Prices
 		data["Availability"] = j.Availability
@@ -157,6 +165,14 @@ func (j *judgeSession) input(turn botTurn, job judgeCall) any {
 		}
 	}
 	return data
+}
+
+func (job judgeCall) prompt() string {
+	key := "quality_step"
+	if job.Stage == "final" {
+		key = "quality_final"
+	}
+	return botPrompt("quality_check") + "\n" + botPrompt(key)
 }
 
 // No request-scoped trace or mutable conversation state is shared with the worker.
@@ -189,7 +205,7 @@ func (j *judgeSession) run(turn botTurn, debug bool) {
 			check = context.WithValue(check, botTraceContextKey{}, trace)
 			started := time.Now()
 			var v judgeVerdict
-			usage, err := m.complete(check, "Проверка качества", id, botPrompt("quality_check"), j.input(turn, job), &v)
+			usage, err := m.complete(check, "Проверка качества", id, job.prompt(), j.input(turn, job), &v)
 			stop()
 			detail := ""
 			if err != nil || !v.valid() {
