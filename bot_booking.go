@@ -764,6 +764,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	route := func(in botModelInput, instruction, component, stage string) (botDecision, error) {
 		if instruction == botServiceInstruction && stage == "service_parameters_checked" {
 			started := time.Now()
+			if selection, changed := savedTierChange(in); changed {
+				selection.Intent = state.Intent
+				addEvent("booking-extraction", "ok", "service_parameters_checked", started).Detail = servicePolicyPath + " · bot_base_services · by_level"
+				return selection, nil
+			}
 			serviceInput, err := activeSpecBundle.baseServices.forMaster(ctx, booking, in)
 			if err != nil {
 				addEvent("master-directory-read", "error", "masters_unavailable", started)
@@ -2259,6 +2264,12 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		ask("service", "ask_service")
 		return turn
 	}
+	if !recheckStaff && wrongServiceTier(state.Service, state.MasterLevel) {
+		resetOffer()
+		state.Master = BookingMaster{}
+		masterMissing()
+		return turn
+	}
 	if priceOnly && state.Service.ID != 0 {
 		turn.Reply = catalogPriceText(state.Service)
 		if state.Service.PriceMin != nil && state.Service.PriceMax != nil {
@@ -3536,6 +3547,9 @@ func (f botFlexibleInput) resolveBranch(branch BookingBranch) (botFlexibleBranch
 	}
 	candidate.Service = services[index]
 	candidate.Catalog = services
+	if wrongServiceTier(candidate.Service, in.State.MasterLevel) {
+		return candidate, true, true
+	}
 	if serviceID != in.State.Service.ID {
 		in.State.Master = BookingMaster{}
 	}

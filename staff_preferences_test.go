@@ -89,6 +89,61 @@ func TestStaffPreference(t *testing.T) {
 	}
 }
 
+func TestChangeSavedHaircutLevel(t *testing.T) {
+	now := time.Date(2026, 12, 16, 8, 0, 0, 0, time.UTC)
+	const day = "2026-12-17"
+	prev := botState{
+		Intent: "intent_booking_create", Step: "branch", RequestedService: "женская стрижка",
+		BranchChoices: []int64{2}, FlexibleBooking: []botBranchBooking{{2, 2, 2}},
+		Alternatives: []BookingAlternative{{DateRanges: []BookingDateRange{{day, day}}, TimeWindows: []BookingTimeWindow{{To: "14:00"}}}},
+	}
+	prev.MasterLevel = "top"
+	change := botDecision{Intent: prev.Intent, BranchIDs: []int64{2}, Date: day, ClearAlternatives: true, MasterLevel: "standard"}
+	c := &preferenceCatalog{primary: true}
+	run := func(catalog BookingCatalog, state botState, choice botDecision, message string) botTurn {
+		c.queries = nil
+		return botRun(context.Background(), catalog, scriptedBotModel{decision: choice}, state, message, botID(), now, false)
+	}
+	const request = "нет нужно завтра, ну давайте обычного тогда"
+	regular := run(c, prev, change, request)
+	if len(regular.State.Options) == 0 || regular.State.Options[0].ServiceID != 1 {
+		t.Fatalf("available standard variant skipped: %s %v", regular.Reply, c.queries)
+	}
+	men := &mensTierCatalog{c}
+	prev.RequestedService = "мужская стрижка"
+	offer := run(men, prev, change, request)
+	if len(offer.State.Options) == 0 || offer.State.OfferTier != "expert" || !strings.Contains(offer.Reply, "1790") || !strings.Contains(offer.Reply, "эксперт") {
+		t.Fatalf("missing labelled alternative: %s %v", offer.Reply, c.queries)
+	}
+	if len(c.queries) != 1 || c.queries[0].ServiceID != 3 || c.queries[0].BranchID != 2 || c.queries[0].Date != day {
+		t.Fatalf("wrong scope: %v", c.queries)
+	}
+	clock := offer.State.Options[0].StartAt.Format("15:04")
+	selected := run(men, offer.State, botDecision{Intent: prev.Intent, Time: clock}, clock)
+	if selected.State.Selected == nil || selected.State.Selected.ServiceID != 3 {
+		t.Fatalf("selection: %s %v", selected.Reply, c.queries)
+	}
+	confirmed := run(men, selected.State, botDecision{Intent: prev.Intent, Confirm: true}, "да")
+	if confirmed.State.Step != "confirmed_draft" || len(c.queries) != 1 || c.queries[0].ServiceID != 3 {
+		t.Fatalf("confirmation: %s %v", confirmed.Reply, c.queries)
+	}
+	change.LevelRequired = true
+	strict := run(men, prev, change, "только обычного")
+	if len(strict.State.Options) != 0 || len(c.queries) != 0 {
+		t.Fatalf("strict level relaxed: %v", c.queries)
+	}
+}
+
+type mensTierCatalog struct{ *preferenceCatalog }
+
+func (c *mensTierCatalog) GetServices(context.Context, int64) ([]BookingService, error) {
+	price := 1790.0
+	return []BookingService{
+		{ID: 2, Name: "Мужская стрижка — Топ-мастер"},
+		{ID: 3, Name: "Мужская стрижка — Мастер-эксперт", PriceMin: &price, PriceMax: &price},
+	}, nil
+}
+
 func TestPreferenceSpec(t *testing.T) {
 	for _, order := range []string{"[expert, top, standard]", "[top, top, standard]"} {
 		sources := maps.Clone(activeSpecBundle.Sources)

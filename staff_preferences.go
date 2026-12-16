@@ -49,28 +49,79 @@ func serviceStaff(all []BookingMaster, service BookingService, level string) []B
 	return staff
 }
 
-// Cross service IDs only through an unambiguous by_level mapping in this branch.
-func tierService(c botFlexibleBranch, from, to string) BookingService {
-	if from == to {
-		return c.Service
-	}
-	var target string
+func serviceTier(service BookingService) (baseServiceRule, string, bool) {
+	var match baseServiceRule
+	var tier string
 	for _, rule := range activeSpecBundle.baseServices.Rules {
 		if len(rule.ByGender) > 0 || len(rule.ByLevel) == 0 {
 			continue
 		}
 		for level, name := range rule.ByLevel {
-			if serviceKey(name) != serviceKey(c.Service.Name) {
+			if serviceKey(name) != serviceKey(service.Name) {
 				continue
 			}
-			if level != from || target != "" || rule.ByLevel[to] == "" {
-				return BookingService{}
+			if tier != "" {
+				return baseServiceRule{}, "", false
 			}
-			target = rule.ByLevel[to]
+			match, tier = rule, level
 		}
 	}
-	if target == "" {
+	return match, tier, true
+}
+
+// A saved variant identifies the service family, not the new qualification.
+func savedTierChange(in botModelInput) (botDecision, bool) {
+	s := in.State
+	if s.MasterLevel == "" || s.Service.ID == 0 || s.Intent != "intent_booking_create" {
+		return botDecision{}, false
+	}
+	for _, service := range in.Services {
+		if service.ID != s.Service.ID {
+			continue
+		}
+		rule, old, ok := serviceTier(service)
+		if !ok || old == "" || old == s.MasterLevel {
+			break
+		}
+		i, known := activeSpecBundle.baseServices.lookup[serviceKey(s.RequestedService)]
+		if known && activeSpecBundle.baseServices.Rules[i].ID != rule.ID {
+			break
+		}
+		var id int64
+		for _, option := range in.Services {
+			if target := rule.ByLevel[s.MasterLevel]; target != "" && serviceKey(option.Name) == serviceKey(target) {
+				if id != 0 || option.ID <= 0 {
+					return botDecision{ServiceAmbiguous: true}, true
+				}
+				id = option.ID
+			}
+		}
+		// With no match keep the family reference for explicitly labelled alternatives.
+		return botDecision{ServiceID: id}, true
+	}
+	return botDecision{}, false
+}
+
+func wrongServiceTier(service BookingService, level string) bool {
+	if level == "" {
+		return false
+	}
+	_, actual, ok := serviceTier(service)
+	return ok && actual != "" && actual != level
+}
+
+// Cross service IDs only through an unambiguous by_level mapping in this branch.
+func tierService(c botFlexibleBranch, from, to string) BookingService {
+	rule, actual, ok := serviceTier(c.Service)
+	if !ok || actual != "" && actual != from && actual == to {
+		return BookingService{}
+	}
+	if actual == "" || actual == to {
 		return c.Service
+	}
+	target := rule.ByLevel[to]
+	if target == "" {
+		return BookingService{}
 	}
 	var match BookingService
 	for _, service := range c.Catalog {
