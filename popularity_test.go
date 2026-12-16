@@ -38,7 +38,7 @@ func TestPopularityRouting(t *testing.T) {
 	m := rankModel{alternativeFixtureModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}, botDecision{RequestedService: "ресницы", BranchIDs: []int64{2}, Nearest: true}}}
 	now := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
 	run := func() botTurn {
-		return botRun(context.Background(), b, m, botState{}, "ресницы", botID(), now, false)
+		return botRun(context.Background(), sandboxCatalog{b}, m, botState{}, "ресницы", botID(), now, false)
 	}
 	turn := run()
 	if len(turn.State.Options) == 0 || turn.State.Options[0].ServiceID != 12 || turn.State.RequestedService != "ресницы" {
@@ -60,7 +60,7 @@ func TestPopularityLimits(t *testing.T) {
 	for _, tc := range []struct {
 		a, b, c int
 		want    int64
-	}{{84, 28, 21, 11}, {18, 17, 4, 0}, {10, 10, 0, 0}, {9, 0, 0, 0}, {0, 31, 3, 12}} {
+	}{{84, 28, 21, 11}, {18, 17, 4, 11}, {11, 10, 9, 11}, {10, 9, 0, 0}, {10, 10, 0, 0}, {9, 0, 0, 0}, {0, 31, 3, 12}} {
 		b.counts = map[int64]int{11: tc.a, 12: tc.b, 13: tc.c}
 		got, _, err := activeSpecBundle.baseServices.Popularity.choose(context.Background(), b, in, []int64{11, 12, 13})
 		if err != nil || got != tc.want {
@@ -73,6 +73,29 @@ func TestPopularityLimits(t *testing.T) {
 		}
 	}
 }
+func TestPopularityThresholdSpec(t *testing.T) {
+	src := activeSpecBundle.Sources[servicePolicyPath]
+	for _, value := range []string{"bookings_above: 11", "bookings_above: -1", ""} {
+		var policy baseServicePolicy
+		err := policy.compile(strings.Replace(src, "bookings_above: 10", value, 1), activeSpecBundle.bookingContext.Levels)
+		if value != "bookings_above: 11" {
+			if err == nil || !strings.Contains(err.Error(), "bookings_above") {
+				t.Fatal(value, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := rankedCatalog{counts: map[int64]int{11: 11, 12: 8}}
+		menu, _ := b.GetServices(context.Background(), 1)
+		id, _, err := policy.Popularity.choose(context.Background(), b, botModelInput{Services: menu}, []int64{11, 12})
+		if err != nil || id != 0 {
+			t.Fatal("changed threshold ignored", id, err)
+		}
+	}
+}
+
 func TestPopularityAllStatuses(t *testing.T) {
 	d := dailyCounts{}
 	for _, a := range []int{-1, 0, 1, 2} {

@@ -25,8 +25,7 @@ type popularityPolicy struct {
 	Enabled bool `yaml:"enabled"`
 	Days int `yaml:"days"`
 	Hour *int `yaml:"hour_local"`
-	Minimum int `yaml:"minimum"`
-	Share int `yaml:"min_percent"`
+	BookingsAbove int `yaml:"bookings_above"`
 }
 
 type baseServicePolicy struct {
@@ -60,7 +59,10 @@ func (p *baseServicePolicy) compile(source string, levels map[string]string) err
 	if hour := p.Popularity.Hour; hour == nil || *hour < 0 || *hour > 23 {
 		return fmt.Errorf("%s: invalid bot_base_services.popularity.hour_local", servicePolicyPath)
 	}
-	if v := p.Popularity; v.Enabled && (v.Days < 1 || v.Days > 365 || v.Minimum < 1 || v.Share < 1 || v.Share > 100) {
+	if p.Popularity.BookingsAbove < 1 {
+		return fmt.Errorf("%s: invalid bot_base_services.popularity.bookings_above", servicePolicyPath)
+	}
+	if v := p.Popularity; v.Enabled && (v.Days < 1 || v.Days > 365) {
 		return fmt.Errorf("%s: invalid popularity policy", servicePolicyPath)
 	}
 	if p.Rules == nil {

@@ -15,8 +15,9 @@ runtime_contract:
   bot_base_services:
     availability:
       check_before_branch_question: true
-    # Все записи за полные дни. Доля среди допустимых вариантов, при равенстве уточняем.
-    popularity: {enabled: true, days: 90, hour_local: 3, minimum: 10, min_percent: 50}
+    # Первая услуга рейтинга филиала (записи по убыванию, затем название).
+    # Число записей у лидера должно быть строго больше порога.
+    popularity: {enabled: true, days: 90, hour_local: 3, bookings_above: 10}
     rules:
     - id: manicure
       phrases: [маникюр, маникюра, обычный маникюр, простой маникюр, классический маникюр, маникюр без покрытия]

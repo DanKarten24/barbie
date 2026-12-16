@@ -39,7 +39,7 @@ func TestBranchAvailability(t *testing.T) {
 	run := func(prev botState, d botDecision, msg string) botTurn {
 		c.reads = nil
 		model := alternativeFixtureModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}, d}
-		return botRun(context.Background(), c, model, prev, msg, botID(), time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC), false)
+		return botRun(context.Background(), sandboxCatalog{c}, model, prev, msg, botID(), time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC), false)
 	}
 	request := botDecision{RequestedService: "мужская стрижка", Date: "2026-12-14", After: "13:00"}
 	first := run(botState{}, request, "На завтра после обеда запишите")

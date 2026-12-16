@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -37,7 +38,6 @@ type serviceRank struct {
 	ID       int64
 	Name     string
 	Bookings int
-	Percent  float64
 }
 
 func (p popularityPolicy) choose(ctx context.Context, b BookingCatalog, in botModelInput, ids []int64) (int64, []serviceRank, error) {
@@ -64,20 +64,14 @@ func (p popularityPolicy) choose(ctx context.Context, b BookingCatalog, in botMo
 	if err != nil {
 		return 0, nil, err
 	}
-	total := 0
 	for i := range ranks {
 		ranks[i].Bookings = counts[ranks[i].ID]
-		total += ranks[i].Bookings
 	}
-	if total == 0 {
-		return 0, ranks, nil
-	}
-	for i := range ranks {
-		ranks[i].Percent = float64(1000*ranks[i].Bookings/total) / 10
-	}
-	slices.SortStableFunc(ranks, func(a, b serviceRank) int { return b.Bookings - a.Bookings })
+	slices.SortFunc(ranks, func(a, b serviceRank) int {
+		return cmp.Or(cmp.Compare(b.Bookings, a.Bookings), cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+	})
 	top := ranks[0]
-	if top.Bookings < p.Minimum || top.Bookings == ranks[1].Bookings || 100*top.Bookings < p.Share*total {
+	if top.Bookings <= p.BookingsAbove {
 		return 0, ranks, nil
 	}
 	return top.ID, ranks, nil

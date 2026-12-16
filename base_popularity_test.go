@@ -78,7 +78,7 @@ func TestBasePopularityRouting(t *testing.T) {
 		{name: "only one matching tier", menu: []BookingService{top}, want: 12},
 		{name: "ranked alternatives", menu: tiers, rank: true, want: 13},
 		{name: "flexible search", menu: tiers, rank: true, nearest: true, want: 13},
-		{name: "tie", menu: tiers, rank: true, tie: true},
+		{name: "tie uses first title in ranking", menu: tiers, rank: true, tie: true, want: 13},
 		{name: "lookup failure without debug", menu: tiers, rank: true, fail: true},
 		{name: "explicit tier", menu: tiers, level: "top", want: 12},
 		{name: "unavailable explicit tier", menu: []BookingService{expert}, level: "top"},
