@@ -381,6 +381,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 	}()
 	var catalogAnswer string
+	consultedMenus := make(map[int64][]BookingService)
 	defer func() {
 		if catalogAnswer != "" && turn.Reply != "" && !turn.DraftFailed && state.Handoff == nil && !turn.NoReply() && ctx.Err() == nil {
 			turn.Reply = catalogAnswer + "\n" + turn.Reply
@@ -990,6 +991,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			}
 			addEvent("service-catalog-read", "ok", "branch_catalog", catalogStart)
 			traceCatalog(ctx, branch.ID, services)
+			consultedMenus[branch.ID] = services
 			catalog.add(branch, services)
 		}
 		in.Services = catalog.options
@@ -1653,6 +1655,16 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		return turn
 	}
 	explicitAny := d.AnyMaster || d.RequestedMaster != ""
+	state.ProposedBranchID = 0
+	if id := previous.ProposedBranchID; id > 0 && previous.Step == "branch" && d.Confirm {
+		d.Confirm = false
+		if !d.NewBooking && !d.ChangeService && !d.AnyBranch && !d.BranchUnclear && !d.UseLastVisit &&
+			d.BranchID == 0 && len(d.BranchIDs) == 0 && len(d.Alternatives) == 0 &&
+			(d.RequestedService == "" || serviceKey(d.RequestedService) == serviceKey(previous.RequestedService)) &&
+			slices.ContainsFunc(branches, func(b BookingBranch) bool { return b.ID == id }) {
+			d.BranchIDs = []int64{id}
+		}
+	}
 	memoryDefaults(ctx, &d)
 	// A remembered unrestricted preference must not invalidate an active slot offer.
 	if d.AnyMaster && !explicitAny && previous.Step != "" && previous.RequestedMaster == "" && previous.MasterLevel == "" {
@@ -1851,39 +1863,61 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	askAvailableBranches := func() bool {
 		policy := activeSpecBundle.baseServices
 		rule, ok := policy.availabilityRule(ctx, *state)
-		if !ok || (len(absentBranches) == 0 && !*policy.Availability.CheckBeforeBranch) {
+		if len(absentBranches) == 0 && !*policy.Availability.CheckBeforeBranch {
 			return false
 		}
+		if !ok {
+			// Outside the configured aliases, only a complete catalog title is evidence.
+			key := serviceKey(state.RequestedService)
+			_, configured := policy.lookup[key]
+			if configured || key == "" || state.Intent != "intent_booking_create" || state.RequestedMaster != "" ||
+				state.MasterLevel != "" || state.Service.ID != 0 || len(state.Alternatives) != 0 || len(state.Participants) != 0 {
+				return false
+			}
+			rule.CatalogName = state.RequestedService
+		}
 		var addresses, excluded []string
+		var matchingIDs []int64
 		for _, branch := range branches {
 			address := bookingBranchAddress(branch)
 			if absentBranches[branch.ID] {
 				excluded = append(excluded, address)
 				continue
 			}
-			started := time.Now()
-			menu, readErr := booking.GetServices(ctx, branch.ID)
-			if readErr != nil {
-				addEvent("service-catalog-read", "error", "catalog_unavailable", started).Detail = safeCause(readErr)
-				fail("catalog_unavailable")
-				return true
+			menu, cached := consultedMenus[branch.ID]
+			if !cached {
+				started := time.Now()
+				var readErr error
+				menu, readErr = booking.GetServices(ctx, branch.ID)
+				if readErr != nil {
+					addEvent("service-catalog-read", "error", "catalog_unavailable", started).Detail = safeCause(readErr)
+					fail("catalog_unavailable")
+					return true
+				}
+				addEvent("service-catalog-read", "ok", "branch_catalog", started)
+				traceCatalog(ctx, branch.ID, menu)
 			}
-			addEvent("service-catalog-read", "ok", "branch_catalog", started)
-			traceCatalog(ctx, branch.ID, menu)
-			if rule.offered(menu, state.RequestedService) && !slices.Contains(addresses, address) {
-				addresses = append(addresses, address)
+			if rule.offered(menu, state.RequestedService) {
+				matchingIDs = append(matchingIDs, branch.ID)
+				if !slices.Contains(addresses, address) {
+					addresses = append(addresses, address)
+				}
 			}
+		}
+		if !ok && len(matchingIDs) == 0 {
+			return false
 		}
 		state.Branch, state.Service, state.Master = BookingBranch{}, BookingService{}, BookingMaster{}
 		state.BranchChoices, state.FlexibleBooking, state.BranchFromVisit = nil, nil, false
 		state.clearOffer()
 		draft.Action = "ask_branch"
 		key := "service_branch_addresses"
-		switch len(addresses) {
+		switch len(matchingIDs) {
 		case 0:
 			key, draft.Action = "service_missing_in_network", "ask_service"
 		case 1:
 			key = "service_single_address"
+			state.ProposedBranchID = matchingIDs[0]
 		}
 		turn.Reply = renderBotPrompt(key, "{service}", rule.CatalogName, "{addresses}", strings.Join(addresses, ", "))
 		if len(excluded) != 0 && len(addresses) != 0 {

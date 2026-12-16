@@ -16,6 +16,7 @@ type bookingPreferences struct {
 	OfferTier string `json:",omitempty"`
 	OfferOtherStaff bool `json:",omitempty"`
 	BranchFromVisit bool `json:",omitempty"`
+	ProposedBranchID int64 `json:",omitempty"`
 	RequestedMaster string `json:",omitempty"`
 	MasterLevel     string `json:",omitempty"`
 	Wishes          string `json:",omitempty"`

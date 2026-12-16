@@ -52,7 +52,7 @@ bot_prompts:
   service_branch_addresses: |-
     Услуга «{service}» доступна для онлайн-записи по адресам {addresses}. Куда вам удобнее подойти?
   service_single_address: |-
-    Услуга «{service}» доступна для онлайн-записи по адресу {addresses}. Если вам удобно, укажите этот адрес.
+    Услуга «{service}» доступна по адресу {addresses}. Посмотреть свободное время в этом филиале?
   service_missing_in_branch: |-
     Онлайн-запись на услугу «{service}» сейчас недоступна ({branch}).
   service_missing_in_network: |-

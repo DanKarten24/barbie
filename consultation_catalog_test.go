@@ -150,8 +150,9 @@ func TestBookingCatalogBeforeBranch(t *testing.T) {
 	}
 	d.Consultation = botConsultation{PriceRequested: true}
 	d.Secondary = nil
-	if got := run(); len(c.read) != 0 || got.State.Step != "branch" {
-		t.Fatal("ordinary booking read catalog")
+	if got := run(); len(c.read) != 2 || got.State.Step != "branch" || strings.Contains(got.Reply, "₽") ||
+		!strings.Contains(got.Reply, "Тверская") || !strings.Contains(got.Reply, "Арбат") {
+		t.Fatal("expected one availability check per branch without quoting prices", got.Reply, c.read)
 	}
 	d.Secondary = []string{"intent_consultation"}
 	delete(c.menus, 2)

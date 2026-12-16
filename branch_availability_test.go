@@ -77,6 +77,41 @@ func TestBranchAvailability(t *testing.T) {
 	}
 }
 
+func TestProposeOnlyMatchingBranch(t *testing.T) {
+	const service = "Снятие наращенных ресниц"
+	c := &branchMenuFixture{menus: map[int64][]BookingService{
+		1: {{ID: 11, Name: "Ламинирование ресниц"}},
+		2: {{ID: 12, Name: service}},
+		3: {{ID: 13, Name: service}},
+	}}
+	run := func(prev botState, choice botDecision, msg string) botTurn {
+		model := alternativeFixtureModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}, choice}
+		return botRun(context.Background(), sandboxCatalog{c}, model, prev, msg, botID(), time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC), false)
+	}
+	request := botDecision{RequestedService: "снятие ресниц", Date: "2026-12-14"}
+	two := run(botState{}, request, "Снятие ресниц завтра")
+	if two.State.ProposedBranchID != 0 || !strings.Contains(two.Reply, "Гоголя") || !strings.Contains(two.Reply, "Говорова") || strings.Contains(two.Reply, "Сакко") {
+		t.Fatal(two.Reply)
+	}
+	delete(c.menus, 3)
+	one := run(botState{}, request, "Снятие ресниц завтра")
+	if one.State.ProposedBranchID != 2 || one.State.Branch.ID != 0 || one.State.Step != "branch" ||
+		!strings.Contains(one.Reply, "Гоголя") || strings.Contains(one.Reply, "Говорова") || strings.Contains(one.Reply, "Сакко") {
+		t.Fatal(one.State.Step, one.State.ProposedBranchID, one.Reply)
+	}
+	for _, yes := range []botDecision{{BranchIDs: []int64{2}}, {Confirm: true}} {
+		next := run(one.State, yes, "да")
+		if next.State.ProposedBranchID != 0 || next.State.Branch.ID != 2 || next.State.Date != request.Date || len(next.State.Options) == 0 || next.State.Selected != nil {
+			t.Fatal(next.State.Step, next.State.Branch.ID, next.State.Date, next.Reply)
+		}
+	}
+	c.menus[1] = []BookingService{{ID: 11, Name: "Уход за ресницами"}}
+	exact := run(botState{}, botDecision{RequestedService: "уход за ресницами"}, "Уход за ресницами")
+	if exact.State.ProposedBranchID != 1 || !strings.Contains(exact.Reply, "Сакко") {
+		t.Fatal(exact.Reply)
+	}
+}
+
 func TestBranchAvailabilityPolicy(t *testing.T) {
 	matrix := activeSpecBundle.Sources[transitionSpecPath]
 	const guard = "- {id: service_absent, all: [service_absent_in_branch], action: offer_other_branches}"

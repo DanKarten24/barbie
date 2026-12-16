@@ -187,6 +187,7 @@ bot_prompts:
     Do not choose tools, invent facts, or make claims about booking.
   branch: |-
     {rule:booking_branch_focus}
+    When Step is branch and ProposedBranchID is present, a direct acceptance such as "да" selects that branch for a search only. Return that ID in BranchIDs, Confirm=false. Keep the requested service and schedule. An unaccepted suggestion is not a choice. A refusal, correction or new request overrides the suggestion. Never confirm a slot from an address reply.
     On a continuation, recover the active search location from client history even if Branch is absent in memory. Return its unique directory match in BranchIDs. If the location matches multiple branches, set BranchUnclear and leave BranchIDs empty.
     {rule:salon_clock}
     {rule:booking_calendar}
