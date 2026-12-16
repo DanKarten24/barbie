@@ -217,6 +217,28 @@ func (row botDebugRow) StartedByOrchestrator() bool {
 	}
 }
 
+func (turn botTurn) MissingCost() bool {
+	for _, event := range turn.Events {
+		if event.Model != "" && event.Attempt > 0 && (event.Tokens == nil || event.Tokens.Cost == nil) {
+			return true
+		}
+	}
+	return false
+}
+
+func (row botDebugRow) StepCost() string {
+	var total botUsage
+	for _, entry := range row.Entries() {
+		if entry.Attempt > 0 && entry.Tokens != nil {
+			total.add(*entry.Tokens)
+		}
+	}
+	if total.Cost == nil {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(*total.Cost, 'f', 12, 64), "0"), ".")
+}
+
 func (row botDebugRow) Entries() []botDebugEntry {
 	return append(slices.Clone(row.Calls), row.Outcome)
 }

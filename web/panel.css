@@ -457,3 +457,9 @@ nav .settings { margin-top: auto; }
 .quality-issues td:nth-child(2) { min-width:15ch; }
 .quality-issues td:last-child { min-width:26ch; width:45%; line-height:1.45; }
 .quality-issues button { padding:0; border:0; background:none; color:#2156a8; font:13px monospace; text-decoration:underline; cursor:pointer; overflow-wrap:anywhere; }
+
+.bot-journal .bot-turn-header { flex-wrap: wrap; }
+.trace-id { font-size: 13px; overflow-wrap: anywhere; }
+.trace-id code { user-select: all; }
+.trace-price { margin-left: auto; text-align: right; white-space: nowrap; }
+.trace-price span { display: block; font-weight: 600; }

@@ -18,6 +18,7 @@
 <dialog class="bot-journal" id="journal-{{.TraceID}}" aria-labelledby="heading-{{.TraceID}}">
 <header class="bot-turn-header">
   <h2 id="heading-{{.TraceID}}">Журнал хода {{.State.Version}}</h2>
+  {{template "trace-id" .}}
   <form method="dialog"><button class="test-connection" type="submit">Закрыть</button></form>
 </header>
 {{template "trace" (.DebugView $id)}}

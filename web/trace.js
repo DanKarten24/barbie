@@ -234,10 +234,51 @@ function traceRenderPayload(group, payload, copyValues) {
   return !data.hidden;
 }
 
+function traceRubles(value) {
+  return value.toFixed(12).replace(/\.?0+$/, "") + " ₽";
+}
+
+function traceTotal(node, expected) {
+  const data = node.dataset;
+  let input = Number(data.input), output = Number(data.output);
+  let cost = data.cost === "" ? null : Number(data.cost);
+  let incomplete = data.incomplete === "true";
+  const seen = new Set();
+  return function update(item) {
+    if (item && !seen.has(item.Ordinal)) {
+      seen.add(item.Ordinal);
+      const usage = item.Usage;
+      if (!usage || usage.Incomplete || usage.Cost == null) incomplete = true;
+      if (usage) {
+        input += usage.InputTokens;
+        output += usage.OutputTokens;
+        if (usage.Cost != null) cost = (cost ?? 0) + usage.Cost;
+      }
+    }
+    const pending = seen.size < expected;
+    node.textContent = (pending || incomplete ? "Учтено " : "Всего ") + input + " токенов на входе, " + output + " на выходе"
+      + (cost == null ? "" : " · " + traceRubles(cost))
+      + (pending ? " · Проверок получено " + seen.size + " из " + expected : "")
+      + (incomplete ? " · Для части вызовов нет данных о расходе" : "");
+  };
+}
+
 function prepareBarbieTrace(root) {
   if (!root || root.dataset.ready) return;
   root.dataset.ready = "1";
   const judge = root.querySelector("[data-judge]");
+  const updateTotal = traceTotal(root.querySelector("[data-total]"), Number(judge?.dataset.count || 0));
+  updateTotal();
+  const copy = root.closest("dialog")?.querySelector("[data-copy-id]");
+  if (copy) copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(copy.parentElement.querySelector("code").textContent);
+      copy.textContent = "Скопировано";
+    } catch {
+      copy.textContent = "Выделите ID вручную";
+    }
+    setTimeout(() => { copy.textContent = "Копировать"; }, 1600);
+  });
   const document = root.ownerDocument;
   const panes = new Map([...root.querySelectorAll("[data-trace-pane]")].map(pane => [pane.dataset.tracePane, pane]));
   const rows = [...root.querySelectorAll("[data-trace-item]")].map(element => {
@@ -390,7 +431,8 @@ function prepareBarbieTrace(root) {
     }
   }, true);
   function addJudgeStep(item) {
-    if (!item.Requests?.length) return;
+    updateTotal(item);
+    if (!item.Requests?.length && !item.Usage) return;
     const fragment = document.importNode(root.querySelector("[data-judge-step]").content, true);
     const element = fragment.querySelector("li");
     const button = element.querySelector("button");
@@ -398,9 +440,19 @@ function prepareBarbieTrace(root) {
     const key = "quality-" + item.Ordinal;
     element.dataset.index = button.dataset.traceSelect = pane.dataset.tracePane = key;
     button.querySelector("strong").textContent = pane.querySelector("h3").textContent = item.Stage;
+    if (item.Usage) {
+      const price = button.querySelector(".trace-price");
+      price.textContent = item.Usage.DurationMS + " мс";
+      const amount = document.createElement("span");
+      amount.textContent = item.Usage.Cost == null ? "Цена неизвестна" : traceRubles(item.Usage.Cost);
+      price.append(amount);
+      const info = document.createElement("p");
+      info.textContent = item.Usage.InputTokens + " токенов на входе · " + item.Usage.OutputTokens + " на выходе · " + amount.textContent;
+      pane.append(info);
+    }
     const sample = pane.querySelector("details");
     sample.remove();
-    const calls = item.Requests.map((request, index) => {
+    const calls = (item.Requests || []).map((request, index) => {
       const call = sample.cloneNode(true);
       const attempt = item.Requests.length > 1 ? "Попытка " + (index + 1) + " · " : "";
       call.querySelector("summary").textContent = attempt + (traceJSON(request)?.model || "LLM");

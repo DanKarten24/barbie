@@ -1,3 +1,7 @@
+{{define "trace-id"}}
+  <div class="trace-id">Trace ID <code>{{.TraceID}}</code> <button class="trace-button" type="button" data-copy-id>Копировать</button></div>
+{{end}}
+
 {{define "trace"}}
 <div class="trace" data-trace data-conversation="{{.ID}}" data-version="{{.Turn.State.Version}}">
   <div class="trace-summary">
@@ -18,7 +22,7 @@
   <template data-judge-step>
     <li data-trace-item>
       <button type="button" class="trace-step" data-trace-select>
-        <span class="trace-step-meta">Проверка качества</span>
+        <span class="trace-step-meta">Проверка качества<span class="trace-price"></span></span>
         <strong></strong>
       </button>
     </li>
@@ -69,7 +73,7 @@
         <li data-trace-item data-index="{{$step.Index}}" data-step="{{$step.StepID}}" data-parent="{{$step.ParentStepID}}" {{if $step.Technical}}data-technical hidden{{end}}>
           <button type="button" class="trace-step" data-trace-select="{{$step.Index}}">
             <span class="trace-step-meta">{{if ne $step.Component "conversation-memory"}}<span>{{$step.ActorLabel}}</span>{{end}}
-              {{if $step.DurationMS}}<span>{{$step.DurationMS}} мс</span>{{end}}
+              <span class="trace-price">{{if $step.DurationMS}}{{$step.DurationMS}} мс{{end}}{{with .StepCost}}<span>{{.}} ₽</span>{{end}}</span>
             </span>
             <strong>{{$step.OperationLabel}}</strong>
             {{if ne $step.TraceResult "ok"}}<span class="trace-step-result" {{if eq $step.Result "error"}}data-error{{end}}>{{$step.TraceResult}}</span>{{end}}
@@ -116,12 +120,14 @@
   {{else}}<p class="trace-notice">Шаги обработки не записаны.</p>{{end}}
   <details class="trace-metadata">
     <summary>Сведения о запуске</summary>
-    <dl><dt>Trace ID</dt><dd><code>{{.Turn.TraceID}}</code></dd>
+    <dl>
         <dt>Пакет спеков</dt><dd>{{.Turn.State.SpecsVersion}}</dd>
         <dt>Режим</dt><dd>{{.Turn.State.Mode}}</dd>
         {{with .Turn.State.Step}}<dt>Следующий этап диалога</dt><dd>{{.}}</dd>{{end}}
     </dl>
-    {{with .Turn.Usage}}{{if or .InputTokens .OutputTokens .Cost}}<p>Всего {{.InputTokens}} токенов на входе, {{.OutputTokens}} на выходе{{with .Cost}} · {{.}} ₽{{end}}</p>{{end}}{{end}}
+    {{with .Turn.Usage}}
+    <p data-total data-input="{{.InputTokens}}" data-output="{{.OutputTokens}}" data-cost="{{with .Cost}}{{.}}{{end}}" data-incomplete="{{$.Turn.MissingCost}}" aria-live="polite"></p>
+    {{end}}
   </details>
 </div>
 {{end}}
@@ -180,6 +186,7 @@
   <dialog id="preview-debug" class="bot-journal" aria-labelledby="preview-debug-title">
     <header class="bot-turn-header">
       <h2 id="preview-debug-title">Debug</h2>
+      {{template "trace-id" .}}
       <form method="dialog"><button class="test-connection" aria-label="Закрыть" type="submit">×</button></form>
     </header>
     {{template "trace" (.DebugView "")}}

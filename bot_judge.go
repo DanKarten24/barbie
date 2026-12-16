@@ -187,8 +187,9 @@ func (j *judgeSession) run(turn botTurn, debug bool) {
 			check, stop := context.WithTimeout(ctx, time.Duration(limits.QualityCheckSeconds)*time.Second)
 			trace := &botTrace{debug: debug, turn: &botTurn{TraceID: turn.TraceID}}
 			check = context.WithValue(check, botTraceContextKey{}, trace)
+			started := time.Now()
 			var v judgeVerdict
-			_, err := m.complete(check, "Проверка качества", id, botPrompt("quality_check"), j.input(turn, job), &v)
+			usage, err := m.complete(check, "Проверка качества", id, botPrompt("quality_check"), j.input(turn, job), &v)
 			stop()
 			detail := ""
 			if err != nil || !v.valid() {
@@ -206,9 +207,9 @@ func (j *judgeSession) run(turn botTurn, debug bool) {
 				}
 			}
 			save, done := context.WithTimeout(context.Background(), 3*time.Second)
-			_, err = m.db.ExecContext(save, `INSERT INTO judge_results(tenant_id,trace_id,ordinal,stage,verdict,detail,expires_at,requests)
-    VALUES($1,$2,$3,$4,$5,CASE WHEN $7::timestamptz>now() THEN $6::text ELSE '' END,$7,CASE WHEN $7::timestamptz>now() THEN $8::text[] ELSE '{}' END)
-    ON CONFLICT DO NOTHING`, m.tenantID, turn.TraceID, i, job.Stage, v.Verdict, detail, botDebugExpiry(turn.CreatedAt), requests)
+			_, err = m.db.ExecContext(save, `INSERT INTO judge_results(tenant_id,trace_id,ordinal,stage,verdict,detail,expires_at,requests,llm_usage)
+    VALUES($1,$2,$3,$4,$5,CASE WHEN $7::timestamptz>now() THEN $6::text ELSE '' END,$7,CASE WHEN $7::timestamptz>now() THEN $8::text[] ELSE '{}' END,jsonb_build_object('InputTokens',$9::bigint,'OutputTokens',$10::bigint,'Cost',$11::numeric,'DurationMS',$12::bigint,'Incomplete',$13::boolean))
+    ON CONFLICT DO NOTHING`, m.tenantID, turn.TraceID, i, job.Stage, v.Verdict, detail, botDebugExpiry(turn.CreatedAt), requests, usage.InputTokens, usage.OutputTokens, usage.Cost, time.Since(started).Milliseconds(), trace.turn.MissingCost())
 			done()
 			if err != nil {
 				j.problem(turn, "Не удалось сохранить вердикт · "+safeCause(err))
@@ -228,7 +229,7 @@ func showJudge(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acco
 			http.NotFound(w, r)
 			return
 		}
-		rows, err := db.QueryContext(r.Context(), `SELECT j.ordinal,j.stage,j.verdict,j.detail,array_to_json(j.requests) FROM judge_results j
+		rows, err := db.QueryContext(r.Context(), `SELECT j.ordinal,j.stage,j.verdict,j.detail,array_to_json(j.requests),COALESCE(j.llm_usage,'null'::jsonb) FROM judge_results j
     JOIN bot_debug_traces d USING(tenant_id,trace_id)
     JOIN tenant_debug_settings s USING(tenant_id)
     WHERE j.tenant_id=$1 AND j.trace_id=$2 AND d.login=$3 AND s.enabled AND j.expires_at>now() AND d.expires_at>now() ORDER BY j.ordinal`, t.ID, trace, u.Login)
@@ -241,12 +242,12 @@ func showJudge(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acco
 			Ordinal                int
 			Stage, Verdict, Detail string
 			Passed                 bool
-			Requests               json.RawMessage
+			Requests, Usage        json.RawMessage
 		}
 		items := []item{}
 		for rows.Next() {
 			var v item
-			if rows.Scan(&v.Ordinal, &v.Stage, &v.Verdict, &v.Detail, &v.Requests) != nil {
+			if rows.Scan(&v.Ordinal, &v.Stage, &v.Verdict, &v.Detail, &v.Requests, &v.Usage) != nil {
 				panelError(w, "Не удалось прочитать проверку", 503)
 				return
 			}
