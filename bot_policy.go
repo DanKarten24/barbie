@@ -196,10 +196,8 @@ func (p bookingSearchPolicy) validate(alts []BookingAlternative, branches []Book
 			if !ok {
 				return invalidTime
 			}
+			// Match alternativeTime: any window in this option can admit a minute.
 			for m := from; m <= to; m++ {
-				if key.minutes[m] {
-					return invalidTime
-				}
 				key.minutes[m] = true
 			}
 		}

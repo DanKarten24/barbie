@@ -35,8 +35,43 @@ func TestSearchPolicySpec(t *testing.T) {
 	}
 }
 
+func TestOverlappingBookingWindows(t *testing.T) {
+	const day = "2026-12-17"
+	state := botState{Branch: BookingBranch{ID: 1}, RequestedService: "Мужская стрижка"}
+	state.Date, state.After, state.PreferredTime = day, "13:00", "19:00"
+	branches := []BookingBranch{state.Branch}
+	var d botDecision
+	d.Alternatives = []BookingAlternative{{
+		DateRanges:  []BookingDateRange{{From: day, To: day}},
+		TimeWindows: []BookingTimeWindow{{From: "11:00", To: "14:00"}, {To: "12:00"}},
+	}}
+	prepared, err := prepareBookingAlternatives(d.Alternatives, branches)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Alternatives = prepared
+	if err := updateAlternatives(&state, &d, branches); err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Alternatives) != 1 || state.Branch.ID != 1 || state.RequestedService != "Мужская стрижка" || state.After != "" || state.PreferredTime != "" {
+		t.Fatal("lost booking context or retained stale time")
+	}
+	a := state.Alternatives[0]
+	if len(a.DateRanges) != 1 || a.DateRanges[0] != (BookingDateRange{From: day, To: day}) {
+		t.Fatal("lost requested date")
+	}
+	for clock, want := range map[string]bool{"09:00": true, "11:30": true, "13:35": true, "14:00": true, "14:01": false, "19:00": false} {
+		if alternativeTime(a, state, clock) != want {
+			t.Errorf("unexpected availability at %s", clock)
+		}
+	}
+}
+
 func TestSearchPolicyAlternatives(t *testing.T) {
 	p := activeSpecBundle.searchPolicy
+	if err := p.validate([]BookingAlternative{{TimeWindows: []BookingTimeWindow{{To: "14:00"}, {From: "14:00"}}}}, nil); err != nil {
+		t.Fatal(err)
+	}
 	branches := []BookingBranch{{ID: 1}, {ID: 2}, {ID: 3}}
 	if err := p.validate(nil, branches); err != nil {
 		t.Fatal(err)
@@ -81,7 +116,6 @@ func TestSearchPolicyAlternatives(t *testing.T) {
 		"bad_time":                {TimeWindows: []BookingTimeWindow{{From: "8:00"}}},
 		"empty_interval":          {TimeWindows: []BookingTimeWindow{{From: "14:00", To: "14:01", FromExclusive: true, ToExclusive: true}}},
 		"missing_bound":           {TimeWindows: []BookingTimeWindow{{To: "14:00", FromExclusive: true}}},
-		"time_overlap":            {TimeWindows: []BookingTimeWindow{{To: "14:00"}, {From: "14:00"}}},
 	} {
 		if err := p.validate([]BookingAlternative{a}, branches); err == nil {
 			t.Errorf("accepted %s", name)
