@@ -306,7 +306,6 @@
     <a class="preview-debug-button preview-refresh" href="?preview=1{{if .Through}}&amp;through={{.Through}}{{end}}" onclick="const status = window.parent.document.getElementById('preview-loading'); if (status) { if (!status.hidden) return false; status.hidden = false; }" aria-label="Сформировать ответ заново" title="Сформировать ответ заново"><span aria-hidden="true">↻</span></a>
     <span style="margin-left:auto">{{if .Through}}Тест по выбранному сообщению{{else}}Ручной режим{{end}}</span>
   </div>
-  {{if and .Through .Turn.TraceID}}<p class="field-status">На момент сообщения · {{.Turn.ReferenceAt.Format "02.01.2006 15:04 UTC-07:00"}}. Данные YCLIENTS актуальны на момент проверки.</p>{{end}}
   {{if .Turn.State.Handoff}}
   <p><em>Передаю оператору</em></p>
   {{else if not .Turn.NoReply}}
