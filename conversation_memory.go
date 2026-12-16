@@ -649,11 +649,22 @@ func normalizeMemoryValue(field, value string) string {
 	return value
 }
 
-// Enrich only the newly created snapshot. Keep the client's wording for
-// services so a catalog name at one location never constrains another.
+func (m memoryResult) canBindService(field string, fact memoryFact) bool {
+	old := m.After["Service"]
+	return field == "Service" && m.digest != "" && old.CatalogID == 0 &&
+		old.Value != "" && old.Value == fact.Value && old.Source == fact.Source &&
+		fact.CatalogID > 0 && fact.CatalogName != "" && fact.BranchID > 0 &&
+		m.After["Branch"].BranchID == fact.BranchID
+}
+
+// On replay only fill a missing service binding in the same branch.
+// Keep the wording independent of branch-specific catalog names.
 func (r memoryRequest) saveCatalogFact(ctx context.Context, memory memoryResult, field string, fact memoryFact) error {
 	old := memory.After[field]
-	if memory.Processed == 0 || old.Value == "" || old == fact {
+	if memory.Processed == 0 && !memory.canBindService(field, fact) {
+		return nil
+	}
+	if old.Value == "" || old == fact {
 		return nil
 	}
 	raw, err := json.Marshal(fact)
@@ -661,8 +672,9 @@ func (r memoryRequest) saveCatalogFact(ctx context.Context, memory memoryResult,
 		return err
 	}
 	result, err := r.db.ExecContext(ctx, `UPDATE conversation_memory SET facts=jsonb_set(facts,ARRAY[$4::text],$5::jsonb)
- WHERE tenant_id=$1 AND scope=$2 AND digest=$3 AND facts->$4::text->>'Source'=$6 AND facts->$4::text->>'Value'=$7`,
-		r.tenant, r.scope(), memory.digest, field, raw, old.Source, old.Value)
+ WHERE tenant_id=$1 AND scope=$2 AND digest=$3 AND facts->$4::text->>'Source'=$6 AND facts->$4::text->>'Value'=$7
+ AND ($8::boolean OR (NOT (facts->'Service' ? 'CatalogID') AND facts->'Branch'->>'BranchID'=$9))`,
+		r.tenant, r.scope(), memory.digest, field, raw, old.Source, old.Value, memory.Processed > 0, fmt.Sprint(fact.BranchID))
 	if err != nil {
 		return err
 	}
@@ -728,8 +740,14 @@ func uniqueMemoryMaster(fact memoryFact, branch int64, masters []BookingMaster) 
 
 func memoryDefaults(ctx context.Context, d *botDecision) {
 	facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
-	if d.RequestedService == "" && !d.ChangeService && len(d.Participants) == 0 {
-		d.RequestedService = facts["Service"].Value
+	if !d.ChangeService && len(d.Participants) == 0 {
+		saved := facts["Service"].Value
+		key := serviceKey(d.RequestedService)
+		_, base := activeSpecBundle.baseServices.lookup[key]
+		// A shorter base phrase can omit a qualifier from the same request.
+		if key == "" || (base && strings.Contains(" "+serviceKey(saved)+" ", " "+key+" ")) {
+			d.RequestedService = saved
+		}
 	}
 	if !d.AnyMaster && !slices.ContainsFunc(d.Alternatives, alternativeMasters) {
 		fact := facts["Master"]

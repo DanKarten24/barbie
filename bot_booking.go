@@ -1545,7 +1545,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	addEvent("branch-directory-read", "ok", "tenant_catalog", start)
 	traceLog.catalogBranches(branches)
 	saveFact := func(field string, fact memoryFact) {
-		if memoryIndex < 0 || snapshot.Processed == 0 || fact == snapshot.After[field] {
+		if memoryIndex < 0 || fact == snapshot.After[field] {
 			return
 		}
 		started := time.Now()

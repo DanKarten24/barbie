@@ -109,6 +109,7 @@ runtime_contract:
   - BRANCH_SET_INVALID
 prompt_behavior:
   rules: &stage_rules
+  - When continuing a booking, retain the full service from active memory including volume, technique and add-ons. A change of time, date or location alone does not replace the service. Set ChangeService for an explicit replacement or removal of a qualifier.
   - If a requested location is ambiguous, set BranchUnclear and leave BranchIDs empty. Do not write a question.
   - "Keep the last explicit client branch choice throughout the active booking, including short replies to an address list. A client asking about discounts, parking, prices, or payment does not reset booking parameters."
   - "If the client explicitly starts a different booking, use only its messages. A later branch correction supersedes the older one. An explicit any-branch choice removes a single-branch preference."
