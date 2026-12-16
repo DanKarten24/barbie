@@ -62,6 +62,41 @@ func TestDailyGreeting(t *testing.T) {
 	}
 }
 
+func TestGreetingEveryTomskMinute(t *testing.T) {
+	r, err := withRequestZones(httptest.NewRequest("GET", "/", nil), "Asia/Tomsk", "Europe/Moscow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone := organizationLocation(r.Context())
+	start := time.Date(2026, 12, 31, 0, 0, 0, 0, zone)
+	policy := activeSpecBundle.dailyGreeting
+	for minute := 0; minute < 24*60; minute++ {
+		local := start.Add(time.Duration(minute) * time.Minute)
+		want := "Здравствуйте!"
+		switch {
+		case minute >= 6*60 && minute < 12*60:
+			want = "Доброе утро!"
+		case minute >= 12*60 && minute < 18*60:
+			want = "Добрый день!"
+		case minute >= 18*60 && minute < 23*60:
+			want = "Добрый вечер!"
+		}
+		lines := []memoryLine{{Role: "client", SentAt: local.UTC()}}
+		for _, replay := range []bool{false, true} {
+			now := local.In(viewerLocation(r))
+			if replay {
+				now = now.Add(8 * time.Hour)
+			}
+			at := firstReplyTime(lines, now.In(zone), replay)
+			for _, suffix := range []string{"", " Ждём вас!"} {
+				if got := policy.render("Добрый день!"+suffix, at); got != want+suffix {
+					t.Fatalf("%v replay=%v got %q want %q", local, replay, got, want+suffix)
+				}
+			}
+		}
+	}
+}
+
 func TestHaircutMemory(t *testing.T) {
 	now := time.Now()
 	input := memoryInput{ClientName: "Анна", New: []memoryLine{{"1", "client", "Стрижка", now}}}

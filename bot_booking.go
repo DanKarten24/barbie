@@ -241,14 +241,17 @@ func (p dailyGreetingPolicy) render(reply string, at time.Time) string {
 		return reply
 	}
 	body := botPattern("opening_greeting").ReplaceAllString(reply, "")
-	if strings.TrimSpace(body) == "" {
-		return reply
-	}
 	if at.IsZero() {
+		if strings.TrimSpace(body) == "" {
+			return reply
+		}
 		return body
 	}
 	for i := len(p.Periods) - 1; i >= 0; i-- {
 		if at.Hour() >= p.Periods[i].FromHour {
+			if strings.TrimSpace(body) == "" {
+				return p.Periods[i].Text
+			}
 			return p.Periods[i].Text + " " + body
 		}
 	}
