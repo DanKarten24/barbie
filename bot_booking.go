@@ -388,6 +388,44 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}()
 	var in botModelInput
 	draft := botDraftInput{Message: message}
+	// A ranked choice is a proposal. Show the actual service for each offered
+	// branch, including when a deterministic template replaces the UX model.
+	type offerKey struct{ branch, service int64 }
+	proposals := make(map[offerKey]string)
+	rememberProposal := func(input botModelInput, id int64) {
+		for _, service := range input.Services {
+			if id > 0 && service.ID == id {
+				proposals[offerKey{input.State.Branch.ID, id}] = service.Name
+				return
+			}
+		}
+	}
+	defer func() {
+		if draft.Action != "offer_slots" || len(proposals) == 0 || turn.Reply == "" || turn.DraftFailed || state.Handoff != nil || ctx.Err() != nil {
+			return
+		}
+		var labels []string
+		for _, slot := range state.Options {
+			name := proposals[offerKey{slot.BranchID, slot.ServiceID}]
+			if name == "" || (len(proposals) == 1 && strings.Contains(turn.Reply, name)) {
+				continue
+			}
+			if len(proposals) > 1 {
+				for _, b := range in.Branches {
+					if b.ID == slot.BranchID {
+						name = renderBotPrompt("branch_details", "{branches}", bookingBranchAddress(b), "{details}", name)
+						break
+					}
+				}
+			}
+			if !slices.Contains(labels, name) {
+				labels = append(labels, name)
+			}
+		}
+		if len(labels) != 0 {
+			turn.Reply = strings.Join(labels, "\n") + "\n" + turn.Reply
+		}
+	}()
 	var serviceQuestion string
 	var namedMasterConflict bool
 	var recoveryPrompt string
@@ -713,6 +751,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			reason, status = "Не удалось проверить популярность · "+safeCause(readErr), "error"
 		} else if id != 0 {
 			reason = "Выбрана услуга по популярности · подтвердить с клиентом"
+			rememberProposal(in, id)
 		}
 		d.ServiceID, d.ServiceAmbiguous = id, id == 0
 		ev := addEvent("service-popularity", status, reason, started)
@@ -746,6 +785,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 						absentBranches[in.State.Branch.ID] = true
 					case "use_single_variant":
 						selection.ServiceID = ids[0]
+						if len(rule.RankedNames) != 0 {
+							rememberProposal(serviceInput, ids[0])
+						}
 					case "rank_variants":
 						selection.CandidateIDs = ids
 						rankServices(serviceInput, &selection)

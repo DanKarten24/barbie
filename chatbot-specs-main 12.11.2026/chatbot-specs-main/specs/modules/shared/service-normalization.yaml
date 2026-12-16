@@ -17,7 +17,12 @@ runtime_contract:
       check_before_branch_question: true
     # Первая услуга рейтинга филиала (записи по убыванию, затем название).
     # Число записей у лидера должно быть строго больше порога.
-    popularity: {enabled: true, days: 90, hour_local: 3, bookings_above: 10}
+    popularity:
+      enabled: true
+      days: 90
+      hour_local: 3
+      bookings_above: 10
+      exclude_title_fragments: [welcome, акци, "%", детск, доплат, "доп. услуг", "доп к ", скидк, "в качестве доп", "каждую среду"]
     rules:
     - id: manicure
       phrases: [маникюр, маникюра, обычный маникюр, простой маникюр, классический маникюр, маникюр без покрытия]
@@ -54,14 +59,48 @@ runtime_contract:
         standard: "Экспресс-педикюр - обработка пальчиков без покрытия"
         top: "Экспресс-педикюр - обработка пальчиков без покрытия — Топ-мастер"
       question: Вам подходит обработка только пальчиков?
+    # Для общего запроса сравниваем только перечисленные основные варианты.
+    # Уточнённые запросы остаются отдельными правилами.
+    - id: brow_design
+      phrases: [оформление бровей, оформление бровок, оформить брови, оформить бровки, сделать брови, сделать бровки, на брови, на бровки, брови, бровки]
+      catalog_name: Оформление бровей
+      ranked_names:
+        - "Коррекция формы: пинцет, воск"
+        - "Коррекция бровей пинцетом/воском + окрашивание хной/краской"
+        - "Коррекция бровей с прореживанием"
+        - "Коррекция бровей + прореживание + окрашивание"
+      question: Вам нужна только коррекция формы бровей или ещё и окрашивание?
     - id: brow_shape
-      phrases: [коррекция бровей, коррекцию бровей, коррекция формы бровей]
+      phrases: [коррекция бровей, коррекцию бровей, коррекция формы бровей, только коррекция бровей, коррекция бровей без окрашивания, оформление бровей без окрашивания, брови без окрашивания]
       catalog_name: "Коррекция формы: пинцет, воск"
       question: Какая коррекция бровей вам подходит?
     - id: brow_lamination
       phrases: [ламинирование бровей, ламинирование бровей без окрашивания]
       catalog_name: "Ламинирование бровей"
       question: Какой вариант ламинирования бровей вам подходит?
+    - id: everyday_makeup_options
+      phrases: [макияж, на макияж, сделать макияж, мейкап, на мейкап]
+      catalog_name: Макияж
+      ranked_names:
+        - Макияж дневной
+        - Макияж дневной — Топ-мастер
+        - Макияж вечерний
+        - Макияж вечерний — Топ-мастер
+        - Экспресс-макияж
+        - Экспресс-макияж — Топ-мастер
+      question: Какой макияж вам нужен — дневной, вечерний или для особого случая?
+    - id: hair_styling
+      phrases: [укладка, укладку, на укладку, укладка волос, укладку волос, уложить волосы, сделать укладку]
+      catalog_name: Укладка волос
+      ranked_names:
+        - Укладка - мытье головы, уходовая процедура, брашинг объём, выпрямление
+        - Локоны
+        - Экспресс-локоны
+      question: Какую укладку хотите — на брашинг или локоны?
+    - id: lash_lamination
+      phrases: [ламинирование ресниц, на ламинирование ресниц, ламинирование ресничек]
+      catalog_name: Ламинирование ресниц
+      question: Уточните, пожалуйста, какой вариант ламинирования ресниц вам подходит?
     - id: lash_extensions
       phrases: [наращивание ресниц, классическое наращивание ресниц, наращивание ресниц классика, наращивание ресниц 1d]
       catalog_name: "Классическое наращивание ресниц 1D"
@@ -251,7 +290,9 @@ runtime_contract:
   - SERVICE_LEVEL_CONFLICT
 prompt_behavior:
   rules: &stage_rules
-  - For booking, preserve explicit components and exclusions across turns. Prefer the exact standalone procedure without extras. Return CandidateIDs for popularity only for equivalent alternatives. If the choice depends on missing length, age, body area, technique or distinct procedures, return ServiceID zero and no candidates. Never apply booking defaults to a consultation.
+  - For booking, preserve explicit components and exclusions across turns. Prefer the exact standalone procedure without extras. Never apply booking defaults to a consultation.
+  - For a broad booking request that clearly identifies one service family and its purpose, return ServiceID zero and CandidateIDs for the main regular alternatives satisfying that purpose, including standard catalog packages for that same purpose. Apply this across categories. Only use services in this branch. A shared category label alone is insufficient. Exclude unrelated procedures, extras, promotions and special variants. Never broaden a specific request, a refusal, or an explicit exclusion into a category choice.
+  - If a necessary detail such as length, age, body area or technique is missing, or the request could mean unrelated procedures, return ServiceID zero and no candidates. For a specific procedure return candidates only for equivalent alternatives.
   - If ambiguous return ServiceID zero. Include CandidateIDs only if required by the response schema. For a rejection without a specific replacement leave the list empty. Never write a question or commentary.
 bot_prompt_bindings:
   stages: [service]

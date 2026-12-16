@@ -16,6 +16,7 @@ type baseServiceRule struct {
 	ID          string            `yaml:"id"`
 	Phrases     []string          `yaml:"phrases"`
 	CatalogName string            `yaml:"catalog_name"`
+	RankedNames []string          `yaml:"ranked_names"`
 	ByLevel     map[string]string `yaml:"by_level"`
 	ByGender    map[string]string `yaml:"by_gender"`
 	Question    string            `yaml:"question"`
@@ -26,6 +27,7 @@ type popularityPolicy struct {
 	Days int `yaml:"days"`
 	Hour *int `yaml:"hour_local"`
 	BookingsAbove int `yaml:"bookings_above"`
+	ExcludeTitleFragments []string `yaml:"exclude_title_fragments"`
 }
 
 type baseServicePolicy struct {
@@ -62,6 +64,9 @@ func (p *baseServicePolicy) compile(source string, levels map[string]string) err
 	if p.Popularity.BookingsAbove < 1 {
 		return fmt.Errorf("%s: invalid bot_base_services.popularity.bookings_above", servicePolicyPath)
 	}
+	if len(p.Popularity.ExcludeTitleFragments) == 0 || slices.ContainsFunc(p.Popularity.ExcludeTitleFragments, func(s string) bool { return strings.TrimSpace(s) == "" }) {
+		return fmt.Errorf("%s: invalid bot_base_services.popularity.exclude_title_fragments", servicePolicyPath)
+	}
 	if v := p.Popularity; v.Enabled && (v.Days < 1 || v.Days > 365) {
 		return fmt.Errorf("%s: invalid popularity policy", servicePolicyPath)
 	}
@@ -78,6 +83,19 @@ func (p *baseServicePolicy) compile(source string, levels map[string]string) err
 			return fmt.Errorf("%s: canonical name must be a phrase of %s", servicePolicyPath, r.ID)
 		}
 		ids[r.ID] = true
+		if r.RankedNames != nil {
+			if len(r.RankedNames) < 2 || len(r.ByLevel) != 0 || len(r.ByGender) != 0 {
+				return fmt.Errorf("%s: invalid bot_base_services.rules[%d].ranked_names", servicePolicyPath, i)
+			}
+			seen := map[string]bool{serviceKey(r.CatalogName): true}
+			for _, name := range r.RankedNames {
+				key := serviceKey(name)
+				if key == "" || seen[key] || p.Popularity.excluded(name) {
+					return fmt.Errorf("%s: invalid bot_base_services.rules[%d].ranked_names", servicePolicyPath, i)
+				}
+				seen[key] = true
+			}
+		}
 		for level, name := range r.ByLevel {
 			if levels[level] == "" || serviceKey(name) == "" {
 				return fmt.Errorf("%s: invalid level mapping for %s", servicePolicyPath, r.ID)
@@ -118,7 +136,8 @@ func (p baseServicePolicy) normalize(wording string) (string, bool) {
 func (r baseServiceRule) offered(menu []BookingService, wording string) bool {
 	for _, s := range menu {
 		name := serviceKey(s.Name)
-		if name == serviceKey(r.CatalogName) || name == serviceKey(wording) {
+		if name == serviceKey(r.CatalogName) || name == serviceKey(wording) ||
+			slices.ContainsFunc(r.RankedNames, func(title string) bool { return serviceKey(title) == name }) {
 			return true
 		}
 		for _, variant := range r.ByLevel {
@@ -162,6 +181,9 @@ func (p baseServicePolicy) baseRuleIndex(in botModelInput) (int, bool) {
 		return 0, false
 	}
 	rule := p.Rules[i]
+	if len(rule.RankedNames) != 0 && (in.State.Intent != "intent_booking_create" || in.State.MasterLevel != "") {
+		return 0, false
+	}
 	if key != serviceKey(rule.CatalogName) && slices.ContainsFunc(in.Services, func(s BookingService) bool {
 		return serviceKey(s.Name) == key
 	}) {
@@ -198,11 +220,14 @@ func (p baseServicePolicy) resolve(in botModelInput) (baseServiceRule, int64, bo
 // fallbackIDs uses only configured variants from the current branch's
 // master-filtered catalog. An ambiguous base name is not a missing base.
 func (r baseServiceRule) fallbackIDs(in botModelInput) []int64 {
-	if in.State.Service.ID != 0 || in.State.MasterLevel != "" || len(r.ByGender) > 0 || len(r.ByLevel) == 0 {
+	if in.State.Service.ID != 0 || in.State.MasterLevel != "" || len(r.ByGender) > 0 || len(r.ByLevel)+len(r.RankedNames) == 0 {
 		return nil
 	}
 	base := serviceKey(r.CatalogName)
-	variants := make(map[string]bool, len(r.ByLevel))
+	variants := make(map[string]bool, len(r.ByLevel)+len(r.RankedNames))
+	for _, name := range r.RankedNames {
+		variants[serviceKey(name)] = false
+	}
 	for _, name := range r.ByLevel {
 		variants[serviceKey(name)] = false
 	}

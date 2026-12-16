@@ -40,6 +40,13 @@ type serviceRank struct {
 	Bookings int
 }
 
+func (p popularityPolicy) excluded(title string) bool {
+	key := strings.ToLower(title)
+	return slices.ContainsFunc(p.ExcludeTitleFragments, func(fragment string) bool {
+		return strings.Contains(key, strings.ToLower(fragment))
+	})
+}
+
 func (p popularityPolicy) choose(ctx context.Context, b BookingCatalog, in botModelInput, ids []int64) (int64, []serviceRank, error) {
 	reader, ok := b.(popularityReader)
 	if !ok || !p.Enabled || len(ids) < 2 || len(ids) > len(in.Services) || in.State.Service.ID != 0 {
@@ -52,11 +59,8 @@ func (p popularityPolicy) choose(ctx context.Context, b BookingCatalog, in botMo
 			return 0, nil, fmt.Errorf("invalid candidate")
 		}
 		name := in.Services[idx].Name
-		key := strings.ToLower(name)
-		for _, excluded := range []string{"welcome", "акци", "%", "детск", "доплат", "доп. услуг", "доп к ", "скидк"} {
-			if strings.Contains(key, excluded) {
-				return 0, nil, nil
-			}
+		if p.excluded(name) {
+			return 0, nil, nil
 		}
 		ranks = append(ranks, serviceRank{ID: id, Name: name})
 	}
