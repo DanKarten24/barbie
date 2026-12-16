@@ -112,7 +112,7 @@ func (j *judgeSession) finish(turn *botTurn) {
 		return
 	}
 	if strings.Contains(j.model.config.JudgeStages, ",final,") && strings.TrimSpace(turn.Reply) != "" {
-		reply, _ := json.Marshal(turn.Reply)
+		reply, _ := json.Marshal(modelText(turn.Reply))
 		j.jobs = append(j.jobs, judgeCall{Stage: "final", Output: reply})
 	}
 	turn.JudgeCount = len(j.jobs)
@@ -144,6 +144,9 @@ func (j *judgeSession) input(turn botTurn, job judgeCall) any {
 		data["Catalog"] = j.Catalog
 		data["Prices"] = j.Prices
 		data["Availability"] = j.Availability
+		if turn.AppointmentLookup != nil {
+			data["AppointmentLookup"] = turn.AppointmentLookup
+		}
 	}
 	return data
 }

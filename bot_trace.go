@@ -337,6 +337,27 @@ func traceJSON(v any) string {
 	return redactModelDebug(string(raw), "")
 }
 
+// Attach the final decision to the last lookup without replacing its counters.
+func (t *botTrace) appointmentSummary() {
+	if !t.debug || t.turn.AppointmentLookup == nil {
+		return
+	}
+	for i := len(t.turn.Payloads) - 1; i >= 0; i-- {
+		p := &t.turn.Payloads[i]
+		if t.turn.Events[p.Event].Component != "appointment-lookup" {
+			continue
+		}
+		data := map[string]any{"Сводка поиска": t.turn.AppointmentLookup}
+		if json.Valid([]byte(p.Output)) {
+			data["Результат шага"] = json.RawMessage(p.Output)
+		} else {
+			data["Результат шага"] = p.Output
+		}
+		p.Output = traceJSON(data)
+		return
+	}
+}
+
 func (t *botTrace) data(in, out any) {
 	if !t.debug {
 		return

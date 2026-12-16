@@ -13,6 +13,43 @@ type selectionCatalog struct {
 	rows []BookingAppointment
 }
 
+func TestUpcomingDetailsAndPhoneCheck(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	ctx := withDialogIdentity(context.Background(), nil, credentialStore{}, 1, dialogKey{}, "", "79991234567", false)
+	c := &selectionCatalog{&appointmentLookupFixture{}, []BookingAppointment{
+		{BranchID: 1, StartAt: now.Add(9*time.Hour + 30*time.Minute), MasterName: "Елена"},
+	}}
+	m := scriptedBotModel{decision: botDecision{Intent: "intent_appointment_check", Date: "2026-12-14", Time: "18:20", BranchIDs: []int64{1},
+		AppointmentRequest: botAppointmentRequest{Mode: "current", Fact: "general", MasterFilter: "Елена"}}}
+	run := func(prev botState, msg string) botTurn { return botRun(ctx, c, m, prev, msg, botID(), now, false) }
+	turn := run(botState{}, "Я записана на 18:20 к Елене?")
+	if !strings.Contains(turn.Reply, "18:30") || turn.State.Step != "" {
+		t.Fatal(turn.Reply)
+	}
+	m.decision.Time = "18:30"
+	failed := botRun(ctx, c, nameMatchFixture{scriptedBotModel: m}, botState{}, "К Елене?", botID(), now, false)
+	if !strings.Contains(failed.Reply, "Елена") || !slices.ContainsFunc(failed.Events, func(e botEvent) bool {
+		return e.Result == "error" && e.Reason == "appointment_match_failed"
+	}) {
+		t.Fatal("missing verified details or match error with debug off")
+	}
+	c.rows = append(c.rows, BookingAppointment{BranchID: 2, StartAt: now.Add(2*time.Hour), MasterName: "Ольга"},
+		BookingAppointment{BranchID: 1, StartAt: now.AddDate(2, 0, 0), MasterName: "Анна"})
+	turn = run(botState{}, "Я записана на 18:30 к Елене?")
+	if strings.Count(turn.Reply, "•") != 3 || strings.Index(turn.Reply, "Ольга") > strings.Index(turn.Reply, "Елена") ||
+		!strings.Contains(turn.Reply, "Анна") || turn.State.Step != "" {
+		t.Fatal(turn.Reply)
+	}
+	c.rows = nil
+	turn = run(botState{}, "Я записана на 18:30 к Елене?")
+	if turn.State.Step != "appointment_phone_check" || !strings.Contains(turn.Reply, "+7 999 *** 45 67") {
+		t.Fatal(turn.Reply)
+	}
+	if run(turn.State, "да").State.Handoff == nil || run(turn.State, "нет").State.Step != "appointment_identity" {
+		t.Fatal("phone clarification loop")
+	}
+}
+
 func (c *selectionCatalog) GetBranches(context.Context) ([]BookingBranch, error) {
 	return []BookingBranch{{ID: 1, Name: "First", TimeZone: "UTC"}, {ID: 2, Name: "Second", TimeZone: "UTC"}}, nil
 }
@@ -102,7 +139,7 @@ func TestRememberedBranchMustBeUnique(t *testing.T) {
 	}
 }
 
-func TestCurrentServiceBeforeNearest(t *testing.T) {
+func TestCurrentServiceDoesNotHideOtherVisits(t *testing.T) {
 	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 	ctx := withDialogIdentity(context.Background(), nil, credentialStore{}, 1, dialogKey{}, "", "79991234567", false)
 	catalog := &selectionCatalog{&appointmentLookupFixture{}, []BookingAppointment{
@@ -113,13 +150,13 @@ func TestCurrentServiceBeforeNearest(t *testing.T) {
 		{"Здравствуйте! На маникюр я записана?)", "", "21 декабря в 10:30"},
 		{"Запись в силе?", "маникюр", "21 декабря в 10:30"},
 		{"А на стрижку?", "", "19 декабря в 13:00"},
-		{"На педикюр я записана?", "", "Не нашла запись"},
+		{"На педикюр я записана?", "", "19 декабря в 13:00"},
 		{"Всё в силе?", "", "19 декабря в 13:00"},
 	} {
 		model := scriptedBotModel{decision: botDecision{Intent: "intent_appointment_check",
 			AppointmentRequest: botAppointmentRequest{Mode: "current", Fact: "general", ServiceFilter: tc.filter}}}
 		turn := botRun(ctx, catalog, model, botState{}, tc.message, botID(), now, true)
-		if !strings.Contains(turn.Reply, tc.want) {
+		if !strings.Contains(turn.Reply, tc.want) || !strings.Contains(turn.Reply, "19 декабря") || !strings.Contains(turn.Reply, "21 декабря") {
 			t.Fatalf("%s: %q, want %q", tc.message, turn.Reply, tc.want)
 		}
 	}
@@ -132,7 +169,7 @@ func TestCurrentAppointmentSelection(t *testing.T) {
 		fact, date, clock, want string
 		tie bool
 	}{
-		{"general", "", "", "Да, запись в силе.\nМаникюр · Second · 12 декабря в 11:00 · Анна", false},
+		{"general", "", "", "Маникюр · Second · 12 декабря в 11:00 · Анна", false},
 		{"time", "", "", "11:00", false},
 		{"branch", "", "", "Second", false},
 		{"master", "", "", "Анна", false},
@@ -155,7 +192,8 @@ func TestCurrentAppointmentSelection(t *testing.T) {
 			model := scriptedBotModel{decision: botDecision{Intent: "intent_appointment_check", Date: tc.date, Time: tc.clock,
 				AppointmentRequest: botAppointmentRequest{Mode: "current", Fact: tc.fact}}}
 			turn := botRun(ctx, catalog, model, botState{}, "Моя запись?", botID(), now, true)
-			if tc.want == "" && turn.State.Step != "appointment_choice" || !strings.Contains(turn.Reply, tc.want) {
+			if turn.State.Step != "" || !strings.Contains(turn.Reply, tc.want) ||
+				strings.Count(turn.Reply, "•") != 2 || !strings.Contains(turn.Reply, "Анна") || !strings.Contains(turn.Reply, "Юлия") {
 				t.Fatalf("step=%s reply=%q want=%q", turn.State.Step, turn.Reply, tc.want)
 			}
 		})

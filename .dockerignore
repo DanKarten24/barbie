@@ -27,6 +27,9 @@
 !yclients_booking.go
 !bot_panel.go
 !bot_booking.go
+!appointment_upcoming.go
+!appointment_match.go
+!appointment_lookup_summary.go
 !diagnostics.go
 !bot_llm.go
 !bot_language.go

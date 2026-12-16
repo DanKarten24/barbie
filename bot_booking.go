@@ -217,6 +217,7 @@ type botEvent struct {
 }
 
 type botTurn struct {
+	AppointmentLookup *appointmentLookupSummary `json:"-"`
 	JudgeCount int `json:",omitempty"`
 	TraceID     string
 	Message     string
@@ -332,6 +333,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}
 	defer func() {
 		if detailed && len(turn.Events) > 0 {
+			traceLog.appointmentSummary()
 			turn.DebugBranches = traceLog.branchNames()
 			traceLog.observe(len(turn.Events)-1)
 		}
@@ -625,6 +627,18 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		state.Step, state.Mode = "handoff", "test_handoff"
 		draft.Action = "awaiting_operator"
 		return turn
+	}
+	if previous.Step == "appointment_phone_check" && previous.Intent == "intent_appointment_check" {
+		switch {
+		case botPattern("appointment_phone_yes").MatchString(message):
+			handoff(previous.Intent)
+			return turn
+		case botPattern("appointment_phone_no").MatchString(message):
+			state.Step, state.Pending = "appointment_identity", []string{"phone"}
+			draft.Action = "ask_appointment_phone"
+			turn.Reply = botPrompt("appointment_phone_question")
+			return turn
+		}
 	}
 	var snapshot memoryResult
 	memoryIndex := -1
@@ -956,6 +970,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		if branch.ID == 0 && len(request.BranchIDs) == 0 && request.BranchID == 0 && len(branches) > 1 && ctx.Value(dialogIdentityKey{}) != nil {
 			scope = branches
 		}
+		currentRead := !mutation && mode == "current"
+		_, allUpcoming := records.(upcomingReader)
+		if currentRead && len(branches) > 0 && (allUpcoming || ctx.Value(dialogIdentityKey{}) != nil) {
+			scope = branches
+		}
 		askPhone := func() {
 			state.Step, state.Pending = "appointment_identity", []string{"phone"}
 			draft.Action = "ask_appointment_phone"
@@ -966,7 +985,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		switch decide("appointment_lookup_scope", map[string]bool{
 			"records_adapter_missing": !readable,
 			"lookup_mode_unsupported": (mode != "current" && mode != "last_visit") || !allowedOrdinal ||
-				!botHistoryFiltersAllowed(request),
+				!botHistoryFiltersAllowed(request) || (mutation && request.AppointmentRequest.MasterFilter != ""),
 			"requested_fact_unsupported": !slices.Contains([]string{"time", "master", "service", "branch", "general"}, fact) && !(mode == "current" && fact == "list"),
 			"mutation_scope_unsupported": mutation && !request.AppointmentRequest.MutationSupported,
 			"target_date_invalid": action == "prepare_reschedule" && !changeService &&
@@ -981,6 +1000,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			askPhone()
 			return turn
 		}
+		var summary *appointmentLookupSummary
+		if currentRead {
+			summary = &appointmentLookupSummary{}
+			turn.AppointmentLookup = summary
+		}
 		var matches []BookingAppointment
 		for _, branch := range scope {
 			today := routingNow(branch)
@@ -989,7 +1013,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				from, to = today.AddDate(0, 0, -activeSpecBundle.readLimits.AppointmentHistoryDays), today
 			}
 			query := BookingClientQuery{BranchID: branch.ID, Phone: phone, DateFrom: from.Format(time.DateOnly), DateTo: to.Format(time.DateOnly)}
-			if request.Date != "" {
+			if !currentRead && request.Date != "" {
 				query.DateFrom, query.DateTo = request.Date, request.Date
 			} else if request.DateFrom != "" {
 				query.DateFrom, query.DateTo = request.DateFrom, request.DateTo
@@ -1001,11 +1025,21 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			if mode == "last_visit" {
 				component = "visit-history-read"
 				items, err = records.GetVisitHistory(ctx, query)
+			} else if reader, ok := records.(upcomingReader); currentRead && ok {
+				query.DateTo = ""
+				items, err = reader.GetAllUpcomingAppointments(ctx, query)
 			} else {
 				items, err = records.GetAppointments(ctx, query)
 			}
 			if err != nil {
+				if currentRead {
+					summary.Incomplete = true
+					summary.Result("lookup_failed", nil)
+				}
 				addEvent(component, "error", "appointment_lookup_failed", readStart)
+				if currentRead && detailed {
+					traceLog.data(map[string]any{"Филиал": branch.ID}, "lookup_failed")
+				}
 				var lookupErr *BookingError
 				if automatic && errors.As(err, &lookupErr) && lookupErr.Code == BookingAmbiguous {
 					askPhone()
@@ -1018,10 +1052,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			if detailed {
 				traceLog.data(map[string]any{"Филиал": branch.ID, "С": query.DateFrom, "По": query.DateTo}, map[string]int{"Записей": len(items)})
 			}
+			if currentRead {
+				summary.Branch(branch.ID, items, today, request.Date, request.Time)
+			}
 			items = slices.DeleteFunc(slices.Clone(items), func(item BookingAppointment) bool {
 				return item.BranchID != branch.ID || item.StartAt.IsZero() ||
 					(mode == "current" && (!item.StartAt.After(today) || item.Attendance < 0)) ||
-					(mode == "current" &&
+					(mode == "current" && !currentRead &&
 						((request.Date != "" && item.StartAt.In(today.Location()).Format(time.DateOnly) != request.Date) ||
 							(request.Time != "" && item.StartAt.In(today.Location()).Format("15:04") != request.Time))) ||
 					(mode == "last_visit" && (item.Attendance != 1 || !item.StartAt.Before(today) ||
@@ -1051,37 +1088,60 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			matches = append(matches, items...)
 		}
 		items := matches
-		if filter := request.AppointmentRequest.ServiceFilter; mode == "current" && !mutation && filter != "" {
-			total := len(items)
-			items = slices.DeleteFunc(items, func(item BookingAppointment) bool {
-				return !appointmentServiceMatches(item, filter)
-			})
-			event := addEvent("appointment-lookup", "ok", "Проверка услуги в записи", time.Now())
-			event.Detail = fmt.Sprintf("Будущих записей %d · подходят по услуге %d", total, len(items))
-			if detailed {
-				traceLog.data(map[string]string{"Услуга": filter}, map[string]int{"Подходят": len(items)})
+		if currentRead {
+			slices.SortStableFunc(items, func(a, b BookingAppointment) int { return a.StartAt.Compare(b.StartAt) })
+			start := time.Now()
+			names, usage, matchErr := matchAppointmentNames(ctx, model, request.AppointmentRequest, items)
+			turn.Usage.add(usage)
+			if matchErr != nil {
+				addEvent("appointment-lookup", "error", "appointment_match_failed", start)
 			}
-			if total > 0 && len(items) == 0 {
-				state.Step, state.Pending = "appointment_choice", []string{"date"}
-				draft.Action = "ask_appointment_choice"
-				turn.Reply = botPrompt("appointment_service_missing")
+			summary.Names(items, names)
+			checkPhone := request.Time != "" && request.AppointmentRequest.MasterFilter != ""
+			if len(items) == 0 {
+				askPhone()
+				summary.Result("no_active_appointments", nil)
+				if previous.Step == "appointment_identity" || previous.Step == "appointment_phone_check" {
+					handoff(d.Intent)
+					turn.Reply = ""
+					return turn
+				}
+				if masked := maskedAppointmentPhone(phone); masked != "" {
+					if checkPhone {
+						state.Step = "appointment_phone_check"
+						turn.Reply = renderBotPrompt("appointment_check_phone", "{phone}", masked)
+					} else {
+						turn.Reply = renderBotPrompt("appointment_alternate_phone_question", "{phone}", masked)
+					}
+				}
 				return turn
 			}
+			result := upcomingReply(items, scope, request, names, routingNow)
+			if result.reply != "" {
+				state.Step, state.Pending = "", nil
+				draft.Action = "answer_appointment_information"
+				turn.Reply = result.reply
+				summary.Result(result.decision, items)
+				if checkPhone && result.unmatched && matchErr == nil && previous.Step != "appointment_phone_check" {
+					if masked := maskedAppointmentPhone(phone); masked != "" {
+						state.Step, state.Pending = "appointment_phone_check", []string{"phone"}
+						turn.Reply += "\n" + renderBotPrompt("appointment_check_phone", "{phone}", masked)
+					}
+				}
+				return turn
+			}
+			summary.Result("single_fact", items)
 		}
 		if len(items) == 0 && automatic {
 			askPhone()
-			turn.Reply = renderBotPrompt("appointment_alternate_phone_question", "{phone}", "+"+strings.TrimPrefix(phone, "+"))
+			if masked := maskedAppointmentPhone(phone); masked != "" {
+				turn.Reply = renderBotPrompt("appointment_alternate_phone_question", "{phone}", masked)
+			}
 			return turn
 		}
 		if mode == "last_visit" {
 			slices.SortFunc(items, func(a, b BookingAppointment) int { return b.StartAt.Compare(a.StartAt) })
 			items = groupBotVisits(items)
-		} else if !mutation && fact != "list" && request.Date == "" && request.Time == "" && len(items) > 1 {
-			total := len(items)
-			items = nearestAppointments(items)
-			event := addEvent("appointment-lookup", "ok", "Выбор ближайшей записи", time.Now())
-			event.Detail = fmt.Sprintf("record-disambiguation · будущих записей %d · на ближайшее время %d", total, len(items))
-			traceLog.data(map[string]int{"Найдено": total}, map[string]any{"Ближайшее время": items[0].StartAt, "Совпадений": len(items)})
 		}
 		recordIndex, ambiguous := botVisitOrdinal(items, ordinal)
 		if recordIndex >= 0 {
@@ -2384,7 +2444,7 @@ func botHistoryFiltersAllowed(request botDecision) bool {
 	hasNamedFilter := request.AppointmentRequest.ServiceFilter != "" ||
 		request.AppointmentRequest.ServiceGroupFilter != "" || request.AppointmentRequest.MasterFilter != ""
 	if request.AppointmentRequest.Mode == "current" {
-		return !hasRange && request.AppointmentRequest.ServiceGroupFilter == "" && request.AppointmentRequest.MasterFilter == ""
+		return !hasRange && request.AppointmentRequest.ServiceGroupFilter == ""
 	}
 	if request.AppointmentRequest.Mode != "last_visit" {
 		return !hasRange && !hasNamedFilter
@@ -2487,17 +2547,7 @@ func botHistoryGroupMatches(items []BookingAppointment, catalog []BookingService
 }
 
 // Keep simultaneous records together so the usual clarification rule can resolve them.
-func nearestAppointments(items []BookingAppointment) []BookingAppointment {
-	if len(items) < 2 {
-		return items
-	}
-	slices.SortFunc(items, func(a, b BookingAppointment) int { return a.StartAt.Compare(b.StartAt) })
-	end := 1
-	for end < len(items) && items[end].StartAt.Equal(items[0].StartAt) {
-		end++
-	}
-	return items[:end]
-}
+
 
 func botVisitOrdinal(items []BookingAppointment, ordinal int64) (int, bool) {
 	if ordinal < 1 || ordinal > int64(len(items)) {

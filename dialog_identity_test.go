@@ -23,6 +23,28 @@ func TestAlternatePhoneTemplate(t *testing.T) {
 	}
 }
 
+func TestUpcomingTemplatesFromSpecs(t *testing.T) {
+	original := activeSpecBundle
+	t.Cleanup(func() { activeSpecBundle = original })
+	src := maps.Clone(original.Sources)
+	src[appointmentSpecPath] = strings.Replace(src[appointmentSpecPath], botPrompt("appointment_mask"), "{prefix}...{suffix}", 1)
+	bundle, err := compileSpecBundle(specBundle{Sources: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeSpecBundle = bundle
+	if maskedAppointmentPhone("79991234567") != "999...45 67" {
+		t.Fatal("mask not loaded from appointment spec")
+	}
+	for _, key := range []string{"appointment_mask", "appointment_row", "appointment_matching_row", "appointment_list", "appointment_check_phone", "appointment_difference", "appointment_time_difference"} {
+		bad := maps.Clone(src)
+		bad[appointmentSpecPath] = strings.Replace(bad[appointmentSpecPath], "  "+key+":", "  removed_"+key+":", 1)
+		if _, err := loadBotPrompts(bad); err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatal("missing template accepted", key, err)
+		}
+	}
+}
+
 type identityCatalog struct {
 	*appointmentLookupFixture
 	empty bool
@@ -92,7 +114,7 @@ func TestDialogIdentityLookup(t *testing.T) {
 			}
 			catalog := &identityCatalog{appointmentLookupFixture: &appointmentLookupFixture{appointment: BookingAppointment{BranchID: 2, StartAt: now.Add(time.Hour)}}, empty: tc.empty, fail: tc.fail}
 			turn := botRun(ctx, catalog, model, botState{}, modelText(tc.message), botID(), now, true)
-			if tc.empty && turn.Reply != strings.ReplaceAll(botPrompt("appointment_alternate_phone_question"), "{phone}", "+79991234567") {
+			if tc.empty && turn.Reply != strings.ReplaceAll(botPrompt("appointment_alternate_phone_question"), "{phone}", "+7 999 *** 45 67") {
 				t.Error("expected an alternate phone question after an empty profile lookup")
 			}
 			got := turn.Reply
@@ -103,9 +125,6 @@ func TestDialogIdentityLookup(t *testing.T) {
 			}
 			if got != tc.want || catalog.calls != tc.calls {
 				t.Errorf("got %q calls %d", got, catalog.calls)
-			}
-			if tc.empty {
-				turn.Reply = ""
 			}
 			raw, _ := json.Marshal(turn)
 			if strings.Contains(string(raw), "79991234567") {

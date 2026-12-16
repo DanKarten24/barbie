@@ -489,17 +489,30 @@ func (b yclientsBooking) FindClientByPhone(ctx context.Context, branchID int64, 
 }
 
 func (b yclientsBooking) GetAppointments(ctx context.Context, q BookingClientQuery) ([]BookingAppointment, error) {
+	if !validBookingRange(q.DateFrom, q.DateTo, 366) {
+		return nil, bookingError(BookingInvalidInput)
+	}
+	return b.appointments(ctx, q, false)
+}
+
+// GetAllUpcomingAppointments reads from the branch-local day onwards. The
+// caller checks time of day and attendance against its own clock.
+func (b yclientsBooking) GetAllUpcomingAppointments(ctx context.Context, q BookingClientQuery) ([]BookingAppointment, error) {
+	if _, err := time.Parse(time.DateOnly, q.DateFrom); err != nil {
+		return nil, bookingError(BookingInvalidInput)
+	}
+	q.DateTo = ""
 	return b.appointments(ctx, q, false)
 }
 
 func (b yclientsBooking) GetVisitHistory(ctx context.Context, q BookingClientQuery) ([]BookingAppointment, error) {
+	if !validBookingRange(q.DateFrom, q.DateTo, 366) {
+		return nil, bookingError(BookingInvalidInput)
+	}
 	return b.appointments(ctx, q, true)
 }
 
 func (b yclientsBooking) appointments(ctx context.Context, q BookingClientQuery, history bool) ([]BookingAppointment, error) {
-	if !validBookingRange(q.DateFrom, q.DateTo, 366) {
-		return nil, bookingError(BookingInvalidInput)
-	}
 	branch, err := b.branch(ctx, q.BranchID)
 	if err != nil {
 		return nil, err
@@ -524,37 +537,55 @@ func (b yclientsBooking) appointments(ctx context.Context, q BookingClientQuery,
 	if err := b.checkDialogClient(ctx, branch.CompanyID, clientID, q.Phone); err != nil {
 		return nil, err
 	}
-	query := url.Values{"start_date": {q.DateFrom}, "end_date": {q.DateTo}, "count": {"100"}, "client_id": {strconv.FormatInt(clientID, 10)}}
+	return readAppointmentPages(q, branch, clientID, history, func(query url.Values, data *[]ycAppointmentRow) (int, error) {
+		return b.request(ctx, "appointments", fmt.Sprintf("/records/%d", branch.CompanyID), query, nil, true, data)
+	})
+}
+
+type ycAppointmentRow struct {
+	ID         ycID
+	CompanyID  ycID `json:"company_id"`
+	MasterID   ycID `json:"staff_id"`
+	VisitID    ycID `json:"visit_id"`
+	DateTime   time.Time
+	Attendance int
+	Deleted    json.RawMessage
+	Client     struct{ ID ycID }
+	Staff      struct{ Name string }
+	Services   []ycService
+}
+
+func readAppointmentPages(q BookingClientQuery, branch BookingBranch, clientID int64, history bool, read func(url.Values, *[]ycAppointmentRow) (int, error)) ([]BookingAppointment, error) {
+	query := url.Values{"start_date": {q.DateFrom}, "count": {"100"}, "client_id": {strconv.FormatInt(clientID, 10)}}
+	if q.DateTo != "" {
+		query.Set("end_date", q.DateTo)
+	}
+	result := []BookingAppointment{}
 	now := time.Now()
 	seen := map[ycID]bool{}
+	expected := 0
 	for page := 1; page <= 30; page++ {
 		query.Set("page", strconv.Itoa(page))
-		var data []struct {
-			ID         ycID
-			CompanyID  ycID `json:"company_id"`
-			MasterID   ycID `json:"staff_id"`
-			VisitID    ycID `json:"visit_id"`
-			DateTime   time.Time
-			Attendance int
-			Deleted    json.RawMessage
-			Client     struct{ ID ycID }
-			Staff      struct{ Name string }
-			Services   []ycService
-		}
-		total, err := b.request(ctx, "appointments", fmt.Sprintf("/records/%d", branch.CompanyID), query, nil, true, &data)
+		var data []ycAppointmentRow
+		total, err := read(query, &data)
 		if err != nil {
 			return nil, err
 		}
+		expected = max(expected, total)
+		before := len(seen)
 		for _, row := range data {
-			if !history && len(row.Deleted) > 0 && string(row.Deleted) != "false" && string(row.Deleted) != "0" && string(row.Deleted) != "null" {
-				continue
-			}
-			if int64(row.CompanyID) != branch.CompanyID || int64(row.Client.ID) != clientID || row.DateTime.IsZero() || seen[row.ID] {
+			if seen[row.ID] {
 				continue
 			}
 			seen[row.ID] = true
+			if !history && len(row.Deleted) > 0 && string(row.Deleted) != "false" && string(row.Deleted) != "0" && string(row.Deleted) != "null" {
+				continue
+			}
+			if int64(row.CompanyID) != branch.CompanyID || int64(row.Client.ID) != clientID || row.DateTime.IsZero() {
+				continue
+			}
 			date := row.DateTime.Format(time.DateOnly)
-			if date < q.DateFrom || date > q.DateTo || (history && (row.Attendance != 1 || !row.DateTime.Before(now))) {
+			if date < q.DateFrom || (q.DateTo != "" && date > q.DateTo) || (history && (row.Attendance != 1 || !row.DateTime.Before(now))) {
 				continue
 			}
 			item := BookingAppointment{ID: int64(row.ID), BranchID: branch.ID, MasterID: int64(row.MasterID),
@@ -564,8 +595,11 @@ func (b yclientsBooking) appointments(ctx context.Context, q BookingClientQuery,
 			}
 			result = append(result, item)
 		}
-		if (total == 0 && len(data) < 100) || (total > 0 && page*100 >= total) || len(data) == 0 {
+		if (expected == 0 && len(data) < 100) || (expected > 0 && len(seen) >= expected) {
 			return result, nil
+		}
+		if len(seen) == before {
+			return nil, bookingError(BookingUnavailable)
 		}
 	}
 	return nil, bookingError(BookingUnavailable)
