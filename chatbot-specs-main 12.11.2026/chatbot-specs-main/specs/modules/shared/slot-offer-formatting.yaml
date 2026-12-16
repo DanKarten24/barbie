@@ -27,10 +27,8 @@ bot_prompts:
     {day} после {after} у {requested} свободных окошек, к сожалению, нет. Есть другой вариант:
   tier_single: |-
     На {branch} {day} у {requested} подходящих окошек, к сожалению, нет.
-    Есть окошко в {time}. Вас примет {level} {master}. {cost}
+    В {time} есть окошко на услугу «{service}». Вас примет {level} {master}. {cost}
     {question}
-  tier_compare: |-
-    Стоимость — {price} вместо {original}.
   tier_cost: |-
     Стоимость — {price}.
   tier_other_branch: |-

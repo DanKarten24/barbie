@@ -12,13 +12,13 @@ func (s botState) hasStaffPreference() bool {
 
 // An exact service binding can establish a tier when a generic specialty
 // provides no level. Never override a contradictory or ambiguous staff title.
-func serviceStaff(all []BookingMaster, service BookingService, level string) []BookingMaster {
+func serviceStaff(all []BookingMaster, service BookingService, level string, menu ...BookingService) []BookingMaster {
 	p := activeSpecBundle.bookingContext
 	staff := p.eligible(all, level)
 	if level == "" || !*p.UseServiceLevel {
 		return staff
 	}
-	if _, actual, ok := serviceTier(service); ok && actual == level {
+	if _, actual, ok := serviceTier(service, menu); ok && actual == level {
 		for _, m := range all {
 			if !slices.Contains(m.ServiceIDs, service.ID) {
 				continue
@@ -35,7 +35,18 @@ func serviceStaff(all []BookingMaster, service BookingService, level string) []B
 	return staff
 }
 
-func serviceTier(service BookingService) (baseServiceRule, string, bool) {
+func catalogTitle(name string) (string, string) {
+	p := activeSpecBundle.bookingContext
+	name = serviceKey(name)
+	m := p.levelSuffix.FindStringSubmatchIndex(name)
+	if m == nil || m[0] == 0 || m[2] < 0 {
+		return name, p.CatalogBaseLevel
+	}
+	level := activeSpecBundle.language.LevelAliases[name[m[2]:m[3]]]
+	return name[:m[0]], level
+}
+
+func serviceTier(service BookingService, menu []BookingService) (baseServiceRule, string, bool) {
 	var match baseServiceRule
 	var tier string
 	for _, rule := range activeSpecBundle.baseServices.Rules {
@@ -49,7 +60,32 @@ func serviceTier(service BookingService) (baseServiceRule, string, bool) {
 			match, tier = rule, level
 		}
 	}
-	return match, tier, true
+	if tier != "" {
+		return match, tier, true
+	}
+	// Only strip the configured terminal qualification. Everything else,
+	// including hair length, technique and add-ons, must match exactly.
+	base, actual := catalogTitle(service.Name)
+	if actual == "" || base == "" {
+		return baseServiceRule{}, "", false
+	}
+	levels := map[string]string{}
+	marked := false
+	for _, item := range menu {
+		family, level := catalogTitle(item.Name)
+		if family != base || level == "" {
+			continue
+		}
+		marked = marked || level != activeSpecBundle.bookingContext.CatalogBaseLevel
+		if levels[level] != "" {
+			return baseServiceRule{}, "", false
+		}
+		levels[level] = item.Name
+	}
+	if !marked {
+		return baseServiceRule{}, "", true
+	}
+	return baseServiceRule{ByLevel: levels}, actual, true
 }
 
 // A saved variant identifies the service family, not the new qualification.
@@ -62,7 +98,7 @@ func savedTierChange(in botModelInput) (botDecision, bool) {
 		if service.ID != s.Service.ID {
 			continue
 		}
-		rule, old, ok := serviceTier(service)
+		rule, old, ok := serviceTier(service, in.Services)
 		if !ok || old == "" || old == s.MasterLevel {
 			break
 		}
@@ -70,7 +106,7 @@ func savedTierChange(in botModelInput) (botDecision, bool) {
 		if known && activeSpecBundle.baseServices.Rules[i].ID != rule.ID {
 			break
 		}
-		target := rule.target(s.MasterLevel, in.Services)
+		target := rule.target(s.MasterLevel)
 		var id int64
 		for _, option := range in.Services {
 			if target != "" && serviceKey(option.Name) == serviceKey(target) {
@@ -86,24 +122,24 @@ func savedTierChange(in botModelInput) (botDecision, bool) {
 	return botDecision{}, false
 }
 
-func wrongServiceTier(service BookingService, level string) bool {
+func wrongServiceTier(service BookingService, level string, menu []BookingService) bool {
 	if level == "" {
 		return false
 	}
-	_, actual, ok := serviceTier(service)
-	return ok && actual != "" && actual != level
+	_, actual, ok := serviceTier(service, menu)
+	return !ok || actual != "" && actual != level
 }
 
 // Cross service IDs only through an unambiguous by_level mapping in this branch.
 func tierService(c botFlexibleBranch, from, to string) BookingService {
-	rule, actual, ok := serviceTier(c.Service)
+	rule, actual, ok := serviceTier(c.Service, c.Catalog)
 	if !ok || actual != "" && actual != from && actual == to {
 		return BookingService{}
 	}
 	if actual == "" || actual == to {
 		return c.Service
 	}
-	target := rule.target(to, c.Catalog)
+	target := rule.target(to)
 	if target == "" {
 		return BookingService{}
 	}
@@ -137,7 +173,7 @@ func (f botFlexibleInput) staffVariant(c botFlexibleBranch, s botState, tier str
 		c.Service, c.Staff = service, staff
 	}
 	c.Master = BookingMaster{}
-	c.Masters = serviceStaff(c.Staff, c.Service, tier)
+	c.Masters = serviceStaff(c.Staff, c.Service, tier, c.Catalog...)
 	if name := s.RequestedMaster; name != "" {
 		if other {
 			c.Masters = slices.DeleteFunc(slices.Clone(c.Masters), func(m BookingMaster) bool {
@@ -154,7 +190,7 @@ func (f botFlexibleInput) staffVariant(c botFlexibleBranch, s botState, tier str
 	return c, true
 }
 
-func singleTierOffer(s botState, base, candidate botFlexibleBranch, otherBranches bool) string {
+func singleTierOffer(s botState, candidate botFlexibleBranch, otherBranches bool) string {
 	if len(s.Options) != 1 || s.Date == "" || s.RequestedMaster != "" || s.OfferTier == "" || s.OfferTier == s.MasterLevel {
 		return ""
 	}
@@ -168,27 +204,23 @@ func singleTierOffer(s botState, base, candidate botFlexibleBranch, otherBranche
 			break
 		}
 	}
-	if i := strings.LastIndex(name, " "); i > 0 && strings.EqualFold(name[i+1:], level) {
+	if i := strings.LastIndex(name, " "); i > 0 && activeSpecBundle.language.LevelAliases[serviceKey(name[i+1:])] == s.OfferTier {
 		name = strings.TrimSpace(name[:i])
 	}
-	current, original := candidate.Service, base.Service
+	name = strings.TrimSuffix(name, ".")
+	current := candidate.Service
 	if name == "" || requested == "" || current.PriceMin == nil || current.PriceMax == nil {
 		return ""
 	}
 	price := catalogPriceText(current)
 	cost := renderBotPrompt("tier_cost", "{price}", price)
-	if original.ID != current.ID && !wrongServiceTier(original, s.MasterLevel) &&
-		original.PriceMin != nil && original.PriceMax != nil && *original.PriceMin == *original.PriceMax &&
-		*current.PriceMin == *current.PriceMax && *current.PriceMin != *original.PriceMin {
-		cost = renderBotPrompt("tier_compare", "{price}", price, "{original}", catalogPriceText(original))
-	}
 	question := botPrompt("flexible_single_question")
 	if otherBranches {
 		question = renderBotPrompt("tier_other_branch", "{requested}", requested)
 	}
 	return renderBotPrompt("tier_single", "{branch}", bookingBranchAddress(candidate.Branch),
 		"{day}", offerDay(slot.StartAt), "{requested}", requested, "{time}", slot.StartAt.Format("15:04"),
-		"{level}", level, "{master}", name, "{cost}", cost, "{question}", question)
+		"{service}", p.levelSuffix.ReplaceAllString(current.Name, ""), "{level}", level, "{master}", name, "{cost}", cost, "{question}", question)
 }
 
 func (f botFlexibleInput) offerStaffAlternative(turn *botTurn, draft *botDraftInput, scope []botFlexibleBranch) bool {
@@ -235,7 +267,7 @@ func (f botFlexibleInput) offerStaffAlternative(turn *botTurn, draft *botDraftIn
 				s.Step, s.Pending, draft.Action = "slot", []string{"slot"}, "offer_slots"
 				heading := botPrompt("staff_alternative")
 				if tier != s.MasterLevel {
-					if reply := singleTierOffer(*s, base, c, len(f.Input.Branches) > len(f.BranchIDs)); reply != "" {
+					if reply := singleTierOffer(*s, c, len(f.Input.Branches) > len(f.BranchIDs)); reply != "" {
 						turn.Reply = reply
 						return true
 					}

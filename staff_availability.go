@@ -41,7 +41,7 @@ func filterStaffAvailability(ctx context.Context, catalog BookingCatalog, matche
 		} else if id == 0 {
 			ids := rule.fallbackIDs(in)
 			if len(ids) > 1 || slices.ContainsFunc(services, func(s BookingService) bool {
-				return serviceKey(s.Name) == serviceKey(rule.target(state.MasterLevel, services))
+				return serviceKey(s.Name) == serviceKey(rule.target(state.MasterLevel))
 			}) {
 				return matches, nil // This service needs disambiguation.
 			}

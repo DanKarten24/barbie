@@ -112,8 +112,8 @@ func TestChangeSavedHaircutLevel(t *testing.T) {
 	men := &mensTierCatalog{c}
 	prev.RequestedService = "мужская стрижка"
 	offer := run(men, prev, change, request)
-	if len(offer.State.Options) == 0 || offer.State.OfferTier != "" || strings.Contains(offer.Reply, "другой вариант") || len(offer.State.FlexibleBooking) != 1 || offer.State.FlexibleBooking[0].ServiceID != 3 {
-		t.Fatalf("expert must be the primary offer: %s %v", offer.Reply, c.queries)
+	if len(offer.State.Options) == 0 || offer.State.OfferTier != "expert" || !strings.Contains(offer.Reply, "мастер-эксперт") || !strings.Contains(offer.Reply, "1790") {
+		t.Fatalf("expert must be labelled as an alternative: %s %v", offer.Reply, c.queries)
 	}
 	if len(c.queries) != 1 || c.queries[0].ServiceID != 3 || c.queries[0].BranchID != 2 || c.queries[0].Date != day {
 		t.Fatalf("wrong scope: %v", c.queries)
@@ -129,19 +129,22 @@ func TestChangeSavedHaircutLevel(t *testing.T) {
 	}
 	change.LevelRequired = true
 	strict := run(men, prev, change, "только обычного")
-	if len(strict.State.Options) == 0 || len(c.queries) != 1 || c.queries[0].ServiceID != 3 || strict.State.OfferTier != "" {
-		t.Fatalf("strict level should match expert only: %v %s", c.queries, strict.Reply)
+	if len(strict.State.Options) != 0 || len(c.queries) != 0 {
+		t.Fatalf("strict standard must not select an expert: %v %s", c.queries, strict.Reply)
 	}
 }
 
-func TestTwoMasterLevels(t *testing.T) {
+func TestThreeMasterLevels(t *testing.T) {
 	p := activeSpecBundle.bookingContext
-	if len(p.Levels) != 2 {
+	if len(p.Levels) != 3 {
 		t.Fatal(p.Levels)
 	}
 	input := memoryInput{New: []memoryLine{{"1", "client", "К мастеру", time.Now()}}}
 	for _, alias := range []string{"обычный", "мастер", "эксперт", "мастер–эксперт", "standard", "expert", "топ", "ТОП-мастер"} {
-		want := "мастер-эксперт"
+		want := "мастер"
+		if alias == "эксперт" || alias == "мастер–эксперт" || alias == "expert" {
+			want = "мастер-эксперт"
+		}
 		if alias == "топ" || alias == "ТОП-мастер" {
 			want = "топ-мастер"
 		}
@@ -155,7 +158,10 @@ func TestTwoMasterLevels(t *testing.T) {
 		t.Fatal("invalid memory level accepted", err)
 	}
 	staff := []BookingMaster{{ID: 1, Specialization: "Мастер–эксперт"}, {ID: 2, Specialization: "ТОП-мастер"}}
-	if got := p.eligible(staff, "standard"); len(got) != 1 || got[0].ID != 1 {
+	if got := p.eligible(staff, "standard"); len(got) != 0 {
+		t.Fatal(got)
+	}
+	if got := p.eligible(staff, "expert"); len(got) != 1 || got[0].ID != 1 {
 		t.Fatal(got)
 	}
 	var policy baseServicePolicy
@@ -165,12 +171,12 @@ func TestTwoMasterLevels(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := botModelInput{Services: []BookingService{{ID: 5, Name: "Тестовая услуга"}}}
-	in.State.RequestedService, in.State.MasterLevel = "мужская стрижка", "standard"
+	in.State.RequestedService, in.State.MasterLevel = "мужская стрижка", "expert"
 	if _, id, _ := policy.resolve(in); id != 5 {
-		t.Fatal("ignored level_variants")
+		t.Fatal("ignored expert mapping")
 	}
-	if err := policy.compile(strings.Replace(src, title, "Мужская стрижка — Топ-мастер", 1), p.Levels); err == nil || !strings.Contains(err.Error(), "level_variants") {
-		t.Fatal("conflicting level_variants accepted", err)
+	if err := policy.compile(strings.Replace(src, title, "Мужская стрижка — Топ-мастер", 1), p.Levels); err == nil || !strings.Contains(err.Error(), "level mapping") {
+		t.Fatal("conflicting levels accepted", err)
 	}
 }
 
@@ -185,8 +191,7 @@ func (c *mensTierCatalog) GetServices(context.Context, int64) ([]BookingService,
 }
 
 func TestSingleTierOffer(t *testing.T) {
-	original, price := 1790.0, 2290.0
-	base := botFlexibleBranch{Service: BookingService{ID: 1, Name: "Женская стрижка", PriceMin: &original, PriceMax: &original}}
+	price := 2290.0
 	candidate := botFlexibleBranch{
 		Branch:  BookingBranch{ID: 2, Name: "Гоголя 33"},
 		Service: BookingService{ID: 2, Name: "Женская стрижка — Топ-мастер", PriceMin: &price, PriceMax: &price},
@@ -195,17 +200,16 @@ func TestSingleTierOffer(t *testing.T) {
 	s := botState{Date: "2026-12-17", After: "16:30"}
 	s.MasterLevel, s.OfferTier = "standard", "top"
 	s.Options = []BookingSlot{{BranchID: 2, ServiceID: 2, MasterID: 8, StartAt: time.Date(2026, 12, 17, 19, 0, 0, 0, time.UTC)}}
-	reply := singleTierOffer(s, base, candidate, true)
-	for _, part := range []string{"Гоголя 33", "17 декабря", "мастера-эксперта", "19:00", "топ-мастер Мария И.", "2290 ₽ вместо 1790 ₽", "другом филиале"} {
+	reply := singleTierOffer(s, candidate, true)
+	for _, part := range []string{"Гоголя 33", "17 декабря", "у мастера ", "19:00", "Женская стрижка", "топ-мастер Мария И.", "2290 ₽", "другом филиале"} {
 		if !strings.Contains(reply, part) {
 			t.Fatal(reply)
 		}
 	}
-	if strings.Count(strings.ToLower(reply), "топ-мастер") != 1 || strings.Contains(reply, "{") {
+	if strings.Count(strings.ToLower(reply), "топ-мастер") != 1 || strings.Contains(reply, "{") || strings.Contains(reply, "..") || strings.Contains(reply, "вместо") {
 		t.Fatal(reply)
 	}
-	base.Service.PriceMax = nil
-	if got := singleTierOffer(s, base, candidate, false); strings.Contains(got, "вместо") || strings.Contains(got, "другом филиале") || !strings.Contains(got, "2290") {
+	if got := singleTierOffer(s, candidate, false); strings.Contains(got, "вместо") || strings.Contains(got, "другом филиале") || !strings.Contains(got, "2290") {
 		t.Fatal(got)
 	}
 	sources := maps.Clone(activeSpecBundle.Sources)
@@ -229,12 +233,65 @@ func TestSingleTierOffer(t *testing.T) {
 	}
 }
 
+func TestCatalogQualificationByProcedure(t *testing.T) {
+	for _, title := range []string{"Женская стрижка", "Стрижка челки", "Сложное окрашивание - До лопаток", "Контуринг, скрытое окрашивание, цветные пряди"} {
+		menu := []BookingService{
+			{ID: 1, Name: title},
+			{ID: 2, Name: title + " — Топ-мастер"},
+			{ID: 3, Name: title + " — Мастер-эксперт"},
+			{ID: 4, Name: "Сложное окрашивание - Каре — Мастер-эксперт"},
+		}
+		in := botModelInput{Services: menu, State: botState{Service: menu[2], Intent: "intent_booking_create"}}
+		in.State.MasterLevel = "standard"
+		if d, ok := savedTierChange(in); !ok || d.ServiceID != 1 {
+			t.Fatal("expert instead of standard", title, d)
+		}
+		c := botFlexibleBranch{Service: menu[0], Catalog: menu}
+		if got := tierService(c, "standard", "top"); got.ID != 2 {
+			t.Fatal("wrong top service", title, got)
+		}
+		if got := tierService(c, "standard", "expert"); got.ID != 3 {
+			t.Fatal("wrong expert service", title, got)
+		}
+		c.Catalog = []BookingService{menu[0], menu[1], menu[3]}
+		if got := tierService(c, "standard", "expert"); got.ID != 0 {
+			t.Fatal("unavailable expert or different length", title, got)
+		}
+	}
+	menu := []BookingService{{ID: 1, Name: "Японский маникюр"}, {ID: 2, Name: "Японский маникюр - Топ-мастер"}}
+	all := []BookingMaster{{ID: 42, Specialization: "Ногтевой сервис", ServiceIDs: []int64{2}}}
+	if got := serviceStaff(all, menu[1], "top", menu...); len(got) != 1 {
+		t.Fatal("missing service binding", got)
+	}
+	if got := serviceStaff(all, menu[1], "standard", menu...); len(got) != 0 {
+		t.Fatal("top staff classified as standard")
+	}
+}
+
+func TestCatalogLevelPolicy(t *testing.T) {
+	sources := maps.Clone(activeSpecBundle.Sources)
+	setSpecTestValue(t, sources, routerSpecPath, "top", "bot_booking_context", "catalog_base_level")
+	setSpecTestValue(t, sources, routerSpecPath, " (TEST)$", "bot_booking_context", "catalog_level_suffix")
+	var p bookingContextPolicy
+	if err := p.compile(sources[routerSpecPath]); err != nil || p.CatalogBaseLevel != "top" || !p.levelSuffix.MatchString("X TEST") {
+		t.Fatal("ignored catalog level settings", err)
+	}
+	for _, key := range []string{"catalog_base_level", "catalog_level_suffix"} {
+		bad := maps.Clone(activeSpecBundle.Sources)
+		setSpecTestValue(t, bad, routerSpecPath, "", "bot_booking_context", key)
+		var invalid bookingContextPolicy
+		if err := invalid.compile(bad[routerSpecPath]); err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatal(key, err)
+		}
+	}
+}
+
 func TestPreferenceSpec(t *testing.T) {
-	for _, order := range []string{"[top, standard]", "[top, top]"} {
+	for _, order := range []string{"[top, standard, expert]", "[top, top, expert]"} {
 		sources := maps.Clone(activeSpecBundle.Sources)
-		sources[routerSpecPath] = strings.Replace(sources[routerSpecPath], "alternative_level_order: [standard, top]", "alternative_level_order: "+order, 1)
+		sources[routerSpecPath] = strings.Replace(sources[routerSpecPath], "alternative_level_order: [standard, top, expert]", "alternative_level_order: "+order, 1)
 		b, err := compileSpecBundle(specBundle{Sources: sources})
-		if order == "[top, standard]" {
+		if order == "[top, standard, expert]" {
 			if err != nil || b.bookingContext.TierOrder[0] != "top" {
 				t.Fatalf("changed spec: %v", err)
 			}

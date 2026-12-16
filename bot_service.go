@@ -21,7 +21,6 @@ type baseServiceRule struct {
 	CatalogName string            `yaml:"catalog_name"`
 	RankedNames []string          `yaml:"ranked_names"`
 	ByLevel     map[string]string `yaml:"by_level"`
-	LevelVariants map[string]string `yaml:"level_variants"`
 	ByGender    map[string]string `yaml:"by_gender"`
 	Question    string            `yaml:"question"`
 }
@@ -134,12 +133,6 @@ func (p *baseServicePolicy) compile(source string, levels map[string]string) err
 			}
 			titles[serviceKey(name)] = true
 		}
-		for level, name := range r.LevelVariants {
-			if r.ByLevel[level] == "" || serviceKey(name) == "" || titles[serviceKey(name)] {
-				return fmt.Errorf("%s: invalid level_variants.%s for %s", servicePolicyPath, level, r.ID)
-			}
-			titles[serviceKey(name)] = true
-		}
 		for _, phrase := range r.Phrases {
 			key := serviceKey(phrase)
 			if _, exists := p.lookup[key]; exists || key == "" {
@@ -208,24 +201,18 @@ func (p baseServicePolicy) availabilityRule(ctx context.Context, state botState)
 func (r baseServiceRule) levelFor(name string) string {
 	key := serviceKey(name)
 	for level, primary := range r.ByLevel {
-		if key != "" && (key == serviceKey(primary) || key == serviceKey(r.LevelVariants[level])) {
+		if key != "" && key == serviceKey(primary) {
 			return level
 		}
 	}
 	return ""
 }
 
-func (r baseServiceRule) target(level string, menu []BookingService) string {
+func (r baseServiceRule) target(level string) string {
 	if level == "" {
 		return r.CatalogName
 	}
-	primary := r.ByLevel[level]
-	if variant := r.LevelVariants[level]; variant != "" && !slices.ContainsFunc(menu, func(s BookingService) bool {
-		return serviceKey(s.Name) == serviceKey(primary)
-	}) {
-		return variant
-	}
-	return primary
+	return r.ByLevel[level]
 }
 
 // Leave an exact catalog title to the normal service matcher when it
@@ -257,13 +244,13 @@ func (p baseServicePolicy) resolve(in botModelInput) (baseServiceRule, int64, bo
 	}
 	rule := p.Rules[i]
 	if in.State.Intent == "intent_booking_create" && in.State.MasterLevel == "" && rule.broad(in.State.RequestedService) && len(rule.BroadNames) > 0 {
-		rule.RankedNames, rule.ByLevel, rule.LevelVariants = rule.BroadNames, nil, nil
+		rule.RankedNames, rule.ByLevel = rule.BroadNames, nil
 		return rule, 0, true
 	}
 	if len(rule.ByGender) > 0 {
 		return rule, 0, true
 	}
-	name := rule.target(in.State.MasterLevel, in.Services)
+	name := rule.target(in.State.MasterLevel)
 	var id int64
 	for _, s := range in.Services {
 		if name == "" || serviceKey(s.Name) != serviceKey(name) {
@@ -289,9 +276,6 @@ func (r baseServiceRule) fallbackIDs(in botModelInput) []int64 {
 		variants[serviceKey(name)] = false
 	}
 	for _, name := range r.ByLevel {
-		variants[serviceKey(name)] = false
-	}
-	for _, name := range r.LevelVariants {
 		variants[serviceKey(name)] = false
 	}
 	var ids []int64

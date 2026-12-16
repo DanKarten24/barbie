@@ -808,7 +808,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				event.Why = "Сопоставить базовую услугу и доступные варианты с каталогом филиала"
 				if detailed {
 					traceLog.data(map[string]any{"Филиал": in.State.Branch.Name, "Запрос": in.State.RequestedService,
-						"Уровень": serviceInput.State.MasterLevel, "Искомое название": rule.target(serviceInput.State.MasterLevel, serviceInput.Services)},
+						"Уровень": serviceInput.State.MasterLevel, "Искомое название": rule.target(serviceInput.State.MasterLevel)},
 						map[string]any{"ServiceID": id, "Нужно уточнение": selection.ServiceAmbiguous})
 				}
 				return selection, nil
@@ -851,6 +851,16 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			err = botValidate(in, d)
 			if err != nil {
 				failureCode = err.Error()
+			}
+		}
+		if err == nil && instruction == botServiceInstruction && stage == "service_parameters_checked" &&
+			d.ServiceID > 0 && in.State.MasterLevel != "" {
+			// A detailed request can bypass the base phrase lookup. Treat the
+			// model's ID as a family match and enforce the level in this branch.
+			matched := in
+			matched.State.Service.ID = d.ServiceID
+			if corrected, changed := savedTierChange(matched); changed && (corrected.ServiceID != 0 || corrected.ServiceAmbiguous) {
+				d.ServiceID, d.ServiceAmbiguous = corrected.ServiceID, corrected.ServiceAmbiguous
 			}
 		}
 		if err != nil {
@@ -2297,7 +2307,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		ask("service", "ask_service")
 		return turn
 	}
-	if !recheckStaff && wrongServiceTier(state.Service, state.MasterLevel) {
+	if !recheckStaff && wrongServiceTier(state.Service, state.MasterLevel, services) {
 		resetOffer()
 		state.Master = BookingMaster{}
 		masterMissing()
@@ -2331,7 +2341,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if recheckStaff && state.OfferTier != "" {
 		level = state.OfferTier
 	}
-	masters = serviceStaff(masters, state.Service, level)
+	masters = serviceStaff(masters, state.Service, level, services...)
 	traceMasters(ctx, state.Branch.ID, state.Service.ID, level, allMasters, masters)
 	if state.MasterLevel != "" && len(masters) == 0 && (!state.hasStaffPreference() || recheckStaff) {
 		resetOffer()
@@ -3583,7 +3593,7 @@ func (f botFlexibleInput) resolveBranch(branch BookingBranch) (botFlexibleBranch
 	}
 	candidate.Service = services[index]
 	candidate.Catalog = services
-	if wrongServiceTier(candidate.Service, in.State.MasterLevel) {
+	if wrongServiceTier(candidate.Service, in.State.MasterLevel, services) {
 		return candidate, true, true
 	}
 	if serviceID != in.State.Service.ID {
@@ -3600,7 +3610,7 @@ func (f botFlexibleInput) resolveBranch(branch BookingBranch) (botFlexibleBranch
 	f.Event("master-directory-read", "ok", "service_binding", started)
 	allMasters := candidate.Masters
 	candidate.Staff = allMasters
-	candidate.Masters = serviceStaff(candidate.Masters, candidate.Service, in.State.MasterLevel)
+	candidate.Masters = serviceStaff(candidate.Masters, candidate.Service, in.State.MasterLevel, services...)
 	traceMasters(f.Context, branch.ID, serviceID, in.State.MasterLevel, allMasters, candidate.Masters)
 	if in.State.MasterLevel != "" && len(candidate.Masters) == 0 {
 		return candidate, true, true

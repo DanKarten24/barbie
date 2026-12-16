@@ -24,6 +24,9 @@ type bookingPreferences struct {
 }
 
 type bookingContextPolicy struct {
+	CatalogBaseLevel string `yaml:"catalog_base_level"`
+	CatalogLevelSuffix string `yaml:"catalog_level_suffix"`
+	levelSuffix *regexp.Regexp
 	UseServiceLevel *bool `yaml:"use_service_level_binding"`
 	TierOrder []string `yaml:"alternative_level_order"`
 	TierNames map[string]string `yaml:"level_labels"`
@@ -53,6 +56,14 @@ func (p *bookingContextPolicy) compile(source string) error {
 	if p.UseServiceLevel == nil {
 		return fmt.Errorf("%s: missing use_service_level_binding", routerSpecPath)
 	}
+	if p.Levels[p.CatalogBaseLevel] == "" {
+		return fmt.Errorf("%s: invalid catalog_base_level", routerSpecPath)
+	}
+	suffix, err := regexp.Compile(p.CatalogLevelSuffix)
+	if err != nil || suffix.NumSubexp() != 1 || suffix.MatchString("") || !strings.HasSuffix(p.CatalogLevelSuffix, "$") {
+		return fmt.Errorf("%s: invalid catalog_level_suffix", routerSpecPath)
+	}
+	p.levelSuffix = suffix
 	seen := map[string]bool{}
 	for _, level := range p.TierOrder {
 		if seen[level] || p.Levels[level] == "" {
@@ -89,6 +100,12 @@ func (p bookingContextPolicy) eligible(masters []BookingMaster, level string) []
 	for _, m := range masters {
 		// Overlapping classifications do not establish a staff level.
 		specialization := strings.TrimSpace(m.Specialization)
+		if alias := activeSpecBundle.language.LevelAliases[serviceKey(specialization)]; alias != "" {
+			if alias == level {
+				matches = append(matches, m)
+			}
+			continue
+		}
 		if !p.patterns[level].MatchString(specialization) {
 			continue
 		}
