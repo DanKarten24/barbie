@@ -23,7 +23,10 @@ func TestTraceUsageRetries(t *testing.T) {
 	if err := panelTemplates.ExecuteTemplate(&html, "preview-debug", turn); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"<code>test-id</code>", "data-copy-id", "100 мс<span>0.30 ₽", "0.07 ₽", "data-input=\"5\"", "data-count=\"2\""} {
+	if strings.Contains(html.String(), "data-copy-id") {
+		t.Fatal("unexpected Trace ID copy button")
+	}
+	for _, want := range []string{"<code>test-id</code>", "100 мс<span>0.30 ₽", "0.07 ₽", "data-input=\"5\"", "data-count=\"2\""} {
 		if !strings.Contains(html.String(), want) {
 			t.Errorf("missing %s", want)
 		}

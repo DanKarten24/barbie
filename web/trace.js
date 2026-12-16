@@ -269,16 +269,6 @@ function prepareBarbieTrace(root) {
   const judge = root.querySelector("[data-judge]");
   const updateTotal = traceTotal(root.querySelector("[data-total]"), Number(judge?.dataset.count || 0));
   updateTotal();
-  const copy = root.closest("dialog")?.querySelector("[data-copy-id]");
-  if (copy) copy.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(copy.parentElement.querySelector("code").textContent);
-      copy.textContent = "Скопировано";
-    } catch {
-      copy.textContent = "Выделите ID вручную";
-    }
-    setTimeout(() => { copy.textContent = "Копировать"; }, 1600);
-  });
   const document = root.ownerDocument;
   const panes = new Map([...root.querySelectorAll("[data-trace-pane]")].map(pane => [pane.dataset.tracePane, pane]));
   const rows = [...root.querySelectorAll("[data-trace-item]")].map(element => {
