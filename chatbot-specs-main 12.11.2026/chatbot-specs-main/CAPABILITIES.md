@@ -226,10 +226,11 @@
 
 ## base_service_fallback
 
-Доступные факты — `single_variant`, `multiple_variants`, `ranking_enabled`.
+Доступные факты — `single_variant`, `multiple_variants`, `ranking_enabled`, `service_absent_in_branch`.
 
 | Условное действие | Обязательны все | Нужен хотя бы один |
 |---|---|---|
+| `offer_other_branches` | `service_absent_in_branch` | — |
 | `rank_variants` | `multiple_variants`, `ranking_enabled` | — |
 | `use_single_variant` | `single_variant` | — |
 

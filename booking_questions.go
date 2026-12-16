@@ -214,8 +214,9 @@ var decisionCapabilities = map[string]decisionCapability{
 		blockFallback: [][]string{{"explicit_branch"}},
 	},
 	"base_service_fallback": {
-		facts: []string{"single_variant", "multiple_variants", "ranking_enabled"},
+		facts: []string{"single_variant", "multiple_variants", "ranking_enabled", "service_absent_in_branch"},
 		requiredByAction: map[string][]string{
+			"offer_other_branches": {"service_absent_in_branch"},
 			"use_single_variant": {"single_variant"},
 			"rank_variants":      {"multiple_variants", "ranking_enabled"},
 		},

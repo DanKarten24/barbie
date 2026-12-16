@@ -49,6 +49,14 @@ bot_prompts:
     В прошлой записи был указан адрес {previous}. Куда вам удобнее подойти в этот раз — {addresses}?
   ask_branch_addresses: |-
     Наши адреса — {addresses}. Куда вам удобнее подойти?
+  service_branch_addresses: |-
+    Услуга «{service}» доступна для онлайн-записи по адресам {addresses}. Куда вам удобнее подойти?
+  service_single_address: |-
+    Услуга «{service}» доступна для онлайн-записи по адресу {addresses}. Если вам удобно, укажите этот адрес.
+  service_missing_in_branch: |-
+    Онлайн-запись на услугу «{service}» сейчас недоступна ({branch}).
+  service_missing_in_network: |-
+    Услуга «{service}» сейчас недоступна для онлайн-записи в наших студиях. Хотите подобрать другую услугу?
   clarify_visit_services: |-
     Подскажите, что из обсуждённого хотите сделать за один визит?
   ux: |-

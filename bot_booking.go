@@ -442,10 +442,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		if draft.Action == "ask_branch" {
 			var addresses []string
 			for _, branch := range in.Branches {
-				address := shortBranchName(branch.Name)
-				if branch.Address != "" && !strings.ContainsAny(address, "0123456789") {
-					address = strings.TrimSpace(branch.Address)
-				}
+				address := bookingBranchAddress(branch)
 				if address != "" && !slices.Contains(addresses, address) {
 					addresses = append(addresses, address)
 				}
@@ -724,6 +721,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			traceLog.data(map[string]any{"Филиал": in.State.Branch.Name, "Кандидаты": d.CandidateIDs}, map[string]any{"Статистика": ranks, "ServiceID": id})
 		}
 	}
+	absentBranches := make(map[int64]bool)
 	route := func(in botModelInput, instruction, component, stage string) (botDecision, error) {
 		if instruction == botServiceInstruction && stage == "service_parameters_checked" {
 			started := time.Now()
@@ -737,11 +735,15 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				selection := botDecision{Intent: state.Intent, ServiceID: id}
 				if id == 0 && in.State.Intent == "intent_booking_create" {
 					ids := rule.fallbackIDs(serviceInput)
+					_, check := activeSpecBundle.baseServices.availabilityRule(ctx, in.State)
 					switch decide("base_service_fallback", map[string]bool{
+						"service_absent_in_branch": check && !rule.offered(in.Services, serviceInput.State.RequestedService),
 						"single_variant": len(ids) == 1,
 						"multiple_variants": len(ids) > 1,
 						"ranking_enabled": activeSpecBundle.baseServices.Popularity.Enabled,
 					}) {
+					case "offer_other_branches":
+						absentBranches[in.State.Branch.ID] = true
 					case "use_single_variant":
 						selection.ServiceID = ids[0]
 					case "rank_variants":
@@ -750,9 +752,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 					}
 				}
 				id = selection.ServiceID
-				selection.ServiceAmbiguous = id == 0
+				selection.ServiceAmbiguous = id == 0 && !absentBranches[in.State.Branch.ID]
 				reason := "base_service_selected"
-				if id == 0 {
+				if absentBranches[in.State.Branch.ID] {
+					reason = "base_service_absent"
+				} else if id == 0 {
 					reason = "base_service_ambiguous"
 					serviceQuestion = rule.Question
 				}
@@ -762,7 +766,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				if detailed {
 					traceLog.data(map[string]any{"Филиал": in.State.Branch.Name, "Запрос": in.State.RequestedService,
 						"Уровень": serviceInput.State.MasterLevel, "Искомое название": rule.target(serviceInput.State.MasterLevel)},
-						map[string]any{"ServiceID": id, "Нужно уточнение": id == 0})
+						map[string]any{"ServiceID": id, "Нужно уточнение": selection.ServiceAmbiguous})
 				}
 				return selection, nil
 			}
@@ -1797,7 +1801,57 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		state.RequestedService = wording
 	}
 	in.State = *state
+	askAvailableBranches := func() bool {
+		policy := activeSpecBundle.baseServices
+		rule, ok := policy.availabilityRule(ctx, *state)
+		if !ok || (len(absentBranches) == 0 && !*policy.Availability.CheckBeforeBranch) {
+			return false
+		}
+		var addresses, excluded []string
+		for _, branch := range branches {
+			address := bookingBranchAddress(branch)
+			if absentBranches[branch.ID] {
+				excluded = append(excluded, address)
+				continue
+			}
+			started := time.Now()
+			menu, readErr := booking.GetServices(ctx, branch.ID)
+			if readErr != nil {
+				addEvent("service-catalog-read", "error", "catalog_unavailable", started).Detail = safeCause(readErr)
+				fail("catalog_unavailable")
+				return true
+			}
+			addEvent("service-catalog-read", "ok", "branch_catalog", started)
+			traceCatalog(ctx, branch.ID, menu)
+			if rule.offered(menu, state.RequestedService) && !slices.Contains(addresses, address) {
+				addresses = append(addresses, address)
+			}
+		}
+		state.Branch, state.Service, state.Master = BookingBranch{}, BookingService{}, BookingMaster{}
+		state.BranchChoices, state.FlexibleBooking, state.BranchFromVisit = nil, nil, false
+		state.clearOffer()
+		draft.Action = "ask_branch"
+		key := "service_branch_addresses"
+		switch len(addresses) {
+		case 0:
+			key, draft.Action = "service_missing_in_network", "ask_service"
+		case 1:
+			key = "service_single_address"
+		}
+		turn.Reply = renderBotPrompt(key, "{service}", rule.CatalogName, "{addresses}", strings.Join(addresses, ", "))
+		if len(excluded) != 0 && len(addresses) != 0 {
+			turn.Reply = renderBotPrompt("service_missing_in_branch", "{branch}", strings.Join(excluded, ", "), "{service}", rule.CatalogName) + "\n" + turn.Reply
+		}
+		addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = uxSpecPath + " · " + key
+		if detailed {
+			traceLog.data(addresses, turn.Reply)
+		}
+		return true
+	}
 	if d.BranchUnclear {
+		if askAvailableBranches() {
+			return turn
+		}
 		draft.Action = "ask_branch"
 		return turn
 	}
@@ -1972,7 +2026,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		case botServiceInstruction:
 			fact := facts["Service"]
 			if fact.Value == "" || serviceKey(fact.Value) != serviceKey(input.State.RequestedService) ||
-				choice.ServiceAmbiguous || len(choice.CandidateIDs) != 0 {
+				absentBranches[branch] || choice.ServiceAmbiguous || len(choice.CandidateIDs) != 0 {
 				break
 			}
 			if choice.ServiceID == 0 && input.State.Service.ID == 0 {
@@ -2014,6 +2068,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		flex := botFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: choice,
 			Previous: flexiblePrevious(previous, *state), Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: normalizeBooking, Fail: fail, Handoff: handoff, Decide: decide, CatalogSource: catalogSource}
 		flex.run(&turn, &draft)
+		if draft.Action == "ask_service" && len(absentBranches) > 0 && len(absentBranches) == len(choiceIDs) && askAvailableBranches() {
+			return
+		}
 		namedMasterConflict = flex.namedMasterConflict
 		if turn.Reply != "" {
 			addEvent("conversation-ux", "ok", draft.Action, time.Now())
@@ -2104,6 +2161,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		handoff(state.Intent)
 		return turn
 	case "ask_branch":
+		if askAvailableBranches() {
+			return turn
+		}
 		ask("branch", "ask_branch")
 		return turn
 	}
@@ -2127,6 +2187,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		d, err = normalizeBooking(in, botServiceInstruction, "booking-extraction", "service_parameters_checked")
 	}
 	if err != nil {
+		return turn
+	}
+	if absentBranches[state.Branch.ID] && askAvailableBranches() {
 		return turn
 	}
 	if d.ServiceAmbiguous {
@@ -2872,6 +2935,7 @@ var debugReasons = map[string]string{
 	"alternative_master_unresolved": "Не удалось однозначно определить мастера",
 	"base_service_selected": "В каталоге есть ровно одна базовая услуга по правилу YAML",
 	"base_service_ambiguous": "Нет однозначного совпадения с базовой услугой из YAML",
+	"base_service_absent": "Базовая услуга и её варианты отсутствуют в каталоге филиала",
 	"router_output_invalid":                       "Ответ о цели обращения не прошёл проверку",
 	"branch_output_invalid":                       "Не удалось надёжно определить филиал",
 	"service_output_invalid":                      "Ответ об услуге не соответствует формату или каталогу",

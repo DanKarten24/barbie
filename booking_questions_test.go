@@ -26,6 +26,10 @@ func TestQuestionRulesRejectInvalidConfiguration(t *testing.T) {
 
 type addressCatalog struct{ botFixture }
 
+func (addressCatalog) GetServices(_ context.Context, branch int64) ([]BookingService, error) {
+	return []BookingService{{ID: branch, Name: "Маникюр без покрытия"}}, nil
+}
+
 func (addressCatalog) GetBranches(context.Context) ([]BookingBranch, error) {
 	return []BookingBranch{
 		{ID: 1, Name: "Barbie Studio на Гоголя 33"},

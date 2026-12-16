@@ -30,9 +30,20 @@ type popularityPolicy struct {
 }
 
 type baseServicePolicy struct {
+	Availability struct {
+		CheckBeforeBranch *bool `yaml:"check_before_branch_question"`
+	} `yaml:"availability"`
 	Popularity popularityPolicy `yaml:"popularity"`
 	Rules  []baseServiceRule `yaml:"rules"`
 	lookup map[string]int
+}
+
+func bookingBranchAddress(branch BookingBranch) string {
+	address := shortBranchName(branch.Name)
+	if branch.Address != "" && !strings.ContainsAny(address, "0123456789") {
+		return strings.TrimSpace(branch.Address)
+	}
+	return address
 }
 
 func serviceKey(s string) string {
@@ -42,6 +53,9 @@ func serviceKey(s string) string {
 func (p *baseServicePolicy) compile(source string, levels map[string]string) error {
 	if err := validateSpecSection(source, servicePolicyPath, "runtime_contract.bot_base_services", p); err != nil {
 		return err
+	}
+	if p.Availability.CheckBeforeBranch == nil {
+		return fmt.Errorf("%s: missing bot_base_services.availability.check_before_branch_question", servicePolicyPath)
 	}
 	if hour := p.Popularity.Hour; hour == nil || *hour < 0 || *hour > 23 {
 		return fmt.Errorf("%s: invalid bot_base_services.popularity.hour_local", servicePolicyPath)
@@ -96,6 +110,38 @@ func (p baseServicePolicy) normalize(wording string) (string, bool) {
 		wording = r.Canonical
 	}
 	return wording, r.OfferNearest
+}
+
+// Compare the unfiltered catalog. Duplicate titles are present but ambiguous.
+func (r baseServiceRule) offered(menu []BookingService, wording string) bool {
+	for _, s := range menu {
+		name := serviceKey(s.Name)
+		if name == serviceKey(r.CatalogName) || name == serviceKey(wording) {
+			return true
+		}
+		for _, variant := range r.ByLevel {
+			if name == serviceKey(variant) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p baseServicePolicy) availabilityRule(ctx context.Context, state botState) (baseServiceRule, bool) {
+	if state.Intent != "intent_booking_create" || state.RequestedMaster != "" || state.MasterLevel != "" ||
+		state.Service.ID != 0 || len(state.Alternatives) != 0 || len(state.Participants) != 0 {
+		return baseServiceRule{}, false
+	}
+	i, ok := p.lookup[serviceKey(state.RequestedService)]
+	if !ok {
+		return baseServiceRule{}, false
+	}
+	i, ok = p.lookup[serviceKey(p.recipientService(ctx, i, state))]
+	if !ok || len(p.Rules[i].ByGender) != 0 {
+		return baseServiceRule{}, false
+	}
+	return p.Rules[i], true
 }
 
 func (r baseServiceRule) target(level string) string {

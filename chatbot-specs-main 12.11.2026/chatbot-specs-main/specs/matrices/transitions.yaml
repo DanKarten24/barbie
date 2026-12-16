@@ -201,6 +201,7 @@ spec:
     - {id: only_catalog_branch, all: [only_catalog_branch], action: use_catalog_branch}
     - {id: fallback, action: leave_branch_unresolved}
     base_service_fallback:
+    - {id: service_absent, all: [service_absent_in_branch], action: offer_other_branches}
     - {id: only_variant, all: [single_variant], action: use_single_variant}
     - {id: compare_variants, all: [multiple_variants, ranking_enabled], action: rank_variants}
     - {id: fallback, action: ask_service}
