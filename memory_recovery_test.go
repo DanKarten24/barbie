@@ -18,7 +18,7 @@ func TestMemoryRecoveryScheduleOnly(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Messages) < 1 || !strings.Contains(req.Messages[0].Content, "The first character must be { and the last must be }") {
 			t.Error("missing JSON-only instruction")
 		}
-		content := "Изменилось только время.\n\n" + `{"Reset":false,"Set":[{"Field":"Schedule","Value":"суббота 2026-12-19, утро","Source":"42"}],"Clear":[]}`
+		content := "Изменилось только время.\n\n" + `{"LevelRequired":false,"MasterPreferred":false,"Reset":false,"Set":[{"Field":"Schedule","Value":"суббота 2026-12-19, утро","Source":"42"}],"Clear":[]}`
 		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": content}}}})
 	}))
 	defer srv.Close()
@@ -42,7 +42,7 @@ func TestMemoryRecoveryScheduleOnly(t *testing.T) {
 }
 
 func TestMemoryRecoveryRejectsAmbiguousReply(t *testing.T) {
-	obj := `{"Reset":false,"Set":[],"Clear":[]}`
+	obj := `{"LevelRequired":false,"MasterPreferred":false,"Reset":false,"Set":[],"Clear":[]}`
 	for _, text := range []string{obj + "\n" + obj, "[\n" + obj + "]", "comment\n" + obj + " tail", "comment\n{", "comment\n" + `{"Reset":true,"Set":[],"Clear":[],"Extra":1}`} {
 		var patch memoryPatch
 		if makeBotContract(&patch).decode(modelReplyObject(text), &patch) == nil {

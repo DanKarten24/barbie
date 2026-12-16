@@ -204,7 +204,7 @@ func (p baseServicePolicy) forMaster(ctx context.Context, catalog BookingCatalog
 		return in, nil
 	}
 	in.State.RequestedService = phrase
-	if in.State.RequestedMaster == "" {
+	if in.State.RequestedMaster == "" || in.State.MasterPreferred {
 		return in, nil
 	}
 	match, err := findStaffBranch(ctx, catalog, []BookingBranch{in.State.Branch}, in.State.RequestedMaster, in.State.RequestedService)

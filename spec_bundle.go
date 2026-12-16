@@ -561,7 +561,7 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		keys []string
 	}{
 		{routerSpecPath, []string{botRouterInstruction,
-			"salon_clock", "visit_branch", "service_fragments", "booking_calendar", "booking_availability",
+			"staff_strength", "salon_clock", "visit_branch", "service_fragments", "booking_calendar", "booking_availability",
 			"untrusted_context", "price_only", "prior_preferences", "structured_normalization", "calendar_relations", "ordinals", "history_filters", "context_precedence", botBranchInstruction, botServiceInstruction, botTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
 		{"specs/core/orchestrator.yaml", []string{"clarify",
 			"quality_step", "quality_final",
@@ -569,7 +569,7 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		{uxSpecPath, []string{"ux",
 			"master_unavailable_instruction", "response_order", "missing_branch_name", "missing_master_name", "unknown_price", "eligibility_note", "replacement_slots_found", "change_service_reply", "change_service_summary", "cancel_summary", "reschedule_summary", "current_master", "unknown_past_master", "same_master", "different_master", "past_master", "handoff_summary", "price_exact", "price_range", "duration_minutes", "service_details", "branch_details", "slot_line", "slot_master", "day_label", "visit_time", "last_time_pair", "clarify_visit_services", "ask_branch_addresses", "ask_previous_branch", "booking_confirmation", "close_booking_search"}},
 		{transitionSpecPath, []string{"alternative_expired", "recovery_clarify_intent", "recovery_ask_branch", "recovery_ask_service", "recovery_ask_master", "recovery_ask_date"}},
-		{slotOfferSpecPath, []string{"flexible_offer_heading", "flexible_clarify_heading", "flexible_offer_question", "flexible_single_question", "flexible_empty_range", "unavailable_times", "unavailable_generic", "nearby_heading", "named_master_service", "named_master_empty", "no_matching_slots", "other_date_question"}},
+		{slotOfferSpecPath, []string{"flexible_offer_heading", "flexible_clarify_heading", "flexible_offer_question", "flexible_single_question", "flexible_empty_range", "unavailable_times", "unavailable_generic", "nearby_heading", "named_master_service", "named_master_empty", "tier_missing", "tier_unresolved", "tier_after", "tier_alternative", "staff_alternative", "tier_price", "no_matching_slots", "other_date_question"}},
 		{branchInformationSpecPath, []string{botBranchInformationInstruction}},
 		{consultationSpecPath, []string{botServiceInformationInstruction}},
 		{complaintSpecPath, []string{botComplaintInstruction, "complaint_context_question"}},
@@ -592,10 +592,10 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		}
 	}
 	for key, rules := range map[string][]string{
-		"conversation_memory":  {"visit_branch", "service_fragments"},
+		"conversation_memory":  {"staff_strength", "visit_branch", "service_fragments"},
 		"memory_usage":         {"visit_branch"},
 		"prior_preferences":    {"visit_branch"},
-		botBranchInstruction:  {"salon_clock", "booking_calendar", "booking_availability", "service_fragments"},
+		botBranchInstruction:  {"staff_strength", "salon_clock", "booking_calendar", "booking_availability", "service_fragments"},
 		botTimingInstruction:  {"salon_clock", "booking_calendar", "booking_availability"},
 		botServiceInstruction: {"service_fragments"},
 		botAppointmentInstruction: {"salon_clock"},
@@ -636,6 +636,8 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		"reschedule_summary": {"{branch}", "{time}", "{target}"},
 		"named_master_service": {"{master}"},
 		"named_master_empty": {"{master}"},
+		"tier_price": {"{level}", "{price}"},
+		"tier_after": {"{day}", "{after}"},
 		"current_master": {"{master}"},
 		"unknown_past_master": {"{day}"},
 		"same_master": {"{master}"},

@@ -38,6 +38,7 @@ type memoryLine struct {
 }
 
 type memoryFact struct {
+	LevelRequired, MasterPreferred bool `json:",omitempty"`
 	AnyMaster bool `json:",omitempty"`
 	BranchID int64 `json:",omitempty"`
 	CatalogID int64 `json:",omitempty"`
@@ -50,6 +51,7 @@ type conversationFacts map[string]memoryFact
 
 type memoryChange struct{ Field, Value, Source string }
 type memoryPatch struct {
+	LevelRequired, MasterPreferred bool
 	Reset bool
 	Set   []memoryChange
 	Clear []string
@@ -258,6 +260,8 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 			source = "name:" + source
 		}
 		next[change.Field] = memoryFact{Value: value, Source: source, SentAt: line.SentAt,
+			LevelRequired: change.Field == "Level" && patch.LevelRequired,
+			MasterPreferred: change.Field == "Master" && patch.MasterPreferred,
 			AnyMaster: change.Field == "Master" && botPattern("any_master").MatchString(value)}
 	}
 	// A bare correction can follow an offer even when the extractor omits a change.
@@ -754,6 +758,13 @@ func memoryDefaults(ctx context.Context, d *botDecision) {
 		fromMemory := d.RequestedMaster == "" && d.MasterLevel == ""
 		if fromMemory {
 			d.RequestedMaster = fact.Value
+			d.MasterPreferred = fact.MasterPreferred
+			if fact.Value != "" && !fact.AnyMaster && facts["Level"].LevelRequired {
+				level := normalizeMemoryValue("Level", facts["Level"].Value)
+				if _, ok := activeSpecBundle.bookingContext.Levels[level]; ok {
+					d.MasterLevel, d.LevelRequired = level, true
+				}
+			}
 		}
 		// Older snapshots only stored the phrase. Never resolve it as a staff name.
 		if (fromMemory && fact.AnyMaster) || botPattern("any_master").MatchString(serviceKey(d.RequestedMaster)) {
@@ -766,6 +777,7 @@ func memoryDefaults(ctx context.Context, d *botDecision) {
 		level := normalizeMemoryValue("Level", facts["Level"].Value)
 		if _, ok := activeSpecBundle.bookingContext.Levels[level]; ok {
 			d.MasterLevel = level
+			d.LevelRequired = facts["Level"].LevelRequired
 		}
 	}
 	if d.Wishes == "" && !d.ClearWishes {

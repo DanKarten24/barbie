@@ -147,6 +147,7 @@ spec:
     - {id: facts_unavailable, all: [facts_unavailable], action: handoff}
     - {id: fallback, action: answer_branch_information}
     booking_path:
+    - {id: staff_preference, all: [branch_available, staff_preference], action: use_flexible_search}
     - {id: several_branches, all: [several_branches], action: use_flexible_search}
     - id: nearest_for_known_branch
       all: [branch_available, wants_nearest]
@@ -264,7 +265,8 @@ spec:
     - {id: fallback, action: start_without_saved_parameters}
     flexible_before_search:
     - {id: named_master_service, all: [master_missing, named_master, service_missing], action: ask_service}
-    - {id: master_missing, all: [master_missing], action: master_unavailable}
+    - {id: master_missing, all: [master_missing, named_master], action: master_unavailable}
+    - {id: missing_level, all: [master_missing], action: ask_branch_for_level}
     - {id: branch_missing, all: [branch_missing], action: ask_branch}
     - {id: service_missing, all: [service_missing], action: ask_service}
     - {id: date_missing, all: [date_missing], action: ask_date}
@@ -299,6 +301,7 @@ spec:
     ask_date_days: date
     ask_master: master
     master_unavailable: master
+    ask_branch_for_level: branch
     no_slots: date
     no_slots_in_range: date
     offer_slots: slot

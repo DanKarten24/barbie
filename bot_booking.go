@@ -102,6 +102,7 @@ type botDecision struct {
 	PriceOnly bool
 	AnyBranch, BranchUnclear, UseLastVisit bool
 	ClearTime, ClearWishes bool
+	LevelRequired, MasterPreferred bool
 	RequestedMaster, MasterLevel, Wishes string
 	GeneralWelcomeQuestion bool
 	AppointmentRequest botAppointmentRequest
@@ -395,6 +396,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}
 	defer func() {
 		if state.Handoff != nil || turn.Reply != "" || turn.NoReply() || ctx.Err() != nil {
+			return
+		}
+		if draft.Action == "ask_branch_for_level" {
+			turn.Reply = botPrompt("tier_missing")
+			addEvent("conversation-ux", "ok", draft.Action, time.Now())
 			return
 		}
 		if state.RequestedMaster != "" && (namedMasterConflict || draft.Action == "no_slots" || draft.Action == "no_slots_in_range") {
@@ -1905,7 +1911,8 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if decide("branch_scope_source", map[string]bool{"explicit_branch_scope": len(d.BranchIDs) > 0}) == "use_explicit_scope" {
 		choiceIDs = d.BranchIDs
 	}
-	if len(choiceIDs) == 0 && (len(state.Alternatives)>0 || d.Nearest || state.Nearest || state.DateFrom != "" || state.DateTo != "") {
+	staffPreference := state.hasStaffPreference() && !priceOnly && state.Selected == nil && (state.Date != "" || state.DateFrom != "" || state.DateTo != "" || state.Nearest)
+	if len(choiceIDs) == 0 && (staffPreference || len(state.Alternatives)>0 || d.Nearest || state.Nearest || state.DateFrom != "" || state.DateTo != "") {
 		if state.Branch.ID != 0 {
 			choiceIDs = []int64{state.Branch.ID}
 		} else if len(branches) == 1 {
@@ -1979,6 +1986,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		return turn
 	}
 	path:=decide("booking_path", map[string]bool{
+		"staff_preference": staffPreference,
 		"several_branches": len(choiceIDs) > 1,
 		"branch_available": len(choiceIDs) > 0,
 		"wants_nearest": d.Nearest,
@@ -2071,7 +2079,12 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	in.State = *state
 	in.Now, in.Services = routingNow(state.Branch), services
 	dispatch("Вызываю нормализацию услуги", "Сопоставить услугу из сообщения с каталогом")
-	d, err = normalizeBooking(in, botServiceInstruction, "booking-extraction", "service_parameters_checked")
+	recheckStaff := state.Selected != nil && state.OfferID != "" && state.hasStaffPreference() && branchChoice.Confirm
+	if recheckStaff {
+		d = botDecision{ServiceID: state.Selected.ServiceID}
+	} else {
+		d, err = normalizeBooking(in, botServiceInstruction, "booking-extraction", "service_parameters_checked")
+	}
 	if err != nil {
 		return turn
 	}
@@ -2124,9 +2137,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	addEvent("master-directory-read", "ok", "service_binding", start)
 	in.State = *state
 	allMasters := masters
-	masters = activeSpecBundle.bookingContext.eligible(masters, state.MasterLevel)
-	traceMasters(ctx, state.Branch.ID, state.Service.ID, state.MasterLevel, allMasters, masters)
-	if state.MasterLevel != "" && len(masters) == 0 {
+	level := state.MasterLevel
+	if recheckStaff && state.OfferTier != "" {
+		level = state.OfferTier
+	}
+	masters = serviceStaff(masters, state.Service, level)
+	traceMasters(ctx, state.Branch.ID, state.Service.ID, level, allMasters, masters)
+	if state.MasterLevel != "" && len(masters) == 0 && (!state.hasStaffPreference() || recheckStaff) {
 		resetOffer()
 		state.Master = BookingMaster{}
 		masterMissing()
@@ -2134,7 +2151,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}
 	in.Masters = masters
 	dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера и уточнить дату и время")
-	d, err = normalizeBooking(in, botTimingInstruction, "booking-extraction", "master_parameters_checked")
+	if recheckStaff && state.Selected != nil {
+		d = botDecision{MasterID: state.Selected.MasterID, Confirm: true}
+	} else {
+		d, err = normalizeBooking(in, botTimingInstruction, "booking-extraction", "master_parameters_checked")
+	}
 	if err != nil {
 		return turn
 	}
@@ -2170,9 +2191,10 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	d.AnyMaster = d.AnyMaster || branchChoice.AnyMaster
 	if d.AnyMaster {
 		state.RequestedMaster, state.MasterLevel = "", ""
+		state.LevelRequired, state.MasterPreferred = false, false
 		d.MasterID = 0
 	}
-	if state.RequestedMaster != "" && d.MasterID == 0 {
+	if state.RequestedMaster != "" && d.MasterID == 0 && !state.MasterPreferred {
 		resetOffer()
 		masterMissing()
 		return turn
@@ -2750,6 +2772,7 @@ var botActionLabels = map[string]string{
 	"ask_confirmation":       "Запросить подтверждение записи",
 	"confirmed_in_test_only": "Зафиксировать тестовое подтверждение",
 	"no_slots":               "Предложить выбрать другую дату",
+	"ask_branch_for_level":   "Уточнить филиал для выбранной категории",
 	"master_unavailable":     "Предложить другого мастера",
 	"test_handoff":           "Передать оператору",
 	"awaiting_operator":      "Дождаться оператора",
@@ -2773,6 +2796,7 @@ var botActionReasons = map[string]string{
 	"ask_confirmation":       "Клиент выбрал окно",
 	"confirmed_in_test_only": "Клиент подтвердил, окно ещё доступно",
 	"no_slots":               "Подходящих окон нет",
+	"ask_branch_for_level":   "Нет подходящей категории в каталоге",
 	"master_unavailable":     "Выбранный мастер недоступен для этой услуги",
 	"awaiting_operator":      "Диалог уже ожидает оператора",
 }
@@ -2946,6 +2970,8 @@ type botFlexibleInput struct {
 }
 
 type botFlexibleBranch struct {
+	Catalog []BookingService
+	Staff []BookingMaster
 	ServiceAmbiguous bool
 	Branch  BookingBranch
 	Service BookingService
@@ -2993,7 +3019,7 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 	if f.Decide("flexible_time_source", map[string]bool{"time_constraint_present": f.Decision.After != ""}) == "replace_time_constraint" {
 		state.After, state.AfterExclusive = f.Decision.After, f.Decision.AfterExclusive
 	}
-	var candidates []botFlexibleBranch
+	var candidates, preferenceScope []botFlexibleBranch
 	masterNotFound := false
 	var blocked []botBranchBooking
 	for _, branch := range branches {
@@ -3009,8 +3035,11 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 		if candidate.ServiceAmbiguous {
 			// Ambiguity is not permission to drop this branch and offer
 			// slots in another one. Use the normal service_missing rule.
-			candidates, state.FlexibleBooking, blocked, masterNotFound = nil, nil, nil, false
+			candidates, state.FlexibleBooking, blocked, preferenceScope, masterNotFound = nil, nil, nil, nil, false
 			break
+		}
+		if state.hasStaffPreference() && candidate.Service.ID != 0 {
+			preferenceScope = append(preferenceScope, candidate)
 		}
 		masterNotFound = masterNotFound || missingMaster
 		if missingMaster && candidate.Service.ID != 0 {
@@ -3030,7 +3059,7 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 	}
 	if action := f.Decide("flexible_before_search", map[string]bool{
 		"named_master": state.RequestedMaster != "",
-		"master_missing": len(candidates) == 0 && masterNotFound,
+		"master_missing": len(candidates) == 0 && masterNotFound && len(preferenceScope) == 0,
 		"branch_missing": len(candidates) == 0 && len(state.BranchChoices) == 0,
 		"service_missing": len(state.FlexibleBooking) == 0,
 		"date_missing": !alternativeDates(state.Alternatives) && state.Date == "" && state.DateFrom == "" && state.DateTo == "" && !state.Nearest,
@@ -3078,6 +3107,22 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 		"no_nearest_request": !f.Decision.Nearest,
 	}) == "recheck_slot" {
 		var choices []BookingSlot
+		primary := candidates
+		if f.Previous.OfferTier != "" || f.Previous.OfferOtherStaff {
+			candidates = nil
+			for _, base := range preferenceScope {
+				if !slices.ContainsFunc(f.Previous.Options, func(slot BookingSlot) bool { return slot.BranchID == base.Branch.ID }) {
+					continue
+				}
+				c, ok := f.staffVariant(base, *state, f.Previous.OfferTier, f.Previous.OfferOtherStaff)
+				if !ok {
+					return
+				}
+				if len(c.Masters) > 0 {
+					candidates = append(candidates, c)
+				}
+			}
+		}
 		for _, offered := range f.Previous.Options {
 			if offered.StartAt.Format("15:04") != f.Decision.Time {
 				continue
@@ -3126,13 +3171,14 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 					continue
 				}
 				clearOffer()
+				state.OfferTier, state.OfferOtherStaff = f.Previous.OfferTier, f.Previous.OfferOtherStaff
 				state.Branch, state.Service, state.Master = candidate.Branch, candidate.Service, candidate.Master
 				state.Date, state.DateFrom, state.DateTo = selected.StartAt.Format(time.DateOnly), "", ""
 				state.BranchChoices, state.FlexibleBooking, state.Nearest = nil, nil, false
 				state.Alternatives = nil
 				state.Selected, state.OfferID, state.OfferAt = &selected, f.Trace, f.Now
 				if index := slices.IndexFunc(candidate.Masters, func(master BookingMaster) bool { return master.ID == selected.MasterID }); index >= 0 {
-					if planned { state.Master = candidate.Masters[index] }
+					if planned || state.hasStaffPreference() { state.Master = candidate.Masters[index] }
 					draft.Master = candidate.Masters[index].Name
 				}
 				draft.Times = []string{selected.StartAt.Format("15:04")}
@@ -3146,11 +3192,12 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 			turn.Reply = f.optionsText(botPrompt("flexible_clarify_heading"), choices, candidates)
 			return
 		}
+		candidates = primary
 	}
 	if state.DateTo != "" {
 		from := state.DateFrom
 		if from == "" {
-			from = candidates[0].Today.Format(time.DateOnly)
+			from = bookingLocalTime(f.Now, branches[0]).Format(time.DateOnly)
 		}
 		why := "Соблюсти календарный диапазон клиента"
 		if f.Decision.MonthPart != "" {
@@ -3184,6 +3231,9 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 			slots = append(slots, found...)
 		}
 		slices.SortStableFunc(slots, func(a, b BookingSlot) int { return a.StartAt.Compare(b.StartAt) })
+	}
+	if len(slots) == 0 && len(preferenceScope) > 0 && f.offerStaffAlternative(turn, draft, preferenceScope) {
+		return
 	}
 	if len(slots) == 0 && len(nearby.slots) > 0 {
 		clearOffer()
@@ -3338,6 +3388,7 @@ func (f botFlexibleInput) resolveBranch(branch BookingBranch) (botFlexibleBranch
 		return candidate, false, true
 	}
 	candidate.Service = services[index]
+	candidate.Catalog = services
 	if serviceID != in.State.Service.ID {
 		in.State.Master = BookingMaster{}
 	}
@@ -3351,7 +3402,8 @@ func (f botFlexibleInput) resolveBranch(branch BookingBranch) (botFlexibleBranch
 	}
 	f.Event("master-directory-read", "ok", "service_binding", started)
 	allMasters := candidate.Masters
-	candidate.Masters = activeSpecBundle.bookingContext.eligible(candidate.Masters, in.State.MasterLevel)
+	candidate.Staff = allMasters
+	candidate.Masters = serviceStaff(candidate.Masters, candidate.Service, in.State.MasterLevel)
 	traceMasters(f.Context, branch.ID, serviceID, in.State.MasterLevel, allMasters, candidate.Masters)
 	if in.State.MasterLevel != "" && len(candidate.Masters) == 0 {
 		return candidate, true, true

@@ -1,0 +1,153 @@
+package main
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+type preferenceCatalog struct {
+	botFixture
+	primary, fail, missing bool
+	queries                []BookingSlotQuery
+}
+
+func (c *preferenceCatalog) GetServices(context.Context, int64) ([]BookingService, error) {
+	price := 3200.0
+	return []BookingService{
+		{ID: 1, Name: "Женская стрижка"},
+		{ID: 2, Name: "Женская стрижка — Топ-мастер", PriceMin: &price, PriceMax: &price},
+		{ID: 3, Name: "Женская стрижка — Мастер-эксперт"},
+	}, nil
+}
+
+func (c *preferenceCatalog) GetMasters(_ context.Context, branch, id int64) ([]BookingMaster, error) {
+	if id == 1 && c.missing {
+		return []BookingMaster{{ID: 9, Name: "Ирина", Specialization: "Стилист"}}, nil
+	}
+	return []BookingMaster{{ID: id, Name: "Ирина", Specialization: []string{"", "Мастер", "Топ-мастер", "Эксперт"}[id]}}, nil
+}
+
+func (c *preferenceCatalog) SearchAvailableSlots(ctx context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
+	c.queries = append(c.queries, q)
+	if q.ServiceID == 1 && !c.primary {
+		return nil, nil
+	}
+	if c.fail {
+		return nil, bookingError(BookingInvalidInput)
+	}
+	start, _ := time.ParseInLocation(time.DateTime, q.Date+" 16:30:00", organizationLocation(ctx))
+	var slots []BookingSlot
+	for _, offset := range []time.Duration{0, 2 * time.Hour, 3 * time.Hour} {
+		at := start.Add(offset)
+		slots = append(slots, BookingSlot{q.BranchID, q.ServiceID, q.ServiceID, at, at.Add(time.Hour)})
+	}
+	return slots, nil
+}
+
+func TestStaffPreference(t *testing.T) {
+	now := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
+	d := botDecision{Intent: "intent_booking_create", BranchIDs: []int64{2}, RequestedService: "женская стрижка", ServiceID: 1, MasterLevel: "standard", Date: "2026-12-17", After: "16:30", AfterExclusive: true}
+	c := &preferenceCatalog{}
+	run := func(prev botState, choice botDecision) botTurn {
+		c.queries = nil
+		return botRun(context.Background(), c, scriptedBotModel{decision: choice}, prev, "Стрижка в четверг после 16:30", botID(), now, false)
+	}
+	for _, missing := range []bool{false, true} {
+		c.missing = missing
+		offer := run(botState{}, d)
+		if len(offer.State.Options) == 0 || offer.State.Options[0].ServiceID != 2 || !strings.Contains(offer.Reply, "3200") || !strings.Contains(offer.Reply, "топ-мастер") || !strings.Contains(offer.Reply, "после 16:30") || offer.State.Options[0].StartAt.Format("15:04") == "16:30" {
+			t.Fatalf("missing=%v reply=%s step=%s queries=%v", missing, offer.Reply, offer.State.Step, c.queries)
+		}
+		pick := botDecision{Intent: d.Intent, Time: offer.State.Options[0].StartAt.Format("15:04"), ServiceID: 1}
+		selected := run(offer.State, pick)
+		if selected.State.Selected == nil || selected.State.Selected.ServiceID != 2 {
+			t.Fatalf("selection %s step=%s queries=%v", selected.Reply, selected.State.Step, c.queries)
+		}
+		confirmed := run(selected.State, botDecision{Intent: d.Intent, Confirm: true})
+		if confirmed.State.Step != "confirmed_draft" || len(c.queries) != 1 || c.queries[0].ServiceID != 2 {
+			t.Fatalf("confirmation %s step=%s queries=%v", confirmed.Reply, confirmed.State.Step, c.queries)
+		}
+		hard := d
+		hard.LevelRequired = true
+		result := run(botState{}, hard)
+		if len(result.State.Options) > 0 || slices.ContainsFunc(c.queries, func(q BookingSlotQuery) bool { return q.ServiceID != 1 }) {
+			t.Fatal("strict level relaxed")
+		}
+	}
+	c.missing, c.primary = false, true
+	if offer := run(botState{}, d); len(offer.State.Options) == 0 || len(c.queries) != 1 || c.queries[0].ServiceID != 1 {
+		t.Fatalf("primary match skipped %v", c.queries)
+	}
+	c.primary, c.fail = false, true
+	failed := run(botState{}, d)
+	if !slices.ContainsFunc(failed.Events, func(e botEvent) bool { return e.Result == "error" && e.Reason == "slot_query_failed" }) || len(failed.State.Options) > 0 {
+		t.Fatal("missing error without debug")
+	}
+}
+
+func TestPreferenceSpec(t *testing.T) {
+	for _, order := range []string{"[expert, top, standard]", "[top, top, standard]"} {
+		sources := maps.Clone(activeSpecBundle.Sources)
+		sources[routerSpecPath] = strings.Replace(sources[routerSpecPath], "alternative_level_order: [standard, top, expert]", "alternative_level_order: "+order, 1)
+		b, err := compileSpecBundle(specBundle{Sources: sources})
+		if order == "[expert, top, standard]" {
+			if err != nil || b.bookingContext.TierOrder[0] != "expert" {
+				t.Fatalf("changed spec: %v", err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "alternative_level_order") {
+			t.Fatalf("invalid order: %v", err)
+		}
+	}
+}
+func TestOptionalNameAndMemory(t *testing.T) {
+	now := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
+	input := memoryInput{New: []memoryLine{{"1", "client", "Желательно к Екатерине", now}}}
+	facts, err := applyMemoryPatch(input, memoryPatch{MasterPreferred: true, Set: []memoryChange{{"Master", "Екатерина Е", "1"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := botDecision{Intent: "intent_booking_create", Date: "2026-12-27", BranchIDs: []int64{2}, RequestedService: "маникюр"}
+	memoryDefaults(context.WithValue(context.Background(), memoryFactsKey{}, facts), &d)
+	if !d.MasterPreferred {
+		t.Fatal("lost optional name")
+	}
+	c := &chosenStaffCatalog{empty: true}
+	m := chosenStaffModel{scriptedBotModel{decision: d}}
+	turn := botRun(context.Background(), c, m, botState{}, "В воскресенье", botID(), now, false)
+	if len(turn.State.Options) == 0 || turn.State.Options[0].MasterID != 2 || !turn.State.OfferOtherStaff {
+		t.Fatalf("optional name: %s %v", turn.Reply, c.queries)
+	}
+	d = botDecision{}
+	memoryDefaults(context.WithValue(context.Background(), memoryFactsKey{}, conversationFacts{"Level": {Value: "standard", LevelRequired: true}}), &d)
+	if !d.LevelRequired || d.MasterLevel != "standard" {
+		t.Fatal("forgot binding level")
+	}
+}
+
+func TestServiceLevelBinding(t *testing.T) {
+	all := []BookingMaster{{ID: 1, Specialization: "Стилист", ServiceIDs: []int64{2}}, {ID: 2, Specialization: "Мастер", ServiceIDs: []int64{2}}, {ID: 3, Specialization: "Стилист", ServiceIDs: []int64{4}}}
+	service := BookingService{ID: 2, Name: "Женская стрижка — Топ-мастер"}
+	if got := serviceStaff(all, service, "top"); len(got) != 1 || got[0].ID != 1 {
+		t.Fatalf("service binding %v", got)
+	}
+	original := activeSpecBundle
+	defer func() { activeSpecBundle = original }()
+	sources := maps.Clone(original.Sources)
+	setSpecTestValue(t, sources, routerSpecPath, false, "bot_booking_context", "use_service_level_binding")
+	changed, err := compileSpecBundle(specBundle{Sources: sources})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeSpecBundle = changed
+	if len(serviceStaff(all, service, "top")) != 0 {
+		t.Fatal("ignored disabled binding")
+	}
+	setSpecTestValue(t, sources, routerSpecPath, "bad", "bot_booking_context", "use_service_level_binding")
+	if _, err := compileSpecBundle(specBundle{Sources: sources}); err == nil {
+		t.Fatal("invalid binding accepted")
+	}
+}

@@ -11,6 +11,10 @@ import (
 )
 
 type bookingPreferences struct {
+	LevelRequired bool `json:",omitempty"`
+	MasterPreferred bool `json:",omitempty"`
+	OfferTier string `json:",omitempty"`
+	OfferOtherStaff bool `json:",omitempty"`
 	BranchFromVisit bool `json:",omitempty"`
 	RequestedMaster string `json:",omitempty"`
 	MasterLevel     string `json:",omitempty"`
@@ -19,6 +23,9 @@ type bookingPreferences struct {
 }
 
 type bookingContextPolicy struct {
+	UseServiceLevel *bool `yaml:"use_service_level_binding"`
+	TierOrder []string `yaml:"alternative_level_order"`
+	TierNames map[string]string `yaml:"level_labels"`
 	Confirmations confirmationPolicy `yaml:"confirmation_history"`
 	HistoryHours int               `yaml:"history_hours"`
 	Levels       map[string]string `yaml:"master_levels"`
@@ -40,6 +47,22 @@ func (p *bookingContextPolicy) compile(source string) error {
 	decline, err := regexp.Compile(`\A(?:` + p.Decline + `)\z`)
 	if err != nil || decline.MatchString("") || decline.MatchString("нет") {
 		return fmt.Errorf("%s: invalid explicit_decline", routerSpecPath)
+	}
+	if p.UseServiceLevel == nil {
+		return fmt.Errorf("%s: missing use_service_level_binding", routerSpecPath)
+	}
+	seen := map[string]bool{}
+	for _, level := range p.TierOrder {
+		if seen[level] || p.Levels[level] == "" {
+			return fmt.Errorf("%s: invalid alternative_level_order", routerSpecPath)
+		}
+		seen[level] = true
+		if strings.TrimSpace(p.TierNames[level]) == "" {
+			return fmt.Errorf("%s: missing level_labels.%s", routerSpecPath, level)
+		}
+	}
+	if len(seen) != len(p.Levels) {
+		return fmt.Errorf("%s: incomplete alternative_level_order", routerSpecPath)
 	}
 	p.decline = decline
 	p.patterns = make(map[string]*regexp.Regexp)
@@ -79,6 +102,7 @@ func (p bookingContextPolicy) eligible(masters []BookingMaster, level string) []
 }
 
 func (s *botState) clearOffer() {
+	s.OfferTier, s.OfferOtherStaff = "", false
 	s.Options, s.Selected, s.OfferID, s.ConfirmedOfferID, s.OfferAt = nil, nil, "", "", time.Time{}
 }
 
@@ -294,7 +318,9 @@ func mergePreferences(s *botState, d botDecision) {
 		if d.AnyMaster {
 			s.MasterLevel, s.RequestedMaster = "", ""
 		}
-		if s.MasterLevel != before.MasterLevel || s.RequestedMaster != before.RequestedMaster || d.AnyMaster {
+		s.LevelRequired = s.MasterLevel != "" && d.LevelRequired
+		s.MasterPreferred = s.RequestedMaster != "" && d.MasterPreferred
+		if s.LevelRequired != before.LevelRequired || s.MasterPreferred != before.MasterPreferred || s.MasterLevel != before.MasterLevel || s.RequestedMaster != before.RequestedMaster || d.AnyMaster {
 			s.Master = BookingMaster{}
 			s.FlexibleBooking = slices.Clone(s.FlexibleBooking)
 			for i := range s.FlexibleBooking {

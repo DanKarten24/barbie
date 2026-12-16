@@ -283,7 +283,7 @@
 
 ## booking_path
 
-Доступные факты — `several_branches`, `branch_available`, `wants_nearest`, `has_date_range`, `previously_flexible`.
+Доступные факты — `several_branches`, `branch_available`, `staff_preference`, `wants_nearest`, `has_date_range`, `previously_flexible`.
 
 | Условное действие | Обязательны все | Нужен хотя бы один |
 |---|---|---|
@@ -483,10 +483,11 @@
 | Условное действие | Обязательны все | Нужен хотя бы один |
 |---|---|---|
 | `ask_branch` | `branch_missing` | — |
+| `ask_branch_for_level` | `master_missing` | — |
 | `ask_date` | `date_missing` | — |
 | `ask_service` | `service_missing` | — |
 | `handoff` | — | — |
-| `master_unavailable` | `master_missing` | — |
+| `master_unavailable` | `master_missing`, `named_master` | — |
 
 Последний исход — `search_slots`.
 

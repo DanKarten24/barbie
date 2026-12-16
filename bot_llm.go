@@ -390,13 +390,14 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in botModel
 			ClearAlternatives                                                                                       bool
 			BranchIDs                                                                                               []int64
 			RequestedService                                                                                        string
+			LevelRequired, MasterPreferred bool
 			MasterLevel, RequestedMaster, Wishes                                                                    string
 			AnyMaster, AnyBranch, ClearTime, ClearWishes, UseLastVisit, ResumeBooking, BranchUnclear, ChangeService bool
 			Date, DateFrom, DateTo, Month, MonthPart, After, Time                                                   string
 			Confirm, Alternative, Nearest, AfterExclusive, DateNeedsClarification                                   bool
 		}
 		usage, err := call(&result)
-		return botDecision{Participants: result.Participants, Alternatives: result.Alternatives, ClearAlternatives: result.ClearAlternatives, MasterLevel: result.MasterLevel, RequestedMaster: result.RequestedMaster, Wishes: result.Wishes,
+		return botDecision{Participants: result.Participants, Alternatives: result.Alternatives, ClearAlternatives: result.ClearAlternatives, LevelRequired: result.LevelRequired, MasterPreferred: result.MasterPreferred, MasterLevel: result.MasterLevel, RequestedMaster: result.RequestedMaster, Wishes: result.Wishes,
 			AnyMaster: result.AnyMaster, AnyBranch: result.AnyBranch, ClearTime: result.ClearTime, ClearWishes: result.ClearWishes,
 			UseLastVisit: result.UseLastVisit, ResumeBooking: result.ResumeBooking, BranchUnclear: result.BranchUnclear, ChangeService: result.ChangeService,
 			BranchIDs: result.BranchIDs, RequestedService: result.RequestedService, Date: result.Date, DateFrom: result.DateFrom, DateTo: result.DateTo, Month: result.Month, MonthPart: result.MonthPart, DateNeedsClarification: result.DateNeedsClarification, After: result.After, AfterExclusive: result.AfterExclusive, Time: result.Time, Confirm: result.Confirm, Alternative: result.Alternative, Nearest: result.Nearest}, usage, err

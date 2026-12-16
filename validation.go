@@ -14,7 +14,7 @@ const questionSpecPath = "specs/modules/shared/next-best-question-builder.yaml"
 var bookingActionSteps = map[string]string{
 	"ask_branch": "branch", "ask_service": "service",
 	"ask_date": "date", "ask_date_month": "date", "ask_date_days": "date",
-	"ask_master": "master", "master_unavailable": "master",
+	"ask_master": "master", "master_unavailable": "master", "ask_branch_for_level": "branch",
 	"no_slots": "date", "no_slots_in_range": "date",
 	"offer_slots": "slot", "clarify_slot": "slot",
 	"ask_confirmation": "confirmation", "confirmed_in_test_only": "confirmed_draft",

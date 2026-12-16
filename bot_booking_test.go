@@ -135,7 +135,7 @@ func TestBotPriceAndUnavailableMasterInReplay(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	model := scriptedBotModel{decision: botDecision{
 		Intent: "intent_booking_create", BranchID: 1, ServiceID: 1,
-		MasterLevel: "top", Date: "2026-12-30", Time: "16:00",
+		MasterLevel: "top", LevelRequired: true, Date: "2026-12-30", Time: "16:00",
 	}}
 	priceModel := model
 	priceModel.decision.PriceOnly = true
@@ -144,7 +144,7 @@ func TestBotPriceAndUnavailableMasterInReplay(t *testing.T) {
 		t.Fatalf("expected catalog price in replay: %+v", price)
 	}
 	unavailable := botRun(context.Background(), botFixture{}, model, botState{}, "Хочу к топ-мастеру", botID(), now, false)
-	if unavailable.DraftFailed || unavailable.Reply != "Поискать запись к другим мастерам?" {
+	if unavailable.DraftFailed || unavailable.Reply != botPrompt("tier_missing") {
 		t.Fatalf("expected a valid unavailable-master draft: %+v", unavailable)
 	}
 	if draftTimesMatch("Могу предложить 16:00 и 18:30", []string{"18:30"}) {

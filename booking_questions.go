@@ -144,7 +144,7 @@ var decisionCapabilities = map[string]decisionCapability{
 	},
 	"booking_path": {
 		anyByAction: map[string][]string{"use_flexible_search": {"branch_available", "several_branches"}},
-		facts:       []string{"several_branches", "branch_available", "wants_nearest", "has_date_range", "previously_flexible"},
+		facts:       []string{"several_branches", "branch_available", "staff_preference", "wants_nearest", "has_date_range", "previously_flexible"},
 		requiredByAction: map[string][]string{
 			"use_flexible_search": {},
 		},
@@ -356,7 +356,8 @@ var decisionCapabilities = map[string]decisionCapability{
 		facts: []string{"master_missing", "named_master", "branch_missing", "service_missing", "date_missing"},
 		requiredByAction: map[string][]string{
 			"handoff":            {},
-			"master_unavailable": {"master_missing"},
+			"master_unavailable": {"master_missing", "named_master"},
+			"ask_branch_for_level": {"master_missing"},
 			"ask_branch":         {"branch_missing"},
 			"ask_service":        {"service_missing"},
 			"ask_date":           {"date_missing"},
