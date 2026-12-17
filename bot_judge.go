@@ -4,10 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type judgeStage struct {
@@ -56,7 +57,7 @@ type judgeSession struct {
 	History          []memoryLine
 	HistoryTruncated bool
 	Decisions        []json.RawMessage
-	Instructions     []string
+	references       map[proposalKey]bool
 	Catalog          map[int64][]BookingService
 	Prices           []string
 	Availability     []any
@@ -69,6 +70,8 @@ func startJudge(ctx context.Context, model botModel, before botState) (context.C
 	}
 	j := &judgeSession{location: organizationLocation(ctx), model: m, Catalog: make(map[int64][]BookingService)}
 	j.Before, _ = json.Marshal(before)
+	j.references = make(map[proposalKey]bool)
+	collectJudgeServices(j.references, before)
 	return context.WithValue(ctx, judgeKey{}, j), j
 }
 func currentJudge(ctx context.Context) *judgeSession {
@@ -88,11 +91,72 @@ func (j *judgeSession) catalog(branch int64, services []BookingService) {
 	j.Catalog[branch] = append([]BookingService(nil), services...)
 }
 func (j *judgeSession) slots(branch, service, master int64, date string, slots []BookingSlot) {
+	if j.references == nil {
+		j.references = make(map[proposalKey]bool)
+	}
+	j.references[proposalKey{branch, service}] = true
+	for _, slot := range slots {
+		j.references[proposalKey{slot.BranchID, slot.ServiceID}] = true
+	}
 	j.Availability = append(j.Availability, struct {
 		Branch, Service, Master int64
 		Date                    string
 		Slots                   []BookingSlot
 	}{branch, service, master, date, append([]BookingSlot(nil), slots...)})
+}
+
+func collectJudgeServices(refs map[proposalKey]bool, state botState) {
+	refs[proposalKey{state.Branch.ID, state.Service.ID}] = true
+	for _, option := range state.FlexibleBooking {
+		refs[proposalKey{option.BranchID, option.ServiceID}] = true
+	}
+	for _, slot := range state.Options {
+		refs[proposalKey{slot.BranchID, slot.ServiceID}] = true
+	}
+	if slot := state.Selected; slot != nil {
+		refs[proposalKey{slot.BranchID, slot.ServiceID}] = true
+	}
+	for _, p := range state.ProposedServices {
+		refs[proposalKey{p.BranchID, p.ServiceID}] = true
+	}
+	if state.ProfileSuggestion != nil {
+		for _, p := range state.ProfileSuggestion.Services {
+			refs[proposalKey{p.BranchID, p.ServiceID}] = true
+		}
+	}
+}
+
+func (j *judgeSession) finalCatalog(turn botTurn) map[int64][]BookingService {
+	refs := make(map[proposalKey]bool)
+	maps.Copy(refs, j.references)
+	collectJudgeServices(refs, turn.State)
+	// Match whole names, including punctuation variants. Keep equal names at
+	// different tiers so a quoted price can be checked against each tier.
+	words := func(s string) string {
+		return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		}), " ")
+	}
+	var mentions strings.Builder
+	for _, text := range append([]string{turn.Message, turn.Reply, turn.State.RequestedService}, j.Prices...) {
+		mentions.WriteString(" " + words(text) + " \n")
+	}
+	result := make(map[int64][]BookingService)
+	for branch, menu := range j.Catalog {
+		names := make(map[string]bool)
+		for _, service := range menu {
+			if service.ID > 0 && (refs[proposalKey{branch, service.ID}] || refs[proposalKey{0, service.ID}]) {
+				names[words(service.Name)] = true
+			}
+		}
+		for _, service := range menu {
+			name := words(service.Name)
+			if name != "" && (names[name] || strings.Contains(mentions.String(), " "+name+" ")) {
+				result[branch] = append(result[branch], service)
+			}
+		}
+	}
+	return result
 }
 
 func (j *judgeSession) capture(component, instruction string, input, output any) {
@@ -101,12 +165,7 @@ func (j *judgeSession) capture(component, instruction string, input, output any)
 			continue
 		}
 		out, _ := json.Marshal(output)
-		index := slices.Index(j.Instructions, instruction)
-		if index < 0 {
-			index = len(j.Instructions)
-			j.Instructions = append(j.Instructions, instruction)
-		}
-		decision, _ := json.Marshal(map[string]any{"Stage": s.ID, "InstructionIndex": index, "Output": json.RawMessage(out)})
+		decision, _ := json.Marshal(map[string]any{"Stage": s.ID, "Output": json.RawMessage(out)})
 		j.Decisions = append(j.Decisions, decision)
 		if s.Enabled {
 			in, _ := json.Marshal(input)
@@ -148,17 +207,26 @@ func (j *judgeSession) input(turn botTurn, job judgeCall) any {
 		data["GreetingRule"] = activeSpecBundle.dailyGreeting
 		data["IntentAction"] = activeSpecBundle.intentActions[turn.State.Intent]
 		rules := map[string][]bookingDecisionRule{}
+		type evidence struct{ Component, Result, Reason string }
+		var events []evidence
 		for _, event := range turn.Events {
 			if event.Checkpoint != "" {
-				rules[event.Checkpoint] = activeSpecBundle.bookingDecisions[event.Checkpoint]
+				for _, rule := range activeSpecBundle.bookingDecisions[event.Checkpoint] {
+					if rule.Action == event.Reason && strings.HasSuffix(event.Detail, " · "+rule.ID) {
+						rules[event.Checkpoint] = append(rules[event.Checkpoint], rule)
+						break
+					}
+				}
+			}
+			if event.Checkpoint != "" || event.HasChanges || event.Result != "ok" || event.Component == "handoff" {
+				events = append(events, evidence{event.Component, event.Result, event.Reason})
 			}
 		}
 		data["Rules"] = rules
-		data["Events"] = turn.Events
+		data["Events"] = events
 		data["Intent"] = turn.Intent
 		data["Decisions"] = j.Decisions
-		data["Instructions"] = j.Instructions
-		data["Catalog"] = j.Catalog
+		data["Catalog"] = j.finalCatalog(turn)
 		data["Prices"] = j.Prices
 		data["Availability"] = j.Availability
 		if turn.AppointmentLookup != nil {

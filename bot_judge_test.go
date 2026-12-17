@@ -92,15 +92,42 @@ func TestJudgeUsesSharedStageRules(t *testing.T) {
 		t.Fatal("wrong stage instructions")
 	}
 	data := j.input(turn, final).(map[string]any)
-	rules := data["Instructions"].([]string)
-	if len(rules) != 2 || rules[0] != botPrompt("conversation_memory") || rules[1] != step.Instruction {
-		t.Fatal("final check lost instructions or duplicated repeated calls")
+	if _, ok := data["Instructions"]; ok || len(j.Decisions) != 3 {
+		t.Fatal("final check must keep outcomes without stage prompts")
 	}
 	for i, raw := range j.Decisions {
-		var d struct{ InstructionIndex *int }
-		if json.Unmarshal(raw, &d) != nil || d.InstructionIndex == nil || *d.InstructionIndex != min(i, 1) {
-			t.Fatal("incorrect decision reference", i)
+		var d map[string]any
+		if json.Unmarshal(raw, &d) != nil || len(d) != 2 || d["Stage"] == nil || d["Output"] != true {
+			t.Fatal("incorrect decision", i)
 		}
+	}
+}
+
+func TestFinalJudgeEvidence(t *testing.T) {
+	_, j := startJudge(context.Background(), polzaModel{config: botModelConfig{Judge: "test", JudgeStages: ",final,"}},
+		botState{Branch: BookingBranch{ID: 1}, Service: BookingService{ID: 1}})
+	j.catalog(1, []BookingService{{ID: 1, Name: "A"}, {ID: 2, Name: "B"}, {ID: 3, Name: "C"},
+		{ID: 4, Name: "Детская стрижка"}, {ID: 5, Name: "B"}, {ID: 6, Name: "unrelated"}})
+	j.catalog(2, []BookingService{{ID: 1, Name: "other branch"}})
+	j.slots(1, 3, 0, "", nil)
+	turn := botTurn{Reply: "Детская стрижка?", State: botState{ProposedServices: []serviceProposal{{BranchID: 1, ServiceID: 2}}},
+		Events: []botEvent{{Component: "noise", Result: "ok"}, {Component: "failed", Result: "error"}}}
+	for checkpoint, rules := range activeSpecBundle.bookingDecisions {
+		if len(rules) > 1 {
+			turn.Events = append(turn.Events, botEvent{Checkpoint: checkpoint, Reason: rules[0].Action, Detail: "path · " + rules[0].ID})
+			break
+		}
+	}
+	data := j.input(turn, judgeCall{Stage: "final"}).(map[string]any)
+	menu := data["Catalog"].(map[int64][]BookingService)
+	raw, err := json.Marshal(data)
+	if err != nil || len(menu) != 1 || len(menu[1]) != 5 || bytes.Contains(raw, []byte("unrelated")) ||
+		bytes.Contains(raw, []byte("noise")) || !bytes.Contains(raw, []byte("failed")) || len(j.Catalog[1]) != 6 {
+		t.Fatal("wrong final evidence", err)
+	}
+	rules := data["Rules"].(map[string][]bookingDecisionRule)
+	if len(rules) != 1 || len(rules[turn.Events[2].Checkpoint]) != 1 {
+		t.Fatal("expected only the selected rule")
 	}
 }
 
