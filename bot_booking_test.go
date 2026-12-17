@@ -373,7 +373,7 @@ func TestBotTraceShowsClarificationDecisionBeforeDraft(t *testing.T) {
 	}
 	want := []string{
 		"Orchestrator · Начало обработки · Контекст подготовлен · Учесть историю и текущий шаг",
-		"Orchestrator · Вызываю Router · Определить цель последнего сообщения",
+		"Orchestrator · Вызываю Router · Определить все вопросы клиента",
 		"Router · Цель обращения не определена",
 		"Orchestrator · Уточнить запрос клиента · Роутер не определил цель обращения",
 		"Orchestrator · Вызываю Conversation UX · Сформулировать черновик для выбранного действия",

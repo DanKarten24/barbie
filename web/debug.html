@@ -13,6 +13,15 @@
       {{else}}<p>{{.Turn.Reply}}</p>{{end}}
     </section>
   </div>
+  {{if .Turn.Questions}}
+  <section class="trace-questions">
+    <h3>Вопросы клиента{{if .Turn.ClientMessages}} · сообщений в запросе — {{.Turn.ClientMessages}}{{end}}</h3>
+    <ul>{{range $i, $q := .Turn.Questions}}
+      <li><span>{{if not $i}}<strong>Основная задача</strong> · {{end}}{{$q.Label}}</span>
+        <span data-outcome="{{$q.Result}}">{{$q.Status}}</span></li>
+    {{end}}</ul>
+  </section>
+  {{end}}
   {{with .Turn.ProfileReport}}
   <section class="trace-finding"><h3>Профиль клиента и предпочтения</h3>
     <p>{{.Decision}} · {{if eq .Source "cache"}}сохранённая сводка{{else if eq .Source "delta"}}обновлены последние визиты{{else}}полная сверка визитов{{end}}</p>

@@ -107,6 +107,7 @@ func (p *sandboxPage) apply(form url.Values, zone *time.Location) bool {
 func (p *sandboxPage) generate(ctx context.Context, tenantID int64, source BookingCatalog, model botModel, trace string, debug bool) (botTurn, error) {
 	var state botState
 	var lines []memoryLine
+	var messages []dialogMessage
 	var history []dialogPreviewLine
 	for i, l := range p.Lines {
 		at, err := sandboxDate(l.At, organizationLocation(ctx))
@@ -122,11 +123,13 @@ func (p *sandboxPage) generate(ctx context.Context, tenantID int64, source Booki
 			continue
 		}
 		lines = append(lines, memoryLine{l.ID, role, l.Text, at})
+		messages = append(messages, dialogMessage{Outgoing: role != "client", Text: l.Text, Timestamp: at.Format(time.RFC3339Nano)})
 		if i < len(p.Lines)-1 {
 			history = append(history, dialogPreviewLine{role, l.Text})
 		}
 	}
 	last := lines[len(lines)-1]
+	ctx = collectClientBatch(messages).context(ctx)
 	ctx = context.WithValue(ctx, bookingTraceKey{}, trace)
 	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
 	ctx = context.WithValue(ctx, botPhoneContextKey{}, bookingPhone(p.Phone))

@@ -223,6 +223,8 @@ type botEvent struct {
 }
 
 type botTurn struct {
+	ClientMessages int `json:",omitempty"`
+	Questions []questionBranch `json:",omitempty"`
 	verified verifiedOffer
 	ProfileReport *profileReport `json:",omitempty"`
 	HistoryContext *dialogContextReport `json:",omitempty"`
@@ -346,6 +348,10 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	original := previous
 	started := time.Now()
 	turn = botTurn{TraceID: trace, Message: message, State: previous, CreatedAt: now}
+	batch, _ := ctx.Value(batchKey{}).(clientBatch)
+	if batch.count > 1 {
+		message, turn.Message, turn.ClientMessages = batch.text, batch.text, batch.count
+	}
 	traceLog := &botTrace{turn: &turn, debug: detailed}
 	ctx = context.WithValue(ctx, botTraceContextKey{}, traceLog)
 	ctx = context.WithValue(ctx, bookingInstantKey{}, now)
@@ -399,7 +405,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 	}()
 	draft := botDraftInput{Message: message}
+	defer func() { turn.finishQuestions(draft.Action) }()
 	var catalogAnswer string
+	var additional []string
 	defer func() {
 		if proposal := state.ProfileSuggestion; proposal != nil && proposal.GuessedBranch && turn.Reply != "" &&
 			!turn.DraftFailed && state.Handoff == nil && (draft.Action == "no_slots" || draft.Action == "no_slots_in_range") {
@@ -408,7 +416,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}()
 	consultedMenus := make(map[int64][]BookingService)
 	defer func() {
-		if catalogAnswer != "" && turn.Reply != "" && !turn.DraftFailed && state.Handoff == nil && !turn.NoReply() && ctx.Err() == nil {
+		if turn.Reply == "" || turn.DraftFailed || state.Handoff != nil || turn.NoReply() || ctx.Err() != nil {
+			return
+		}
+		if len(additional) > 0 {
+			turn.Reply = strings.Join(additional, "\n") + "\n" + turn.Reply
+		}
+		if catalogAnswer != "" {
 			turn.Reply = catalogAnswer + "\n" + turn.Reply
 		}
 	}()
@@ -752,6 +766,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			traceLog.memory(memory)
 		}
 	}
+	if batch.count > 1 {
+		ctx = batch.trimHistory(ctx)
+	}
 	contextEvent := addEvent("orchestrator-start", "ok", "prepare_context", started)
 	contextEvent.Why = "Учесть историю и текущий шаг"
 	if detailed {
@@ -760,7 +777,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		contextEvent.Detail = fmt.Sprintf("Шаг: %s · сообщений из истории: %d",
 			botStepForDebug(previous.Step), len(history))
 	}
-	dispatch("Вызываю Router", "Определить цель последнего сообщения")
+	dispatch("Вызываю Router", "Определить все вопросы клиента")
 	decide := func(checkpoint string, facts map[string]bool) string {
 		rule := selectBookingDecision(activeSpecBundle.bookingDecisions[checkpoint], facts)
 		event := addEvent("orchestrator-route", "ok", rule.Action, time.Now())
@@ -942,7 +959,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		} else {
 			d, usage, err = model.Extract(modelCtx, instruction, in)
 			d.Intent = state.Intent
-			if in.State.Intent == "intent_consultation" || instruction == botBranchInformationInstruction || instruction == botComplaintInstruction || instruction == botAppointmentInstruction {
+			if in.State.Intent == "intent_consultation" || instruction == botBranchInformationInstruction || instruction == botPromoInstruction || instruction == botComplaintInstruction || instruction == botAppointmentInstruction {
 				d.Intent = in.State.Intent
 			}
 		}
@@ -1115,6 +1132,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		if priceOnly {
 			info.PriceRequested = true
 		}
+		turn.questionFacts("intent_consultation", info.PriceRequested, "Стоимость", info.DurationRequested, "длительность")
 		if decide("consultation_scope", map[string]bool{
 			"requires_human": info.RequiresHuman,
 			"no_catalog_fact_requested": !info.PriceRequested && !info.DurationRequested,
@@ -1206,19 +1224,129 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 		return "", ""
 	}
-	switch action {
-	case "read_promo_information":
-		state.Intent, in.State.Intent = d.Intent, d.Intent
-		dispatch("Уточняю вид запроса об акции", "Отличить общие условия Welcome от персонального предложения")
-		query, err := route(in, botPromoInstruction, "booking-extraction", "promo_scope_checked")
+	// Share the verified directory across questions without changing the primary task.
+	var directory []BookingBranch
+	information := func(intent string, in botModelInput) (string, string) {
+		kind := activeSpecBundle.intentActions[intent]
+		in.State.Intent = intent
+		switch kind {
+		case "read_promo_information":
+			dispatch("Уточняю вид запроса об акции", "Отличить общие условия Welcome от персонального предложения")
+			query, err := route(in, botPromoInstruction, "booking-extraction", "promo_scope_checked")
+			if err != nil {
+				return "", ""
+			}
+			if decide("promo_information", map[string]bool{"general_welcome_question": query.GeneralWelcomeQuestion}) == "explain_general_welcome" {
+				return botPrompt("welcome_explanation"), "explain_general_welcome"
+			} else {
+				handoff(intent)
+			}
+			return "", ""
+		case "read_service_information":
+			if attached, _ := ctx.Value(botAttachmentContextKey{}).(bool); attached {
+				handoff("consultation_media_requires_human_assessment_mvp")
+				return "", ""
+			}
+		case "read_branch_information":
+		default:
+			// Never execute an additional appointment operation implicitly.
+			handoff(intent)
+			return "", ""
+		}
+		if directory == nil {
+			catalogStart := time.Now()
+			dispatch("Запрашиваю справочник филиалов", "Определить область справочного запроса")
+			branches, err := booking.GetBranches(ctx)
+			if err != nil {
+				addEvent("branch-directory-read", "error", "branch_lookup_failed", catalogStart)
+				fail("branch_lookup_failed")
+				return "", ""
+			}
+			if len(branches) == 0 {
+				addEvent("branch-directory-read", "empty", "branch_not_configured", catalogStart)
+				fail("branch_not_configured")
+				return "", ""
+			}
+			addEvent("branch-directory-read", "ok", "tenant_catalog", catalogStart)
+			traceLog.catalogBranches(branches)
+			directory = branches
+		}
+		branches := directory
+		in.Branches = branches
+		if kind == "read_service_information" {
+			return consult(in, nil)
+		}
+		in.State.Intent = intent
+		dispatch("Вызываю нормализацию справочного запроса", "Определить филиал и запрошенные данные")
+		query, err := route(in, botBranchInformationInstruction, "booking-extraction", "branch_information_checked")
 		if err != nil {
+			return "", ""
+		}
+		info := query.BranchInformation
+		turn.questionFacts(intent, info.AddressRequested, "Адрес", info.HoursRequested, "график")
+		if !info.AllBranches {
+			useBookingBranch(&query, previous, branches)
+		}
+		lines := make([]string, 0, len(branches))
+		unavailable := false
+		for _, branch := range branches {
+			if !info.AllBranches && !slices.Contains(query.BranchIDs, branch.ID) {
+				continue
+			}
+			address, hours := branch.Address, branch.Hours
+			unavailable = unavailable || (info.AddressRequested && address == "") || (info.HoursRequested && hours == "")
+			parts := []string{shortBranchName(branch.Name)}
+			if info.AddressRequested {
+				parts = append(parts, address)
+			}
+			if info.HoursRequested {
+				parts = append(parts, hours)
+			}
+			lines = append(lines, strings.Join(parts, " — "))
+		}
+		switch decide("branch_information", map[string]bool{
+			"special_schedule_or_access_issue": info.SpecialScheduleOrAccessIssue,
+			"no_matching_branches": len(lines) == 0,
+			"no_branch_fact_requested": !info.AddressRequested && !info.HoursRequested,
+			"facts_unavailable": unavailable,
+		}) {
+		case "handoff":
+			handoff("intent_branch_hours")
+		case "clarify_intent":
+			draft.Action = "clarify_intent"
+		case "answer_branch_information":
+			return strings.Join(lines, "\n"), "answer_branch_information"
+		}
+		return "", ""
+	}
+
+	if len(secondary) != 0 || batch.count > 1 {
+		for _, intent := range append([]string{d.Intent}, secondary...) {
+			turn.Questions = append(turn.Questions, questionBranch{Intent: intent, Result: "pending"})
+		}
+	}
+	for i, intent := range secondary {
+		if action == "handoff" || action == "triage_complaint" {
+			break
+		}
+		if action == "start_booking" && activeSpecBundle.intentActions[intent] == "read_service_information" {
+			continue // Use the normalized booking scope and shared service catalog below.
+		}
+		reply, _ := information(intent, in)
+		if reply == "" {
+			turn.Questions[i+1].Result = "blocked"
 			return turn
 		}
-		if decide("promo_information", map[string]bool{"general_welcome_question": query.GeneralWelcomeQuestion}) == "explain_general_welcome" {
-			draft.Action = "explain_general_welcome"
-			turn.Reply = botPrompt("welcome_explanation")
-		} else {
-			handoff(d.Intent)
+		turn.Questions[i+1].Result = "ready"
+		additional = append(additional, reply)
+	}
+	switch action {
+	case "read_promo_information", "read_branch_information", "read_service_information":
+		if action == "read_promo_information" {
+			state.Intent = d.Intent
+		}
+		if reply, replyAction := information(d.Intent, in); reply != "" {
+			turn.Reply, draft.Action = reply, replyAction
 		}
 		return turn
 	case "check_loyalty_source":
@@ -1672,90 +1800,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			state.Handoff.Severity = severity
 		}
 		return turn
-	case "read_service_information":
-		if attached, _ := ctx.Value(botAttachmentContextKey{}).(bool); attached {
-			handoff("consultation_media_requires_human_assessment_mvp")
-			return turn
-		}
-		catalogStart := time.Now()
-		dispatch("Запрашиваю справочник филиалов", "Установить область консультации")
-		branches, err := booking.GetBranches(ctx)
-		if err != nil {
-			addEvent("branch-directory-read", "error", "branch_lookup_failed", catalogStart)
-			fail("branch_lookup_failed")
-			return turn
-		}
-		if len(branches) == 0 {
-			addEvent("branch-directory-read", "empty", "branch_not_configured", catalogStart)
-			fail("branch_not_configured")
-			return turn
-		}
-		addEvent("branch-directory-read", "ok", "tenant_catalog", catalogStart)
-		traceLog.catalogBranches(branches)
-		in.Branches = branches
-		if reply, replyAction := consult(in, nil); reply != "" {
-			turn.Reply, draft.Action = reply, replyAction
-		}
-		return turn
-	case "read_branch_information":
-		catalogStart := time.Now()
-		dispatch("Запрашиваю справочник филиалов", "Проверить адреса и обычный график работы")
-		branches, err := booking.GetBranches(ctx)
-		if err != nil {
-			addEvent("branch-directory-read", "error", "branch_lookup_failed", catalogStart)
-			fail("branch_lookup_failed")
-			return turn
-		}
-		if len(branches) == 0 {
-			addEvent("branch-directory-read", "empty", "branch_not_configured", catalogStart)
-			fail("branch_not_configured")
-			return turn
-		}
-		addEvent("branch-directory-read", "ok", "tenant_catalog", catalogStart)
-		traceLog.catalogBranches(branches)
-		in.Branches = branches
-		in.State.Intent = d.Intent
-		dispatch("Вызываю нормализацию справочного запроса", "Определить филиал и запрошенные данные")
-		query, err := route(in, botBranchInformationInstruction, "booking-extraction", "branch_information_checked")
-		if err != nil {
-			return turn
-		}
-		info := query.BranchInformation
-		if !info.AllBranches {
-			useBookingBranch(&query, previous, branches)
-		}
-		lines := make([]string, 0, len(branches))
-		unavailable := false
-		for _, branch := range branches {
-			if !info.AllBranches && !slices.Contains(query.BranchIDs, branch.ID) {
-				continue
-			}
-			address, hours := branch.Address, branch.Hours
-			unavailable = unavailable || (info.AddressRequested && address == "") || (info.HoursRequested && hours == "")
-			parts := []string{shortBranchName(branch.Name)}
-			if info.AddressRequested {
-				parts = append(parts, address)
-			}
-			if info.HoursRequested {
-				parts = append(parts, hours)
-			}
-			lines = append(lines, strings.Join(parts, " — "))
-		}
-		switch decide("branch_information", map[string]bool{
-			"special_schedule_or_access_issue": info.SpecialScheduleOrAccessIssue,
-			"no_matching_branches": len(lines) == 0,
-			"no_branch_fact_requested": !info.AddressRequested && !info.HoursRequested,
-			"facts_unavailable": unavailable,
-		}) {
-		case "handoff":
-			handoff("intent_branch_hours")
-		case "clarify_intent":
-			draft.Action = "clarify_intent"
-		case "answer_branch_information":
-			draft.Action = "answer_branch_information"
-			turn.Reply = strings.Join(lines, "\n")
-		}
-		return turn
+
 	case "close_booking_search":
 		// End only the local search. No appointment is modified.
 		if state.Intent == "intent_booking_create" || state.Intent == "" {
@@ -1794,21 +1839,24 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if _, fixture := booking.(botFixture); fixture {
 		catalogSource = "из тестового каталога"
 	}
-	start := time.Now()
-	dispatch("Запрашиваю филиалы "+catalogSource, "Сопоставить филиал из сообщения с каталогом сети")
-	branches, err := booking.GetBranches(ctx)
-	if err != nil {
-		addEvent("branch-directory-read", "error", "branch_lookup_failed", start)
-		fail("branch_lookup_failed")
-		return turn
+	branches := directory
+	if branches == nil {
+		start := time.Now()
+		dispatch("Запрашиваю филиалы "+catalogSource, "Сопоставить филиал из сообщения с каталогом сети")
+		branches, err = booking.GetBranches(ctx)
+		if err != nil {
+			addEvent("branch-directory-read", "error", "branch_lookup_failed", start)
+			fail("branch_lookup_failed")
+			return turn
+		}
+		if len(branches) == 0 {
+			addEvent("branch-directory-read", "empty", "branch_not_configured", start)
+			fail("branch_not_configured")
+			return turn
+		}
+		addEvent("branch-directory-read", "ok", "tenant_catalog", start)
+		traceLog.catalogBranches(branches)
 	}
-	if len(branches) == 0 {
-		addEvent("branch-directory-read", "empty", "branch_not_configured", start)
-		fail("branch_not_configured")
-		return turn
-	}
-	addEvent("branch-directory-read", "ok", "tenant_catalog", start)
-	traceLog.catalogBranches(branches)
 	saveFact := func(field string, fact memoryFact) {
 		if memoryIndex < 0 || fact == snapshot.After[field] {
 			return
@@ -2149,6 +2197,28 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if wording := d.RequestedService; wording != "" {
 		state.RequestedService = wording
 	}
+	if len(secondary) > 0 && decide("booking_consultation", map[string]bool{
+		"consultation_requested": slices.Contains(secondary, "intent_consultation"),
+		"service_unresolved":     state.Service.ID == 0 || state.Branch.ID == 0 || d.ChangeService,
+		"schedule_supplied":      d.Date != "" || d.DateFrom != "" || d.DateTo != "" || d.Time != "" || d.After != "" || d.Nearest || len(d.Alternatives) > 0,
+	}) == "read_service_information" {
+		if attached, _ := ctx.Value(botAttachmentContextKey{}).(bool); attached {
+			handoff("consultation_media_requires_human_assessment_mvp")
+			return turn
+		}
+		query := in
+		query.State = *state
+		scope := d.BranchIDs
+		if state.BranchFromVisit {
+			scope = nil
+		}
+		catalogAnswer, _ = consult(query, scope)
+		if catalogAnswer == "" {
+			turn.question("intent_consultation").Result = "blocked"
+			return turn
+		}
+		turn.question("intent_consultation").Result = "ready"
+	}
 	if p := state.ProfileSuggestion; p != nil {
 		state.BranchFromVisit = p.GuessedBranch
 		if p.Awaiting {
@@ -2354,26 +2424,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			addEvent("orchestrator-model", "ok", "advice_no_clarification", start)
 		}
 	}
-	if len(secondary) > 0 && decide("booking_consultation", map[string]bool{
-		"consultation_requested": slices.Contains(secondary, "intent_consultation"),
-		"service_unresolved":     state.Service.ID == 0 || state.Branch.ID == 0 || d.ChangeService,
-		"schedule_supplied":      d.Date != "" || d.DateFrom != "" || d.DateTo != "" || d.Time != "" || d.After != "" || d.Nearest || len(d.Alternatives) > 0,
-	}) == "read_service_information" {
-		if attached, _ := ctx.Value(botAttachmentContextKey{}).(bool); attached {
-			handoff("consultation_media_requires_human_assessment_mvp")
-			return turn
-		}
-		query := in
-		query.State = *state
-		scope := d.BranchIDs
-		if state.BranchFromVisit {
-			scope = nil
-		}
-		catalogAnswer, _ = consult(query, scope)
-		if catalogAnswer == "" {
-			return turn
-		}
-	}
+
 	branchChoice := d
 	if d.DateNeedsClarification {
 		if len(d.BranchIDs) > 0 {
@@ -2560,7 +2611,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		ask("branch", "ask_branch")
 		return turn
 	}
-	start = time.Now()
+	start := time.Now()
 	dispatch("Запрашиваю услуги "+catalogSource, "Получить каталог выбранного филиала")
 	services, err := booking.GetServices(ctx, state.Branch.ID)
 	if err != nil {

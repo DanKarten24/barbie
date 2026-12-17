@@ -66,6 +66,7 @@ bot_prompts:
   clarify_visit_services: |-
     Подскажите, что из обсуждённого хотите сделать за один визит?
   ux: |-
+    For a multi-question Message render only Action from its structured facts. Other topics are assembled separately. Never add answers or follow-up questions for those other topics.
     When the catalog and schedule cannot be verified for ask_master, ask about preferences without naming unverified staff, prices or availability. Verified master choices are rendered separately.
     Omit opening greetings. The application adds a greeting once per calendar day in the organization's time zone after rendering any reply.
     Write the full customer-facing draft in Russian. Return only a JSON object with one string field Text.

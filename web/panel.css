@@ -354,6 +354,15 @@ nav .settings { margin-top: auto; }
 .trace-summary h3 { margin-bottom: 6px; color: #475569; font-size: 13px; }
 .trace-summary p { white-space: pre-wrap; max-height: 9rem; overflow: auto; }
 .trace-summary p + p { margin-top: 6px; }
+.trace-questions { margin: 0 0 16px; }
+.trace-questions h3 { font-size: 14px; }
+.trace-questions ul { margin: 6px 0 0 9px; padding: 0; list-style: none; }
+.trace-questions li { position: relative; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 5px 0 5px 22px; font-size: 13px; }
+.trace-questions li::before { content: ""; position: absolute; left: 0; top: 0; height: 100%; border-left: 2px solid #cbd5e1; }
+.trace-questions li:last-child::before { height: 50%; }
+.trace-questions li::after { content: ""; position: absolute; left: 0; top: 50%; width: 15px; border-top: 2px solid #cbd5e1; }
+.trace-questions [data-outcome] { color: #92400e; background: #fffbeb; padding: 2px 8px; border-radius: 6px; }
+.trace-questions [data-outcome="included"] { color: #166534; background: #f0fdf4; }
 .trace-finding {
   margin-bottom: 12px; padding: 10px 12px; border-left: 3px solid #c48121;
   border-radius: 4px; background: #fffaef; font-size: 13px; overflow-wrap: anywhere;

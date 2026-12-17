@@ -625,7 +625,7 @@ func generateDialogPreview(ctx context.Context, db *sql.DB, credentials credenti
 		history = dialogReplayHistory(messages[max(0, len(messages)-1-activeSpecBundle.modelLimits.RecentMessages):len(messages)-1])
 	}
 	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
-	ctx = context.WithValue(ctx, botAttachmentContextKey{}, last.HasAttachments)
+	ctx = collectClientBatch(messages).context(ctx)
 	ctx = withDialogIdentity(ctx, db, credentials, current.ID, key, trace, last.Text, through != 0)
 	ctx = withConfirmationHistory(ctx, credentials, current.ID, key)
 	ctx = withConversationMemory(ctx, memoryRequest{db: db, tenant: current.ID, key: key, last: last.Local, clientName: last.Sender, replay: through != 0})
