@@ -37,8 +37,8 @@ func TestHistorySyncDebugSummary(t *testing.T) {
 			t.Fatal(err)
 		}
 		body := w.Body.String()
-		if !strings.Contains(body,"История загружена частично") || strings.Contains(body,"История и контекст") != debug ||
-			debug && (!strings.Contains(body,"Использован снимок памяти") || !strings.Contains(body,"добавлено — 43")) {
+		if !strings.Contains(body,"История загружена частично") || strings.Contains(body,"История и контекст") ||
+			strings.Contains(body,"Использован снимок памяти") || strings.Contains(body,"добавлено — 43") {
 			t.Fatal("unexpected sync report",debug)
 		}
 	}
