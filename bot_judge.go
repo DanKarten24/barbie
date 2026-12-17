@@ -173,7 +173,11 @@ func (job judgeCall) prompt() string {
 	if job.Stage == "final" {
 		key = "quality_final"
 	}
-	return botPrompt("quality_check") + "\n" + botPrompt(key)
+	prompt := botPrompt("quality_check") + "\n" + botPrompt(key)
+	if job.Stage == "route" {
+		prompt += "\n" + botPrompt("quality_route")
+	}
+	return prompt
 }
 
 // No request-scoped trace or mutable conversation state is shared with the worker.

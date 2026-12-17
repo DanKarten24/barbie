@@ -590,11 +590,11 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		path string
 		keys []string
 	}{
-		{routerSpecPath, []string{botRouterInstruction,
+		{routerSpecPath, []string{botRouterInstruction, "response_needed",
 			"staff_levels", "staff_strength", "salon_clock", "visit_branch", "booking_branch_focus", "service_fragments", "booking_calendar", "booking_availability",
 			"untrusted_context", "price_only", "prior_preferences", "structured_normalization", "calendar_relations", "ordinals", "history_filters", "context_precedence", botBranchInstruction, botServiceInstruction, botTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
 		{"specs/core/orchestrator.yaml", []string{"clarify",
-			"quality_step", "quality_final",
+			"quality_step", "quality_final", "quality_route",
 			"quality_check", "example_prefix", "alternative_example", "output_contract", "array_type", "date_type", "time_type", "month_type", "fix_preamble", "fix_object", "fix_syntax", "fix_duplicate", "fix_trailing", "fix_extra", "fix_incomplete", "fix_type", "fix_format", "fix_repeat", "fix_parent", "fix_missing", "example_intent", "example_text", "example_severity", "example_mode", "example_fact"}},
 		{uxSpecPath, []string{"ux",
 			"master_unavailable_instruction", "response_order", "missing_branch_name", "missing_master_name", "unknown_price", "eligibility_note", "replacement_slots_found", "change_service_reply", "change_service_summary", "cancel_summary", "reschedule_summary", "current_master", "unknown_past_master", "same_master", "different_master", "past_master", "handoff_summary", "price_exact", "price_range", "duration_minutes", "service_details", "branch_details", "slot_line", "slot_master", "day_label", "visit_time", "last_time_pair", "clarify_visit_services", "ask_branch_addresses", "ask_previous_branch", "booking_confirmation", "close_booking_search"}},
@@ -626,6 +626,8 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		}
 	}
 	for key, rules := range map[string][]string{
+		botRouterInstruction: {"response_needed"},
+		"quality_route": {"response_needed"},
 		"conversation_memory":  {"staff_levels", "staff_strength", "visit_branch", "booking_branch_focus", "service_fragments"},
 		"memory_usage":         {"visit_branch"},
 		"prior_preferences":    {"visit_branch"},

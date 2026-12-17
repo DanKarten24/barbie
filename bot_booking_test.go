@@ -267,6 +267,77 @@ func TestDeclineKeepsAlternativesAndExistingVisits(t *testing.T) {
 	}
 }
 
+func TestOptionalCloseAfterAgreement(t *testing.T) {
+	offer := dialogPreviewLine{"operator", "Записываю вас на утро. Хотели бы вы также рассмотреть другую услугу?"}
+	change := dialogPreviewLine{"operator", "Прошу прощения, перепутала время. После обеда удобно?"}
+	yes := dialogPreviewLine{"client", "Да, без проблем"}
+	for _, tc := range []struct {
+		history []dialogPreviewLine
+		reply string
+	}{
+		{[]dialogPreviewLine{offer, change, yes}, "Другие процедуры пока не нужны, спасибо))"},
+		{[]dialogPreviewLine{offer}, "Пока без дополнений"},
+		{[]dialogPreviewLine{{"operator", "Готово!"}, {"operator", "Хотите ещё что-нибудь?"}}, "Больше ничего не надо, спасибо!"},
+	} {
+		ctx := context.WithValue(context.Background(), dialogPreviewContextKey{}, tc.history)
+		model := scriptedBotModel{decision: botDecision{Intent:"intent_booking_create"}, failDraft:true}
+		turn := botRun(ctx, nil, model, botState{}, tc.reply, botID(), time.Now(), true)
+		if !turn.NoReply() || turn.Reply != "" || turn.DraftFailed || turn.State.Handoff != nil {
+			t.Fatal("reopened task", turn.Intent, turn.Reply)
+		}
+	}
+	for _, tc := range []struct {
+		history []dialogPreviewLine
+		reply string
+	}{
+		{nil, "Без дополнений"},
+		{[]dialogPreviewLine{offer}, "Нет, запишите на другой день"},
+		{[]dialogPreviewLine{offer}, "Другие услуги не нужны, а сколько стоит основная?"},
+		{[]dialogPreviewLine{offer}, "Без дополнений, отмените запись"},
+		{[]dialogPreviewLine{offer, change}, "Без дополнений"},
+		{[]dialogPreviewLine{offer, {"client","А как вас найти?"}}, "Без дополнений"},
+		{[]dialogPreviewLine{{"operator","Хотите ещё что-нибудь?"}}, "Больше ничего не надо"},
+		{[]dialogPreviewLine{{"operator","Записываю вас. Какой филиал? Хотите ещё услугу?"}}, "Без дополнений"},
+	} {
+		if activeSpecBundle.language.optionalClose(tc.reply, tc.history) {
+			t.Fatal("suppressed a possible action", tc.reply)
+		}
+	}
+	d := botDecision{Intent:"intent_booking_create"}
+	if activeSpecBundle.language.correctRoute(&d, botState{Pending:[]string{"branch"}}, "Без дополнений", offer) != "" {
+		t.Fatal("lost pending choice")
+	}
+}
+
+func TestOptionalClosePolicy(t *testing.T) {
+	src := maps.Clone(activeSpecBundle.Sources)
+	setSpecTestValue(t, src, routerSpecPath, "CLOSE_TEST", "bot_prompts", "response_needed")
+	setSpecTestValue(t, src, routerSpecPath, "^extras$", "bot_language", "patterns", "optional_refusal")
+	b, err := compileSpecBundle(specBundle{Sources:src})
+	if err != nil || !b.language.optionalClose("extras", []dialogPreviewLine{{"operator","Готово! Хотите ещё что-нибудь?"}}) {
+		t.Fatal("ignored close settings", err)
+	}
+	prompts, err := loadBotPrompts(src)
+	if err != nil || strings.Count(prompts[botRouterInstruction], "CLOSE_TEST") != 1 || strings.Count(prompts["quality_route"], "CLOSE_TEST") != 1 {
+		t.Fatal("missing shared rule", err)
+	}
+	if !strings.Contains((judgeCall{Stage:"route"}).prompt(), botPrompt("quality_route")) ||
+		strings.Contains((judgeCall{Stage:"memory"}).prompt(), botPrompt("quality_route")) {
+		t.Fatal("wrong quality stage")
+	}
+	for _, key := range []string{"optional_offer","optional_refusal","main_arranged","agreement_only","revised_offer"} {
+		bad := maps.Clone(src)
+		setSpecTestValue(t, bad, routerSpecPath, "(", "bot_language", "patterns", key)
+		if _, err := compileSpecBundle(specBundle{Sources:bad}); err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatal(key, err)
+		}
+	}
+	setSpecTestValue(t, src, routerSpecPath, "", "bot_prompts", "response_needed")
+	if _, err := loadBotPrompts(src); err == nil || !strings.Contains(err.Error(), "response_needed") {
+		t.Fatal("missing rule accepted", err)
+	}
+}
+
 func TestBotNoReplyUsesRouterAndPreservesBooking(t *testing.T) {
 	previous := botState{Intent: "intent_booking_create", Step: "confirmation", Pending: []string{"confirmation"}, ExpectedAnswerFor: "confirmation"}
 	model := scriptedBotModel{decision: botDecision{Intent: "no_reply"}, failDraft: true}

@@ -62,6 +62,9 @@ func (p *languagePolicy) compile(source string, levels map[string]string) error 
 	}
 	captures := map[string]int{"appointment_phone_yes": 0, "appointment_phone_no": 0, "opening_greeting": 0, "existing_service_change": 0, "assigned_master": 0, "master_change_request": 0, "past_master_reference": 0, "appointment_named_service": 1, "appointment_terms": 0, "russian_months": 3, "named_day": 5, "ordinal_day": 4, "haircut_gender_word": 1, "staff_words": 0, "branch_brand": 0, "open_availability": 0, "calendar_hint": 0, "street_prefix": 0, "house_suffix": 0}
 	captures["any_master"] = 0
+	for _, key := range []string{"optional_refusal", "optional_offer", "main_arranged", "revised_offer", "agreement_only"} {
+		captures[key] = 0
+	}
 	captures["phone_followup"] = 0
 	captures["phone_other_person"] = 0
 	captures["phone_correction"] = 0
@@ -90,12 +93,12 @@ func (p *languagePolicy) compile(source string, levels map[string]string) error 
 	}
 	seen := map[string]bool{}
 	for _, rule := range p.Routes {
-		if seen[rule.Rule] || len(rule.From) == 0 || !slices.Contains([]string{"assigned_master", "existing_service_change", "replacement_days", "explicit_decline", "price_only"}, rule.Rule) {
+		if seen[rule.Rule] || len(rule.From) == 0 || !slices.Contains([]string{"assigned_master", "existing_service_change", "replacement_days", "optional_close", "explicit_decline", "price_only"}, rule.Rule) {
 			return invalid("route_corrections." + rule.Rule)
 		}
 		seen[rule.Rule] = true
 		for _, intent := range rule.From {
-			if !slices.Contains([]string{"intent_booking_create", "intent_consultation", "unknown", "no_reply"}, intent) {
+			if !(rule.Rule == "optional_close" && intent == "booking_declined") && !slices.Contains([]string{"intent_booking_create", "intent_consultation", "unknown", "no_reply"}, intent) {
 				return invalid("route_corrections.from")
 			}
 		}
@@ -175,6 +178,31 @@ func (p languagePolicy) replacementDays(message string, history []dialogPreviewL
 	return from, to
 }
 
+// Correct only an unambiguous close. Leave other discourse patterns to the router.
+// Look backwards through at most one accepted correction and the adjacent salon replies.
+func (p languagePolicy) optionalClose(message string, history []dialogPreviewLine) bool {
+	matches := func(key, text string) bool { return p.compiled[key].MatchString(text) }
+	if !matches("optional_refusal", message) || len(history) == 0 {
+		return false
+	}
+	i := len(history)-1
+	if history[i].Role == "client" {
+		if !matches("agreement_only", history[i].Text) || i < 2 || history[i-1].Role != "operator" ||
+			!matches("revised_offer", history[i-1].Text) || strings.Count(history[i-1].Text, "?") != 1 {
+			return false
+		}
+		i -= 2
+	}
+	if history[i].Role != "operator" || !matches("optional_offer", history[i].Text) || strings.Count(history[i].Text, "?") > 1 {
+		return false
+	}
+	if matches("main_arranged", history[i].Text) {
+		return true
+	}
+	return i > 0 && history[i-1].Role == "operator" && !strings.Contains(history[i-1].Text, "?") &&
+		matches("main_arranged", history[i-1].Text)
+}
+
 // Only the registered handlers may correct an intent. None authorizes a write.
 func (p languagePolicy) correctRoute(d *botDecision, previous botState, message string, history ...dialogPreviewLine) string {
 	for _, r := range p.Routes {
@@ -200,6 +228,12 @@ func (p languagePolicy) correctRoute(d *botDecision, previous botState, message 
 				continue
 			}
 			*d = botDecision{Intent: "intent_booking_reschedule"}
+		case "optional_close":
+			if d.PriceOnly || d.NewBooking || len(d.Secondary) > 0 || len(previous.Pending) > 0 ||
+				previous.ExpectedAnswerFor != "" || !p.optionalClose(message, history) {
+				continue
+			}
+			*d = botDecision{Intent: "no_reply"}
 		case "explicit_decline":
 			if len(d.Secondary) != 0 || d.PriceOnly || previous.ConfirmedOfferID != "" || !activeSpecBundle.bookingContext.decline.MatchString(strings.TrimSpace(message)) {
 				continue

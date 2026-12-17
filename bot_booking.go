@@ -941,6 +941,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			"replacement_days": "Перенос записи между двумя датами",
 			"assigned_master": "Вопрос о назначенном мастере",
 			"existing_service_change": "Изменение услуги в существующей записи",
+			"optional_close": "Клиент отказался только от дополнения к согласованной услуге",
 			"explicit_decline": "Явный отказ от подбора",
 			"price_only": "Вопрос только о цене",
 		}[correction]
