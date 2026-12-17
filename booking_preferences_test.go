@@ -150,6 +150,21 @@ func TestSelectOfferedDay(t *testing.T) {
 		!sameBotSlot(*pick.State.Selected, first) || pick.State.ConfirmedOfferID != "" || strings.Contains(pick.Reply, botPrompt("choice_partial")) {
 		t.Fatalf("%s %s %+v", pick.State.Step, pick.Reply, b.queries)
 	}
+	s.Wishes = "после обеда, желательно мастер или топ-мастер"
+	for _, wishes := range []string{"", s.Wishes, "предпочтительно мастер или топ-мастер после обеда"} {
+		ctx := context.WithValue(context.Background(), memoryFactsKey{}, conversationFacts{
+			"Wishes": {Value: "после обеда; две предпочтительные категории"},
+		})
+		edit := d
+		edit.Wishes = wishes
+		m := alternativeFixtureModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}, edit}
+		b.queries = nil
+		got := botRun(ctx, b, m, s, "давайте на 20", botID(), now, false)
+		if got.State.Selected == nil || !sameBotSlot(*got.State.Selected, first) || got.State.Step != "confirmation" ||
+			got.State.Wishes != s.Wishes || len(b.queries) != 1 || got.State.ConfirmedOfferID != "" {
+			t.Errorf("wishes=%q step=%s queries=%v", wishes, got.State.Step, b.queries)
+		}
+	}
 	b.fail = true
 	failed := run(s, d, "давайте на 20")
 	if failed.State.Selected != nil || !slices.ContainsFunc(failed.Events, func(e botEvent) bool { return e.Result == "error" }) {

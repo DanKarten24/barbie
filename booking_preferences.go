@@ -100,6 +100,9 @@ func (p preferencePolicy) selectOfferedDay(s botState, d *botDecision, message s
 	d.Date, d.Time = date, selected.StartAt.Format("15:04")
 	d.Alternatives, d.Confirm = nil, false
 	d.RequestedService = s.RequestedService
+	// A day-only acceptance cannot edit the wishes attached to this offer.
+	// Memory and extraction may paraphrase them between otherwise identical turns.
+	d.Wishes, d.ClearWishes = s.Wishes, false
 }
 
 func hasChoices(alts []BookingAlternative, field string) bool {
