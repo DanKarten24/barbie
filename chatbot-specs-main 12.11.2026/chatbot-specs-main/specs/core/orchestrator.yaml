@@ -61,10 +61,10 @@ bot_alternative_example:
 bot_model_limits:
   # Проверка качества, память диалога и общие параметры вызовов.
   quality_history_messages: 120
-  quality_output_tokens: 2048
+  quality_output_tokens: 4096
   quality_concurrency: 4
-  quality_batch_seconds: 120
-  quality_check_seconds: 25
+  quality_batch_seconds: 300
+  quality_check_seconds: 60
   memory_batch_messages: 40
   memory_batch_bytes: 24000
   memory_context_messages: 12
