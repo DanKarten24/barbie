@@ -448,12 +448,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		trace = out.trace
 	}
 	reported := false
-	page := struct {
-		Error   string
-		Turn    botTurn
-		Debug   bool
-		Through int64
-	}{Through: through}
+	page := dialogPreviewPage{Through: through}
 	defer func() {
 		if r.Context().Err() != nil {
 			return
@@ -463,11 +458,51 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		}
 		renderChecked(w, "dialog-preview", page)
 	}()
+	// Verify ownership before using this tenant's provider credential.
 	messages, err := queryDialogMessages(ctx, db, current.ID, key, 0, 0, through)
 	if err != nil {
 		page.Error = "История диалога недоступна."
 		return
 	}
+	if len(messages) == 0 {
+		page.Error = "Выбранное сообщение недоступно."
+		return
+	}
+	ctx = context.WithValue(ctx, bookingTraceKey{}, trace)
+	var report dialogContextReport
+	refresh := func() ([]dialogMessage, error) {
+		if key.Provider == "umnico" {
+			stats, syncErr := syncDialogHistory(ctx, db, credentials, current.ID, key)
+			report.sync(stats, syncErr == nil)
+		}
+		return previewPrefix(ctx, db, current.ID, key, through)
+	}
+	for attempt := 1; attempt <= activeSpecBundle.modelLimits.HistoryRefreshAttempts; attempt++ {
+		report.Attempts = attempt
+		messages, err = refresh()
+		if err != nil {
+			page.Error = "История диалога недоступна."
+			return
+		}
+		if !generateDialogPreview(ctx, db, credentials, current, user, key, trace, messages, &page, &reported, &report, refresh) {
+			return
+		}
+	}
+	// A busy conversation is not a provider failure.
+	reported = true
+	page.Error = "Переписка продолжает меняться. Обновите ответ после следующего сообщения."
+}
+
+type dialogPreviewPage struct {
+	Error   string
+	Turn    botTurn
+	Debug   bool
+	Through int64
+}
+
+// Return true only if the generated draft is stale and must be regenerated.
+func generateDialogPreview(ctx context.Context, db *sql.DB, credentials credentialStore, current tenant, user account, key dialogKey, trace string, messages []dialogMessage, page *dialogPreviewPage, reported *bool, report *dialogContextReport, refresh func() ([]dialogMessage, error)) (retry bool) {
+	through := page.Through
 	if !canPreviewDialog(messages) {
 		if through != 0 {
 			page.Error = "Выбранное сообщение недоступно."
@@ -505,7 +540,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	if through == 0 {
 		state, history = previewBookingContext(stored, version, messages)
 	} else {
-		history = dialogReplayHistory(messages[:len(messages)-1])
+		history = dialogReplayHistory(messages[max(0, len(messages)-1-activeSpecBundle.modelLimits.RecentMessages):len(messages)-1])
 	}
 	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, history)
 	ctx = context.WithValue(ctx, botAttachmentContextKey{}, last.HasAttachments)
@@ -554,11 +589,32 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	if through != 0 {
 		source = "dialog_replay"
 	}
+	if ctx.Err() == nil {
+		latest, readErr := refresh()
+		if readErr != nil || !samePreviewPrefix(messages, latest) {
+			logUnsavedEvents(db, current.ID, page.Turn)
+			page.Turn = botTurn{}
+			if readErr != nil {
+				page.Error = "Не удалось проверить актуальность переписки."
+				return false
+			}
+			return true
+		}
+	}
+	if key.Provider == "umnico" {
+		if page.Turn.HistoryContext == nil {
+			page.Turn.HistoryContext = &dialogContextReport{}
+		}
+		h := page.Turn.HistoryContext
+		h.Total, h.Attempts = len(messages), report.Attempts
+		h.Complete, h.SyncedAt = report.Complete, report.SyncedAt
+		h.Fetched, h.Added, h.Updated = report.Fetched, report.Added, report.Updated
+	}
 	defer storeBotDebugTrace(ctx, db, page.Debug && user.Role == "admin", current.ID, source, user.Login, id, through, page.Turn)
 	if ctx.Err() != nil {
-		reported = true
+		*reported = true
 		logInterruptedTurn(db, current.ID, page.Turn, ctx.Err())
-		if r.Context().Err() == nil {
+		if ctx.Err() == context.DeadlineExceeded {
 			page.Turn = botTurn{}
 			page.Error = "Истекло время подготовки ответа. Попробуйте ещё раз."
 		}
@@ -571,15 +627,12 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	if page.Turn.DraftFailed {
 		page.Error = "Модель не сформировала подходящий черновик."
 	}
+	return false
 }
 
 func finishDialogPreview(ctx context.Context, db *sql.DB, tenantID int64, login, id string, version, through int64, turn botTurn, debug bool) error {
 	if through != 0 {
-		for _, event := range turn.Events {
-			if event.LogID == 0 && (event.Result == "error" || ((event.Model != "" || event.Component == "YCLIENTS" || event.Tokens != nil) && event.Result != "ok")) {
-				writeTraceAlert(db, tenantID, event.Component, event.Result+" · "+event.Reason, caller(0), turn.TraceID)
-			}
-		}
+		logUnsavedEvents(db, tenantID, turn)
 	} else {
 		// Once generation has finished, allow the short database transaction to finish
 		// even if the browser navigates away. Never detach model or provider requests.

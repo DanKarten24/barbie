@@ -152,7 +152,9 @@ function remember(rows) {
     messageAliases.set(sourceKey, id);
     if (!matchingKey) historyIdentities.set(identity, id);
     const previous = messages.get(id);
-    if (!previous || (row.Local && !previous.Local)) {
+    if (!previous || (row.Local && (!previous.Local || row.Text !== previous.Text ||
+      row.Timestamp !== previous.Timestamp || row.Sender !== previous.Sender ||
+      row.Outgoing !== previous.Outgoing || row.HasAttachments !== previous.HasAttachments))) {
       messages.set(id, row);
       changed = true;
     }
@@ -297,6 +299,18 @@ async function loadHistory(more) {
 }
 
 if (historyPane) {
+  // A preview can import older messages or edits without advancing the visible tail.
+  document.querySelector(".chat-example")?.addEventListener("load", async () => {
+    try {
+      const current = await readPage({history:"local"});
+      if (remember(current.Messages)) drawHistory();
+      if (current.Next && streams[0].done) {
+        streams[0].cursor = current.Next;
+        streams[0].done = false;
+        older.hidden = false;
+      }
+    } catch { failed = true; older.hidden = false; }
+  });
   older.onclick = () => loadHistory(true);
   loadHistory(false);
 }

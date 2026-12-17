@@ -59,6 +59,7 @@ type memoryPatch struct {
 }
 
 type memoryInput struct {
+	Archive *memoryArchive `json:",omitempty"`
 	ClientName   string `json:",omitempty"`
 	Previous     conversationFacts
 	Context, New []memoryLine
@@ -166,7 +167,7 @@ func memoryDigests(lines []memoryLine, bot bool, name ...string) []string {
 
 func validMemoryField(field string) bool {
 	switch field {
-	case "Service", "Branch", "Master", "Level", "Schedule", "Wishes", "GenderHint", "OtherRecipient":
+	case "Service", "Branch", "Master", "Level", "Schedule", "OriginalSchedule", "Wishes", "GenderHint", "OtherRecipient":
 		return true
 	}
 	return false
@@ -368,6 +369,9 @@ func firstReplyTime(lines []memoryLine, now time.Time, replay bool) time.Time {
 }
 
 type memoryResult struct {
+	memoryArchive
+	HistoryCount int
+	HistoryTimes []time.Time
 	greetingAt    time.Time
 	historyLoaded bool
 	digest string
@@ -410,6 +414,7 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	// Use the full, cursor-bounded history even on a memory cache hit.
 	if j := currentJudge(ctx); j != nil { j.history(lines) }
 	result.historyLoaded = true
+	result.selectHistory(lines)
 	result.greetingAt = firstReplyTime(lines, now, r.replay)
 	name := memoryClientName(r.clientName)
 	if r.sandbox == nil && r.botID == "" {
@@ -447,6 +452,13 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	normalizeServiceFact(facts)
 	result.Before = facts
 	limits := activeSpecBundle.modelLimits
+	// Cold loads and backfills rebuild the active task in bounded batches.
+	// Older messages still participate in the digest and archive search.
+	if len(lines)-offset > limits.RecentMessages {
+		offset = len(lines)-limits.RecentMessages
+		facts = conversationFacts{}
+		result.Before = nil
+	}
 	for offset < len(lines) {
 		end := offset
 		size := 0
@@ -455,11 +467,15 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 			end++
 		}
 		input := memoryInput{ClientName: name, Previous: facts, Context: lines[max(0, offset-limits.MemoryContextMessages):offset], New: lines[offset:end]}
+		if end == len(lines) {
+			input.Archive = result.memoryArchive.available()
+		}
 		// Only expose previous preferences as background if the sole missing
 		// message is the current one. Never default from an unverified update.
 		if end == len(lines) && end-offset == 1 {
 			result.Prior = maps.Clone(facts)
 			delete(result.Prior, "Schedule")
+			delete(result.Prior, "OriginalSchedule")
 		}
 		patch, usage, err := model.remember(ctx, input)
 		turn.Usage.add(usage)
@@ -500,11 +516,6 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	// Keep future explicit dates across midnight, expire stale relative requests.
 	if schedule, ok := facts["Schedule"]; ok && !schedule.current(now) {
 		delete(result.After, "Schedule")
-	}
-	for _, line := range lines[max(0, len(lines)-1-limits.RecentMessages) : len(lines)-1] {
-		if line.Text != "" && !line.SentAt.Before(lines[len(lines)-1].SentAt.Add(-time.Duration(activeSpecBundle.bookingContext.HistoryHours)*time.Hour)) {
-			result.Recent = append(result.Recent, dialogPreviewLine{line.Role, line.Text})
-		}
 	}
 	return result, nil
 }
@@ -675,7 +686,7 @@ func normalizeMemoryValue(field, value string) string {
 		if level := activeSpecBundle.language.LevelAliases[serviceKey(value)]; level != "" {
 			return level
 		}
-	case "Schedule":
+	case "Schedule", "OriginalSchedule":
 		if m := singleSchedule.FindStringSubmatch(value); m != nil && m[2] != "" {
 			return m[1] + " " + strings.Repeat("0", 2-len(m[2])) + m[2] + ":" + m[3]
 		}

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"slices"
 	"strings"
 	"time"
@@ -61,6 +62,11 @@ func (p *languagePolicy) compile(source string, levels map[string]string) error 
 	}
 	captures := map[string]int{"appointment_phone_yes": 0, "appointment_phone_no": 0, "opening_greeting": 0, "existing_service_change": 0, "assigned_master": 0, "master_change_request": 0, "past_master_reference": 0, "appointment_named_service": 1, "appointment_terms": 0, "russian_months": 3, "named_day": 5, "ordinal_day": 4, "haircut_gender_word": 1, "staff_words": 0, "branch_brand": 0, "open_availability": 0, "calendar_hint": 0, "street_prefix": 0, "house_suffix": 0}
 	captures["any_master"] = 0
+	captures["replacement_source_day"] = 1
+	captures["replacement_target_day"] = 1
+	captures["history_agreement"] = 0
+	captures["history_preference"] = 0
+	captures["history_term"] = 0
 	p.compiled = make(map[string]*regexp.Regexp)
 	for key, raw := range p.Patterns {
 		count, ok := captures[key]
@@ -80,7 +86,7 @@ func (p *languagePolicy) compile(source string, levels map[string]string) error 
 	}
 	seen := map[string]bool{}
 	for _, rule := range p.Routes {
-		if seen[rule.Rule] || len(rule.From) == 0 || !slices.Contains([]string{"assigned_master", "existing_service_change", "explicit_decline", "price_only"}, rule.Rule) {
+		if seen[rule.Rule] || len(rule.From) == 0 || !slices.Contains([]string{"assigned_master", "existing_service_change", "replacement_days", "explicit_decline", "price_only"}, rule.Rule) {
 			return invalid("route_corrections." + rule.Rule)
 		}
 		seen[rule.Rule] = true
@@ -142,13 +148,44 @@ func botMonthNumber(name string) time.Month {
 	return 0
 }
 
+// Only adjacent customer turns can supply the other half of a replacement.
+// The extractor still resolves month and year using the branch's calendar.
+func (p languagePolicy) replacementDays(message string, history []dialogPreviewLine) (int, int) {
+	m := p.compiled["replacement_source_day"].FindStringSubmatchIndex(message)
+	if m == nil || m[2] < 0 {
+		return 0, 0
+	}
+	prefix := strings.TrimSpace(message[:m[0]])
+	if prefix == "" && len(history) > 0 && history[len(history)-1].Role == "client" {
+		prefix = history[len(history)-1].Text
+	}
+	target := p.compiled["replacement_target_day"].FindStringSubmatch(prefix)
+	if target == nil {
+		return 0, 0
+	}
+	from, err := strconv.Atoi(message[m[2]:m[3]])
+	to, targetErr := strconv.Atoi(target[1])
+	if err != nil || targetErr != nil || from == to || from < 1 || from > 31 || to < 1 || to > 31 {
+		return 0, 0
+	}
+	return from, to
+}
+
 // Only the registered handlers may correct an intent. None authorizes a write.
-func (p languagePolicy) correctRoute(d *botDecision, previous botState, message string) string {
+func (p languagePolicy) correctRoute(d *botDecision, previous botState, message string, history ...dialogPreviewLine) string {
 	for _, r := range p.Routes {
 		if !slices.Contains(r.From, d.Intent) {
 			continue
 		}
 		switch r.Rule {
+		case "replacement_days":
+			if d.PriceOnly || previous.Intent == "intent_booking_create" && previous.Step != "" && previous.ConfirmedOfferID == "" {
+				continue
+			}
+			if from, _ := p.replacementDays(message, history); from == 0 {
+				continue
+			}
+			*d = botDecision{Intent: "intent_booking_reschedule"}
 		case "assigned_master":
 			if d.PriceOnly || !assignedMasterQuestion(message) {
 				continue

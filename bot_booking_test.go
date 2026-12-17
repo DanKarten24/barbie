@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -643,6 +644,80 @@ func (a *mutationLookupFixture) SearchAvailableSlots(ctx context.Context, q Book
 		return nil, errors.New("unexpected replacement search scope")
 	}
 	return a.botFixture.SearchAvailableSlots(ctx, q)
+}
+
+func TestReplacementDayRouting(t *testing.T) {
+	p := activeSpecBundle.language
+	for _, tc := range []struct {
+		prefix, message string
+		move            bool
+	}{
+		{"Здравствуйте!\nПодскажите, а 22-ого к Ольге можно записаться?", "Вместо 23", true},
+		{"", "Можно на 14 вместо 15?", true},
+		{"", "Вместо 23", false},
+		{"", "Гоголя 22 вместо 23", false},
+		{"", "Давайте в 15:00 вместо 16:00", false},
+	} {
+		d := botDecision{Intent: "intent_booking_create"}
+		p.correctRoute(&d, botState{}, tc.message, dialogPreviewLine{Role: "client", Text: tc.prefix})
+		if (d.Intent == "intent_booking_reschedule") != tc.move {
+			t.Fatal(tc, d.Intent)
+		}
+	}
+	d := botDecision{Intent: "intent_booking_create"}
+	p.correctRoute(&d, botState{Intent: d.Intent, Step: "slot"}, "на 14 вместо 15")
+	if d.Intent != "intent_booking_create" {
+		t.Fatal("unfinished booking lost")
+	}
+	sources := maps.Clone(activeSpecBundle.Sources)
+	setSpecTestValue(t, sources, routerSpecPath, "^from ([0-9]+)$", "bot_language", "patterns", "replacement_source_day")
+	var edited languagePolicy
+	if err := edited.compile(sources[routerSpecPath], activeSpecBundle.bookingContext.Levels); err != nil {
+		t.Fatal(err)
+	}
+	if from, to := edited.replacementDays("from 15", []dialogPreviewLine{{Role: "client", Text: "на 14"}}); from != 15 || to != 14 {
+		t.Fatal(from, to)
+	}
+	setSpecTestValue(t, sources, routerSpecPath, "invalid", "bot_language", "patterns", "replacement_target_day")
+	var bad languagePolicy
+	if err := bad.compile(sources[routerSpecPath], activeSpecBundle.bookingContext.Levels); err == nil || !strings.Contains(err.Error(), "replacement_target_day") {
+		t.Fatal(err)
+	}
+}
+
+func TestReplacementChecksOriginalBeforeSlots(t *testing.T) {
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	catalog := &mutationLookupFixture{appointmentLookupFixture: &appointmentLookupFixture{appointment: BookingAppointment{
+		BranchID: 2, StartAt: now.AddDate(0, 0, 3), MasterID: 1, MasterName: "Ирина К.", Services: []BookingService{{ID: 1}},
+	}}}
+	ctx := context.WithValue(context.Background(), botPhoneContextKey{}, "79991234567")
+	ctx = context.WithValue(ctx, dialogPreviewContextKey{}, []dialogPreviewLine{{Role: "client", Text: "А 14-го к Ирине можно записаться?"}})
+	// Deliberately simulate a wrong initial intent and inverted dates.
+	model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", Date: "2026-12-14", BranchIDs: []int64{2},
+		AppointmentRequest: botAppointmentRequest{Mode: "current", Fact: "general", MutationSupported: true, TargetDate: "2026-12-15", MasterFilter: "Ирина"}}}
+	run := func() botTurn { return botRun(ctx, catalog, model, botState{}, "Вместо 15", botID(), now, false) }
+	turn := run()
+	if !slices.ContainsFunc(turn.Events, func(e botEvent) bool { return e.Result == "error" && e.Reason == "replacement_dates_reversed" }) {
+		t.Fatal(turn.Events)
+	}
+	if turn.Intent != "intent_booking_reschedule" || turn.State.Handoff == nil || catalog.calls != 1 || catalog.searches != 1 || !strings.Contains(turn.State.Handoff.Summary, "Найдены окна") {
+		t.Fatal(turn, catalog.calls, catalog.searches)
+	}
+	model.decision.AppointmentRequest.TargetTime = "03:17"
+	turn = run()
+	if turn.State.Handoff == nil || strings.Contains(turn.State.Handoff.Summary, "Найдены окна") || catalog.searches != 2 {
+		t.Fatal(turn)
+	}
+	catalog.appointment.MasterName = "Анна"
+	run()
+	if catalog.searches != 2 {
+		t.Fatal("looked up a different specialist")
+	}
+	model.decision.AppointmentRequest.TargetDate = "2026-12-16"
+	turn = run()
+	if !slices.ContainsFunc(turn.Events, func(e botEvent) bool { return e.Result == "error" && e.Reason == "replacement_dates_conflict" }) {
+		t.Fatal(turn.Events)
+	}
 }
 
 func TestBotPreparesMutationsWithoutWrites(t *testing.T) {

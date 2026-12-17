@@ -13,9 +13,33 @@
       {{else}}<p>{{.Turn.Reply}}</p>{{end}}
     </section>
   </div>
+  {{with .Turn.HistoryContext}}
+  <section class="trace-finding">
+    <h3>История и контекст</h3>
+    <p>{{if .Complete}}История синхронизирована{{else}}Полнота истории не подтверждена{{end}}{{if not .SyncedAt.IsZero}} · последняя синхронизация {{.SyncedAt.Format "02.01.2006 15:04:05 UTC-07:00"}}{{end}}</p>
+    <p>Сообщений до выбранного включительно — {{.Total}}. За все проверки получено из Umnico с повторами — {{.Fetched}}, добавлено — {{.Added}}, обновлено — {{.Updated}}.</p>
+    {{if .MemoryLoaded}}
+    <p>Контекст модели до текущего сообщения — {{.Recent}} недавних сообщений. Из архива добавлено фрагментов с договорённостями — {{.Agreements}}, с предпочтениями — {{.Preferences}}, по теме запроса — {{.Relevant}}.</p>
+    <p>{{if .CacheHit}}Использован снимок памяти{{else}}Для обновления памяти обработано сообщений — {{.Processed}}{{end}}.</p>
+    {{else}}<p>Память не загружена.</p>{{end}}
+    {{if gt .Attempts 1}}<p>Ответ пересобран после изменения переписки. Попыток — {{.Attempts}}.</p>{{end}}
+  </section>
+  {{end}}
   {{if .Turn.JudgeCount}}
   <section class="trace-finding"><h3>Проверка качества</h3>
     <div data-judge="{{.Turn.TraceID}}" data-count="{{.Turn.JudgeCount}}">Проверка выполняется…</div>
+  </section>
+  {{end}}
+  {{with .Turn.HistoryContext}}
+  <section class="trace-finding">
+    <h3>История и контекст</h3>
+    <p>{{if .Complete}}История синхронизирована{{else}}Полнота истории не подтверждена{{end}}{{if not .SyncedAt.IsZero}} · последняя синхронизация {{.SyncedAt.Format "02.01.2006 15:04:05 UTC-07:00"}}{{end}}</p>
+    <p>Сообщений до выбранного включительно — {{.Total}}. За все проверки получено из Umnico с повторами — {{.Fetched}}, добавлено — {{.Added}}, обновлено — {{.Updated}}.</p>
+    {{if .MemoryLoaded}}
+    <p>Контекст модели до текущего сообщения — {{.Recent}} недавних сообщений. Из архива добавлено фрагментов с договорённостями — {{.Agreements}}, с предпочтениями — {{.Preferences}}, по теме запроса — {{.Relevant}}.</p>
+    <p>{{if .CacheHit}}Использован снимок памяти{{else}}Для обновления памяти обработано сообщений — {{.Processed}}{{end}}.</p>
+    {{else}}<p>Память не загружена.</p>{{end}}
+    {{if gt .Attempts 1}}<p>Ответ пересобран после изменения переписки. Попыток — {{.Attempts}}.</p>{{end}}
   </section>
   {{end}}
   {{if .Turn.JudgeCount}}

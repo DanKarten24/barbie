@@ -234,7 +234,13 @@ type modelEntity struct {
 
 func botModelPayload(ctx context.Context, in botModelInput, intents []string, stage string) any {
 	history, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
+	details, _ := ctx.Value(memoryHistoryKey{}).(memoryHistory)
+	if len(history) == 0 || len(history) != len(details.Times) {
+		details = memoryHistory{}
+	}
 	catalog := struct {
+		Archive *memoryArchive `json:",omitempty"`
+		HistoryTimes []time.Time `json:",omitempty"`
 		Participants any `json:",omitempty"`
 		Alternatives any `json:",omitempty"`
 		bookingPreferences
@@ -259,7 +265,8 @@ func botModelPayload(ctx context.Context, in botModelInput, intents []string, st
 		CurrentDateTime: in.Now.Format(time.RFC3339), TimeZone: in.Now.Location().String(),
 		Tomorrow: in.Now.AddDate(0, 0, 1).Format(time.DateOnly), Weekday: in.Now.Weekday().String(),
 		MasterLevels: slices.Sorted(maps.Keys(activeSpecBundle.bookingContext.Levels)),
-		History:      history, Message: in.Message, Today: in.Now.Format("2006-01-02"), Intent: in.State.Intent, Step: in.State.Step,
+		History: history, HistoryTimes: details.Times, Archive: details.Archive,
+		Message: in.Message, Today: in.Now.Format("2006-01-02"), Intent: in.State.Intent, Step: in.State.Step,
 		ExpectedAnswerFor: in.State.ExpectedAnswerFor,
 		RequestedService:  in.State.RequestedService,
 		ProposedServices:  in.State.ProposedServices,
@@ -342,11 +349,12 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in botModel
 		var result struct {
 			BranchIDs        []int64
 			Supported        bool
-			Date, Time, TargetDate, ServiceChange string
+			Date, Time, TargetDate, TargetTime, MasterFilter, ServiceChange string
 		}
 		usage, err := call(&result)
 		return botDecision{BranchIDs: result.BranchIDs, Date: result.Date, Time: result.Time, AppointmentRequest: botAppointmentRequest{
 			Mode: "current", Fact: "general", MutationSupported: result.Supported, ServiceChange: result.ServiceChange, TargetDate: result.TargetDate,
+			MasterFilter: strings.TrimSpace(result.MasterFilter), TargetTime: result.TargetTime,
 		}}, usage, err
 	case botAppointmentInstruction:
 		prompt := botPrompt(instruction)

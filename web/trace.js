@@ -64,7 +64,7 @@ function traceRenderMemory(container, facts) {
   const labels = {
     Service: "Услуги", Master: "Мастер", Level: "Уровень мастера",
     GenderHint: "Пол", OtherRecipient: "Запись не для себя",
-    Branch: "Филиал", Schedule: "Дата и время", Wishes: "Пожелания",
+    Branch: "Филиал", Schedule: "Дата и время", OriginalSchedule: "Исходная дата и время", Wishes: "Пожелания",
   };
   const doc = container.ownerDocument;
   const list = doc.createElement("ul");

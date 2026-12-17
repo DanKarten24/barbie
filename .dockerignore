@@ -24,6 +24,9 @@
 !webhook.go
 !umnico_webhook.go
 !dialogs.go
+!sync_history.go
+!memory_history.go
+!dialog_context.go
 !dialog_profiles.go
 !booking.go
 !booking_cli.go

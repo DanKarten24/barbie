@@ -107,7 +107,11 @@ func saveIncomingMessage(ctx context.Context, db *sql.DB, tenantID int64, provid
 		INSERT INTO messages (
 			tenant_id, provider, account_id, conversation_id, channel_id, message_id,
 			webhook_id, sender, body, has_attachments, sent_at, outgoing
-		) VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, $11, $12)
+		) SELECT $1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, $11, $12
+		WHERE NOT EXISTS (
+			SELECT 1 FROM messages WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4
+			AND webhook_id IS NULL AND message_id=$6 AND body=$9 AND has_attachments=$10 AND sent_at=$11 AND outgoing=$12
+		)
 		ON CONFLICT DO NOTHING
 		RETURNING tenant_id, provider, account_id, conversation_id
 		)

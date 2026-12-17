@@ -141,6 +141,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go runDialogProfiles(ctx, db, credentials)
+	go runHistorySync(ctx, db, credentials)
 	go runBotDebugCleanup(ctx, db)
 	go runPopularity(ctx, credentials)
 	result := make(chan error, 1)

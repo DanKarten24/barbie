@@ -69,7 +69,11 @@ bot_model_limits:
   memory_batch_bytes: 24000
   memory_context_messages: 12
   memory_value_characters: 600
-  recent_messages: 24
+  recent_messages: 40
+  history_context_bytes: 48000
+  history_reference_lines: 12
+  history_reference_radius: 3
+  history_refresh_attempts: 2
   profile_timeout_seconds: 2
   retry_initial_seconds: 1
   max_corrections: 1

@@ -81,6 +81,7 @@ type botAppointmentRequest struct {
 	MutationSupported bool
 	ServiceChange string `json:",omitempty"`
 	TargetDate string
+	TargetTime string `json:",omitempty"`
 	Mode string
 	Fact string
 }
@@ -219,6 +220,7 @@ type botEvent struct {
 }
 
 type botTurn struct {
+	HistoryContext *dialogContextReport `json:",omitempty"`
 	ReferenceAt time.Time `json:",omitzero"`
 	AppointmentLookup *appointmentLookupSummary `json:"-"`
 	JudgeCount int `json:",omitempty"`
@@ -678,6 +680,14 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		memory, err := req.resolve(memoryCtx, extractor, &turn)
 		cancel()
 		greetingAt, historyLoaded = memory.greetingAt, memory.historyLoaded
+		if historyLoaded {
+			ctx = context.WithValue(ctx, dialogPreviewContextKey{}, memory.Recent)
+			ctx = memory.withHistory(ctx)
+			if req.key.Provider == "umnico" {
+				turn.HistoryContext = memoryReport(memory)
+				turn.HistoryContext.MemoryLoaded = err == nil
+			}
+		}
 		if err != nil {
 			reason := memoryFailureReason(err)
 			event := addEvent("conversation-memory", "error", reason, start)
@@ -689,7 +699,6 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			}
 		} else {
 			ctx = context.WithValue(ctx, memoryFactsKey{}, memory.After)
-			ctx = context.WithValue(ctx, dialogPreviewContextKey{}, memory.Recent)
 			reason := "Использованы сохранённые параметры"
 			if memory.Processed > 0 {
 				reason = "Обновлены параметры диалога"
@@ -926,8 +935,10 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if err != nil {
 		return turn
 	}
-	if correction := activeSpecBundle.language.correctRoute(&d, previous, message); correction != "" {
+	recentHistory, _ := ctx.Value(dialogPreviewContextKey{}).([]dialogPreviewLine)
+	if correction := activeSpecBundle.language.correctRoute(&d, previous, message, recentHistory...); correction != "" {
 		reason := map[string]string{
+			"replacement_days": "Перенос записи между двумя датами",
 			"assigned_master": "Вопрос о назначенном мастере",
 			"existing_service_change": "Изменение услуги в существующей записи",
 			"explicit_decline": "Явный отказ от подбора",
@@ -1118,6 +1129,21 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			return turn
 		}
 		mode, fact := request.AppointmentRequest.Mode, request.AppointmentRequest.Fact
+		if action == "prepare_reschedule" && request.AppointmentRequest.MutationSupported {
+			if from, to := activeSpecBundle.language.replacementDays(message, recentHistory); from != 0 {
+				source, se := time.Parse(time.DateOnly, request.Date)
+				target, te := time.Parse(time.DateOnly, request.AppointmentRequest.TargetDate)
+				switch {
+				case se == nil && te == nil && source.Day() == to && target.Day() == from:
+					addEvent("booking-extraction", "error", "replacement_dates_reversed", time.Now())
+					request.Date, request.AppointmentRequest.TargetDate = request.AppointmentRequest.TargetDate, request.Date
+				case se != nil || te != nil || source.Day() != from || target.Day() != to:
+					addEvent("booking-extraction", "error", "replacement_dates_conflict", time.Now())
+					handoff(d.Intent)
+					return turn
+				}
+			}
+		}
 		comparison := request.AppointmentRequest.ComparisonDate
 		if mode == "current" && fact == "master" && !mutation && assignedMasterQuestion(message) {
 			// A past day in "тот, который был ..." describes the previous visit.
@@ -1182,7 +1208,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		switch decide("appointment_lookup_scope", map[string]bool{
 			"records_adapter_missing": !readable,
 			"lookup_mode_unsupported": (mode != "current" && mode != "last_visit") || !allowedOrdinal ||
-				!botHistoryFiltersAllowed(request) || (mutation && request.AppointmentRequest.MasterFilter != ""),
+				!botHistoryFiltersAllowed(request) || (action == "prepare_cancel" && request.AppointmentRequest.MasterFilter != ""),
 			"requested_fact_unsupported": !slices.Contains([]string{"time", "master", "service", "branch", "general"}, fact) && !(mode == "current" && fact == "list"),
 			"mutation_scope_unsupported": mutation && !request.AppointmentRequest.MutationSupported,
 			"target_date_invalid": action == "prepare_reschedule" && !changeService &&
@@ -1257,6 +1283,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 					(mode == "current" && (!item.StartAt.After(today) || item.Attendance < 0)) ||
 					(mode == "current" && !currentRead &&
 						((request.Date != "" && item.StartAt.In(today.Location()).Format(time.DateOnly) != request.Date) ||
+							(action == "prepare_reschedule" && request.AppointmentRequest.MasterFilter != "" && !staffNameMatches(request.AppointmentRequest.MasterFilter, item.MasterName)) ||
 							(request.Time != "" && item.StartAt.In(today.Location()).Format("15:04") != request.Time))) ||
 					(mode == "last_visit" && (item.Attendance != 1 || !item.StartAt.Before(today) ||
 						!botVisitMatchesFilters(item, request.AppointmentRequest)))
@@ -1408,9 +1435,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			case "check_replacement_slots":
 				item := items[0]
 				target := request.AppointmentRequest.TargetDate
+				targetLabel := target
+				if clock := request.AppointmentRequest.TargetTime; clock != "" {
+					targetLabel += " " + clock
+				}
 				handoff(d.Intent)
 				state.Handoff.Summary = renderBotPrompt("reschedule_summary",
-					"{branch}", shortBranchName(branch.Name), "{time}", item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04"), "{target}", target)
+					"{branch}", shortBranchName(branch.Name), "{time}", item.StartAt.In(today.Location()).Format("02.01.2006 в 15:04"), "{target}", targetLabel)
 				if decide("replacement_search", map[string]bool{
 					"target_in_past": target < today.Format(time.DateOnly),
 					"service_scope_missing": len(item.Services) != 1 || item.Services[0].ID == 0,
@@ -1430,6 +1461,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				addEvent("slot-search", "ok", "branch_service_master_date_verified", start)
 				valid, rejected := botFilterSlots(slots, branch.ID, item.Services[0].ID, item.MasterID,
 					[]BookingMaster{{ID: item.MasterID}}, target, "", false, today)
+				if clock := request.AppointmentRequest.TargetTime; clock != "" {
+					valid = slices.DeleteFunc(valid, func(slot BookingSlot) bool {
+						return slot.StartAt.In(today.Location()).Format("15:04") != clock
+					})
+				}
 				traceSlots(ctx, branch.ID, item.Services[0].ID, item.MasterID, target, botState{}, slots, valid, rejected)
 				if len(valid) != 0 {
 					state.Handoff.Summary += " " + botPrompt("replacement_slots_found")

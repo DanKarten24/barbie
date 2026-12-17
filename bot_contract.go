@@ -64,7 +64,7 @@ func contractNode(t reflect.Type, key string) *botContract {
 		switch key {
 		case "Date", "DateFrom", "DateTo", "TargetDate", "ExcludedDates":
 			c.layout = time.DateOnly
-		case "After", "Time":
+		case "After", "Time", "TargetTime":
 			c.layout = "15:04"
 		case "Month":
 			c.layout = "2006-01"
@@ -161,6 +161,9 @@ func formatIssue(reason, correction string) *botFormatIssue {
 // A model can put arbitrary data in keys. Only surface trusted field names
 // from other stages. Never echo values or unknown keys in diagnostics or retries.
 func knownOutputKey(key string) bool {
+	if key == "TargetTime" {
+		return true
+	}
 	if _, ok := reflect.TypeOf(botDecision{}).FieldByName(key); ok {
 		return true
 	}

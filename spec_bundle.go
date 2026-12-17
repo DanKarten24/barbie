@@ -73,6 +73,10 @@ type botModelLimits struct {
 	MemoryContextMessages int `yaml:"memory_context_messages"`
 	MemoryValueCharacters int `yaml:"memory_value_characters"`
 	RecentMessages int `yaml:"recent_messages"`
+	HistoryContextBytes int `yaml:"history_context_bytes"`
+	HistoryReferenceLines int `yaml:"history_reference_lines"`
+	HistoryReferenceRadius int `yaml:"history_reference_radius"`
+	HistoryRefreshAttempts int `yaml:"history_refresh_attempts"`
 	ProfileTimeoutSeconds int `yaml:"profile_timeout_seconds"`
 	RetryInitialSeconds int `yaml:"retry_initial_seconds"`
 	MaxCorrections int `yaml:"max_corrections"`
@@ -444,6 +448,18 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	}
 	if limits.RecentMessages < 1 || limits.RecentMessages > 500 {
 		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.recent_messages")
+	}
+	if limits.HistoryContextBytes < 1024 || limits.HistoryContextBytes > 262144 {
+		return nil, errors.New(orchestratorPath + ": invalid bot_model_limits.history_context_bytes")
+	}
+	if limits.HistoryReferenceLines < 1 || limits.HistoryReferenceLines > 100 {
+		return nil, errors.New(orchestratorPath + ": invalid bot_model_limits.history_reference_lines")
+	}
+	if limits.HistoryReferenceRadius < 1 || limits.HistoryReferenceRadius > limits.HistoryReferenceLines {
+		return nil, errors.New(orchestratorPath + ": invalid bot_model_limits.history_reference_radius")
+	}
+	if limits.HistoryRefreshAttempts < 1 || limits.HistoryRefreshAttempts > 4 {
+		return nil, errors.New(orchestratorPath + ": invalid bot_model_limits.history_refresh_attempts")
 	}
 	if limits.ProfileTimeoutSeconds < 1 || limits.ProfileTimeoutSeconds > 60 {
 		return nil, errors.New("specs/core/orchestrator.yaml: invalid bot_model_limits.profile_timeout_seconds")
