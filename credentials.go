@@ -24,6 +24,7 @@ const (
 )
 
 type credentialStore struct {
+	catalog    *ycCache
 	db         *sql.DB
 	key        cipher.AEAD
 	webhookKey []byte
@@ -48,7 +49,7 @@ func openCredentialStore(db *sql.DB, path string) (credentialStore, error) {
 	}
 	mac := hmac.New(sha256.New, key)
 	_, _ = mac.Write([]byte("barbie/inbound-webhooks/v1"))
-	return credentialStore{db: db, key: aead, webhookKey: mac.Sum(nil)}, nil
+	return credentialStore{db: db, key: aead, webhookKey: mac.Sum(nil), catalog: &ycCache{}}, nil
 }
 
 func credentialContext(tenantID int64, name credentialName) []byte {
@@ -88,7 +89,16 @@ func (s credentialStore) save(ctx context.Context, tenantID int64, updates []cre
 			}
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, update := range updates {
+		if update.name == yclientsUser || update.name == yclientsPartner {
+			s.catalog.invalidate(tenantID)
+			break
+		}
+	}
+	return nil
 }
 
 func (s credentialStore) writeCredential(ctx context.Context, tx *sql.Tx, tenantID int64, update credentialUpdate) error {

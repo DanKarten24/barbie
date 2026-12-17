@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -42,9 +43,14 @@ func bookingError(code BookingErrorCode) error { return &BookingError{Code: code
 func (b yclientsBooking) request(ctx context.Context, operation, path string, q url.Values, body any, privileged bool, dest any) (total int, err error) {
 	started := time.Now()
 	status := 0
+	cacheHit := false
 	var rateLimitLogID int64
 	defer func() {
 		trace, _ := ctx.Value(bookingTraceKey{}).(string)
+		if cacheHit && err == nil {
+			slog.DebugContext(ctx, "yclients cache hit", "operation", operation, "tenant_id", b.tenantID, "trace_id", trace)
+			return
+		}
 		fields := []any{"operation", operation, "tenant_id", b.tenantID,
 			"trace_id", trace, "status", status, "duration_ms", time.Since(started).Milliseconds(), "error", err}
 		if detailed, _ := ctx.Value(diagnosticsContextKey{}).(bool); detailed {
@@ -99,6 +105,28 @@ func (b yclientsBooking) request(ctx context.Context, operation, path string, q 
 	endpoint := b.baseURL + path
 	if len(q) != 0 {
 		endpoint += "?" + q.Encode()
+	}
+	var validated json.RawMessage
+	if cache, ttl := b.cacheFor(ctx, operation); cache != nil && method == http.MethodGet {
+		key := ycCacheKey{b.tenantID, operation, endpoint, sha256.Sum256([]byte(auth))}
+		entry, leader, readErr := cache.acquire(ctx, key)
+		if readErr != nil {
+			return 0, readErr
+		}
+		if !leader {
+			if json.Unmarshal(entry.data, dest) != nil {
+				return 0, bookingError(BookingUnavailable)
+			}
+			cacheHit = true
+			return entry.total, nil
+		}
+		defer func() {
+			if ctx.Err() != nil && err != nil {
+				cache.finish(key, entry, ttl, nil, 0, nil)
+				return
+			}
+			cache.finish(key, entry, ttl, validated, total, err)
+		}()
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, input)
 	if err != nil {
@@ -155,6 +183,7 @@ func (b yclientsBooking) request(ctx context.Context, operation, path string, q 
 		Total int `json:"total_count"`
 	}
 	_ = json.Unmarshal(envelope.Meta, &meta)
+	validated = envelope.Data
 	return meta.Total, nil
 }
 

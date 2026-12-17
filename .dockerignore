@@ -28,6 +28,7 @@
 !booking.go
 !booking_cli.go
 !yclients_booking.go
+!yclients_cache.go
 !bot_panel.go
 !bot_booking.go
 !appointment_upcoming.go

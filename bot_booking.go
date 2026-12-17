@@ -334,6 +334,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	traceLog := &botTrace{turn: &turn, debug: detailed}
 	ctx = context.WithValue(ctx, botTraceContextKey{}, traceLog)
 	ctx = context.WithValue(ctx, bookingInstantKey{}, now)
+	ctx = withSlotCache(ctx)
 	state := &turn.State
 	if detailed {
 		traceLog.last = traceParameters(previous)
@@ -2507,6 +2508,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		"awaiting_confirmation": previous.Step == "confirmation",
 		"same_offer": previous.OfferID == state.OfferID,
 	}) == "recheck_slot" {
+		ctx = withFreshAvailability(ctx)
 		slots, err := search()
 		switch decide("after_confirmation_recheck", map[string]bool{
 			"read_failed": err != nil,
@@ -3357,6 +3359,7 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 		"no_alternative": !f.Decision.Alternative,
 		"no_nearest_request": !f.Decision.Nearest,
 	}) == "recheck_slot" {
+		f.Context = withFreshAvailability(f.Context)
 		var choices []BookingSlot
 		primary := candidates
 		if f.Previous.OfferTier != "" || f.Previous.OfferOtherStaff {
