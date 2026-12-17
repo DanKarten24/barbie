@@ -111,7 +111,7 @@ func (s *profileSuggestion) menu(branch int64, menu []BookingService) []BookingS
 
 func profileTimeOnly(alts []BookingAlternative) bool {
 	return !slices.ContainsFunc(alts, func(a BookingAlternative) bool {
-		return len(a.BranchIDs)+len(a.PreferredBranchIDs)+len(a.ExcludedBranchIDs) != 0 || alternativeMasters(a)
+		return len(a.BranchIDs)+len(a.PreferredBranchIDs)+len(a.ExcludedBranchIDs) != 0 || alternativeMasters(a) || hasChoices(alts,"service") || hasChoices(alts,"level") || hasChoices(alts,"price")
 	})
 }
 

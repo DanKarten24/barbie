@@ -568,6 +568,9 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if err := bundle.dialogPolicy.compile(bundle.Sources[routerSpecPath]); err != nil {
 		return nil, err
 	}
+	for _,level:=range bundle.dialogPolicy.Choices.PairLevels {
+		if bundle.bookingContext.Levels[level]=="" {return nil,fmt.Errorf("%s: invalid bot_dialog_policy.choices.pair_levels",routerSpecPath)}
+	}
 	if err := bundle.language.compile(bundle.Sources[routerSpecPath], bundle.bookingContext.Levels); err != nil {
 		return nil, err
 	}
@@ -622,6 +625,7 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		{uxSpecPath, []string{"service_branch_addresses", "service_single_address", "service_missing_in_branch", "service_missing_in_network"}},
 		{slotOfferSpecPath, []string{"tier_single", "tier_cost", "tier_other_branch"}},
 		{slotOfferSpecPath, []string{"range_gap","range_span","range_scope","range_master","range_row","range_earlier","range_cost","range_other_staff"}},
+		{slotOfferSpecPath, []string{"choice_slot","choice_partial","choice_browse","choice_unknown","choice_empty"}},
 		{slotOfferSpecPath, []string{"master_choice_at", "master_choice_day", "master_choice_catalog", "master_choice_price", "master_choice_name", "master_choice_level", "master_choice_question", "master_choice_single", "master_choice_unavailable"}},
 		{uxSpecPath, []string{"proposal_line", "proposal_named", "proposal_cost", "proposal_times", "proposal_question", "proposal_multiple"}},
 		{branchInformationSpecPath, []string{botBranchInformationInstruction}},
@@ -711,6 +715,7 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		"master_choice_at": {"{branch}", "{day}", "{time}", "{service}"},
 		"master_choice_day": {"{branch}", "{day}", "{service}"},
 		"master_choice_catalog": {"{branch}", "{service}"},
+		"choice_slot": {"{slot}","{master}","{service}","{price}"},
 		"master_choice_price": {"{master}", "{price}"},
 		"master_choice_name": {"{master}"},
 		"master_choice_level": {"{master}", "{level}"},

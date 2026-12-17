@@ -41,6 +41,7 @@ type BookingTimeWindow struct {
 	FromExclusive, ToExclusive bool
 }
 type BookingAlternative struct {
+	Preferences []BookingPreference
 	BranchIDs, PreferredBranchIDs, ExcludedBranchIDs       []int64
 	DateRanges                                             []BookingDateRange
 	ExcludedDates                                          []string
@@ -125,6 +126,11 @@ func updateAlternatives(state *botState, d *botDecision, branches []BookingBranc
 		// A scalar correction replaces only that dimension. Never edit prior snapshots.
 		for i := range alts {
 			a := &alts[i]
+			if len(a.Preferences)>0 {
+				a.Preferences=slices.DeleteFunc(slices.Clone(a.Preferences),func(p BookingPreference)bool{
+					return dateChange&&(p.Field=="date"||p.Field=="weekday") || d.ClearTime&&p.Field=="time" || d.ChangeService&&p.Field=="service"
+				})
+			}
 			if dateChange {
 				a.DateRanges = nil
 				a.ExcludedDates = nil
@@ -144,10 +150,10 @@ func updateAlternatives(state *botState, d *botDecision, branches []BookingBranc
 			}
 		}
 	}
-	if len(d.Alternatives) == 0 && (dateChange || branchChange || d.ClearTime || d.After != "" || d.Time != "" || d.AnyMaster || d.RequestedMaster != "") {
+	if len(d.Alternatives) == 0 && (dateChange || branchChange || d.ClearTime || d.After != "" || d.Time != "" || d.AnyMaster || d.RequestedMaster != "" || d.ChangeService) {
 		var distinct []BookingAlternative
 		for _, a := range alts {
-			if len(a.BranchIDs)+len(a.PreferredBranchIDs)+len(a.ExcludedBranchIDs)+len(a.DateRanges)+len(a.ExcludedDates)+len(a.TimeWindows) == 0 && !alternativeMasters(a) {
+			if len(a.Preferences)+len(a.BranchIDs)+len(a.PreferredBranchIDs)+len(a.ExcludedBranchIDs)+len(a.DateRanges)+len(a.ExcludedDates)+len(a.TimeWindows) == 0 && !alternativeMasters(a) {
 				continue
 			}
 			if !slices.ContainsFunc(distinct, func(b BookingAlternative) bool { return reflect.DeepEqual(a, b) }) {

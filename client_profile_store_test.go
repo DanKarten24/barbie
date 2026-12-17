@@ -72,6 +72,26 @@ func TestClientProfilePostgres(t *testing.T) {
 		VALUES (1,'umnico','713','456','789','9990000001',now());
 		INSERT INTO umnico_client_links(tenant_id,account_id,customer_id,company_id,client_id) VALUES (1,'713','789',900,10);
 	`)
+	t.Run("booking preferences", func(t *testing.T) {
+		req := memoryRequest{tenant: 1, db: db, login: "test"}
+		if _, err := db.ExecContext(ctx, `INSERT INTO conversation_memory(tenant_id,scope,digest,message_count,facts)
+			SELECT id,$1,'choices',1,'{"Level":{"Value":"standard"}}' FROM tenants`, req.scope()); err != nil {
+			t.Fatal(err)
+		}
+		snapshot := memoryResult{After: conversationFacts{}, digest: "choices"}
+		choices := []BookingAlternative{{Preferences: []BookingPreference{{Field: "level", Preferred: []string{"standard", "top"}}}}}
+		if err := req.rememberChoices(ctx, snapshot, choices, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		var isolated bool
+		if err := db.QueryRowContext(ctx, `SELECT count(*)=2 AND bool_and((facts ? 'Preferences')=(tenant_id=1) AND (facts ? 'Level')=(tenant_id=2))
+			FROM conversation_memory WHERE scope=$1`, req.scope()).Scan(&isolated); err != nil || !isolated {
+			t.Fatal("tenant isolation", err)
+		}
+		if err := req.rememberChoices(ctx, snapshot, nil, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	})
 	const phone = "79990000001"
 	s := credentialStore{db: db, webhookKey: []byte("test")}
 	ctx = withDialogIdentity(ctx, db, s, 1, dialogKey{"umnico", "713", "456"}, "", "", false)

@@ -109,6 +109,7 @@ func alternativePlan(candidates []botFlexibleBranch, state botState, recheck *Bo
 					if recheck != nil && date != recheck.StartAt.Format(time.DateOnly) {
 						continue
 					}
+					if !choiceDay(a,c,day){continue}
 					dates[date] = true
 					if len(dates) > policy.MaxSearchDays {
 						return nil, errSearchLimit
@@ -309,7 +310,8 @@ func (d alternativeDay) match(s BookingSlot, state botState) alternativeMatch {
 		if !allowsID(s.MasterID, a.MasterIDs, a.ExcludedMasterIDs) || !alternativeTime(a, state, s.StartAt.Format("15:04")) {
 			continue
 		}
-		score := 0
+		score,ok:=choiceScore(a,d.candidate,s)
+		if !ok{continue}
 		if slices.Contains(a.PreferredBranchIDs, s.BranchID) {
 			score += activeSpecBundle.dialogPolicy.PreferredBranchWeight
 		}
@@ -455,7 +457,7 @@ func (f botFlexibleInput) searchAlternatives(candidates []botFlexibleBranch, sta
 				continue
 			}
 			match := task.match(slot, state)
-			if match.Variant == 0 && f.nearby != nil {
+			if match.Variant == 0 && f.nearby != nil && !hasChoices(state.Alternatives,"") {
 				for _, v := range task.Variants {
 					a := state.Alternatives[v-1]
 					clocks := exactClocks(a, state)
@@ -485,6 +487,9 @@ func (f botFlexibleInput) searchAlternatives(candidates []botFlexibleBranch, sta
 		if debug {
 			trace.data(task, map[string]any{"Отклонены": rejected, "Подходят": matches[before:]})
 		}
+	}
+	if hasChoices(state.Alternatives,"")&&recheck==nil{
+		matches=choiceMatches(matches,state,f.Decision.browse,candidates)
 	}
 	selected := rankAlternativeMatches(matches, policy.Strategy, botSlotOfferLimit())
 	event = f.Event("alternative-plan", "ok", "alternative_offer_ranked", started)

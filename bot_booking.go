@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -97,6 +98,7 @@ type botComplaint struct {
 }
 
 type botDecision struct {
+	browse bool
 	Participants []BookingParticipant
 	Alternatives []BookingAlternative
 	ClearAlternatives bool
@@ -434,6 +436,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				turn.verified=verifiedOffer{}
 				return
 			}
+			if hasChoices(state.Alternatives,"") && turn.Reply!="" {return}
 			if reply := proposals.reply(state, in.Branches, offerStaff); reply != "" {
 				turn.Reply = reply
 				addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = uxSpecPath + " · proposal_line"
@@ -1051,6 +1054,12 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			"price_only": "Вопрос только о цене",
 		}[correction]
 		addEvent("orchestrator-route", "ok", reason, time.Now()).Detail = routerSpecPath + " · bot_language.route_corrections." + correction
+	}
+	if previous.Intent=="intent_booking_create" && previous.RequestedService!="" && previous.Selected==nil &&
+		previous.ConfirmedOfferID=="" && !d.PriceOnly && activeSpecBundle.dialogPolicy.Choices.browse.MatchString(message) &&
+		(d.Intent=="intent_consultation"||d.Intent=="intent_booking_create") {
+		d.Intent,d.NewBooking="intent_booking_create",false
+		d.Secondary=slices.DeleteFunc(slices.Clone(d.Secondary),func(v string)bool{return v=="intent_consultation"})
 	}
 	turn.Intent = d.Intent
 	if d.Intent == "intent_booking_create" && (d.NewBooking || previous.ConfirmedOfferID != "") {
@@ -1833,7 +1842,21 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			d.BranchIDs = []int64{id}
 		}
 	}
+	if len(state.Alternatives)==0 && !d.NewBooking && (d.ResumeBooking||previous.Intent=="intent_booking_create") && !d.ClearAlternatives {
+		fact:=snapshot.After["Preferences"]
+		if fact.Source=="booking" && fact.current(in.Now) {
+			var saved []BookingAlternative
+			if json.Unmarshal([]byte(fact.Value),&saved)!=nil || activeSpecBundle.searchPolicy.validate(saved,branches)!=nil {
+				addEvent("conversation-memory","error","preferences_snapshot_invalid",time.Now())
+				fail("timing_output_invalid")
+				return turn
+			}
+			state.Alternatives=saved
+		}
+	}
+	explicitLevel:=d.MasterLevel
 	memoryDefaults(ctx, &d)
+	applyChoices(state,&d,message,explicitLevel)
 	// A remembered unrestricted preference must not invalidate an active slot offer.
 	if d.AnyMaster && !explicitAny && previous.Step != "" && previous.RequestedMaster == "" && previous.MasterLevel == "" {
 		d.AnyMaster = false
@@ -1976,6 +1999,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		addEvent("alternative-plan", "error", reason, time.Now()).Detail = err.Error()
 		fail(reason)
 		return turn
+	}
+	if memoryIndex>=0 && (hasChoices(state.Alternatives,"")||snapshot.After["Preferences"].Value!="") {
+		if err:=req.rememberChoices(ctx,snapshot,state.Alternatives,now);err!=nil{
+			addEvent("conversation-memory","error","preferences_save_failed",time.Now())
+		} else if detailed {traceLog.payload(memoryIndex).Output=traceJSON(map[string]any{"ConversationMemory":snapshot.After})}
 	}
 	facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
 	ownBooking := facts["OtherRecipient"].Value == "" && len(state.Participants) == 0
@@ -2276,7 +2304,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		return turn
 	}
 	advisor, advisory := model.(botOutputAdvisor)
-	if advisory && advisor.ClarificationEnabled() && !d.Confirm {
+	if advisory && advisor.ClarificationEnabled() && !d.Confirm && !d.browse {
 		dispatch("Вызываю модель проверки неоднозначности", "Проверить, нужен ли дополнительный вопрос")
 		adviceCtx, cancel := context.WithTimeout(ctx, time.Duration(activeSpecBundle.modelLimits.TurnComponentTimeoutSeconds)*time.Second)
 		start := time.Now()
@@ -3508,6 +3536,15 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 	masterNotFound := false
 	var blocked []botBranchBooking
 	for _, branch := range branches {
+		if hasChoices(state.Alternatives,"service"){
+			group,ok:=f.choiceServices(branch,*state)
+			if !ok{return}
+			for _,c:=range group{
+				candidates=append(candidates,c)
+				state.FlexibleBooking=append(state.FlexibleBooking,botBranchBooking{branch.ID,c.Service.ID,c.Master.ID})
+			}
+			continue
+		}
 		candidate, missingMaster, ok := f.resolveBranch(branch)
 		if !ok {
 			if len(branches) == 1 && candidate.Service.ID > 0 && len(candidate.Masters) > 0 && draft.Action == "ask_master" {
@@ -3542,6 +3579,14 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 			}
 			candidates = append(candidates, candidate)
 			state.FlexibleBooking = append(state.FlexibleBooking, botBranchBooking{branch.ID, candidate.Service.ID, candidate.Master.ID})
+			if hasChoices(state.Alternatives,"level")||hasChoices(state.Alternatives,"price"){
+				extra,ok:=f.choiceTiers(candidate,*state)
+				if !ok{return}
+				for _,c:=range extra{
+					candidates=append(candidates,c)
+					state.FlexibleBooking=append(state.FlexibleBooking,botBranchBooking{branch.ID,c.Service.ID,c.Master.ID})
+				}
+			}
 		}
 	}
 	ask := func(step, action string) {
@@ -3663,7 +3708,7 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 		case "ask_confirmation":
 			selected := choices[0]
 			for _, candidate := range candidates {
-				if selected.BranchID != candidate.Branch.ID {
+				if selected.BranchID != candidate.Branch.ID || selected.ServiceID != candidate.Service.ID {
 					continue
 				}
 				clearOffer()
@@ -3806,6 +3851,7 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 			return
 		}
 		ask(activeSpecBundle.bookingSteps[action], action)
+		if hasChoices(state.Alternatives,""){turn.Reply=botPrompt("choice_empty");return}
 		if action == "no_slots_in_range" && state.RequestedMaster == "" {
 			turn.Reply = botPrompt("flexible_empty_range")
 		}
@@ -3832,6 +3878,7 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 	state.OfferID, state.OfferAt = f.Trace, f.Now
 	ask("slot", "offer_slots")
 	turn.Reply = f.optionsText(botPrompt("flexible_offer_heading"), state.Options, candidates)
+	if hasChoices(state.Alternatives,""){turn.Reply=f.choiceText(state.Options,candidates,searchState)}
 }
 
 func selectFlexibleOfferSlots(slots []BookingSlot, limit int, ranking string) []BookingSlot {
@@ -3881,7 +3928,7 @@ func (f botFlexibleInput) optionsText(prefix string, slots []BookingSlot, candid
 	lines := []string{prefix}
 	for _, slot := range slots {
 		for _, candidate := range candidates {
-			if candidate.Branch.ID == slot.BranchID {
+			if candidate.Branch.ID == slot.BranchID && (candidate.Service.ID==0 || candidate.Service.ID==slot.ServiceID) {
 				line := renderBotPrompt("slot_line", "{branch}", shortBranchName(candidate.Branch.Name), "{day}", offerDay(slot.StartAt), "{time}", slot.StartAt.Format("15:04"))
 				if index := slices.IndexFunc(candidate.Masters, func(master BookingMaster) bool { return master.ID == slot.MasterID }); index >= 0 {
 					line = renderBotPrompt("slot_master", "{slot}", line, "{master}", candidate.Masters[index].Name)
@@ -3972,7 +4019,7 @@ func (f botFlexibleInput) resolveBranch(branch BookingBranch) (botFlexibleBranch
 		return candidate, true, true
 	}
 	in.State.Service, in.Masters = candidate.Service, candidate.Masters
-	if slices.ContainsFunc(in.State.Alternatives, alternativeMasters) {
+	if slices.ContainsFunc(in.State.Alternatives, alternativeMasters) || hasChoices(in.State.Alternatives,"")&&in.State.RequestedMaster=="" {
 		// The planner resolves correlated names against this catalog.
 		return candidate, false, true
 	}

@@ -63,7 +63,7 @@ function traceRenderMemory(container, facts) {
   if (!facts || typeof facts !== "object") return;
   const labels = {
     ClientFirstName: "Имя клиента", Service: "Услуги", Master: "Мастер", Level: "Уровень мастера",
-    GenderHint: "Пол", OtherRecipient: "Запись не для себя",
+    Preferences: "Условия поиска", GenderHint: "Пол", OtherRecipient: "Запись не для себя",
     Branch: "Филиал", Schedule: "Дата и время", OriginalSchedule: "Исходная дата и время", Wishes: "Пожелания",
   };
   const doc = container.ownerDocument;
@@ -76,6 +76,24 @@ function traceRenderMemory(container, facts) {
     const name = doc.createElement("strong");
     name.textContent = label;
     let value = fact.Value;
+    if (field === "Preferences") {
+      const variants = traceJSON(value);
+      const fields = {level:"Категория", service:"Услуга", date:"Дата", time:"Время", weekday:"День недели", price:"Цена, ₽"};
+      if (Array.isArray(variants)) value = variants.map(a => {
+        const parts = [];
+        if (a.BranchIDs?.length) parts.push("Филиал № " + a.BranchIDs.join(", "));
+        for (const r of a.DateRanges || []) parts.push(r.From === r.To ? r.From : [r.From, r.To].join(" – "));
+        for (const w of a.TimeWindows || []) parts.push([w.From, w.To].join(" – "));
+        for (const p of a.Preferences || []) {
+          const label = fields[p.Field] || p.Field;
+          if (p.Any) parts.push(label + " · без ограничений");
+          for (const [key, title] of [["Allowed","только"],["Preferred","желательно"],["Excluded","кроме"]]) {
+            if (p[key]?.length) parts.push(label + " · " + title + " " + p[key].join(", "));
+          }
+        }
+        return parts.join(" · ");
+      }).join(" / ");
+    }
     if ((field === "Service" || field === "Master") && fact.CatalogID && fact.CatalogName) {
       value = fact.CatalogName + " · ID " + fact.CatalogID;
     } else if (field === "Branch" && fact.BranchID) {

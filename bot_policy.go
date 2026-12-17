@@ -47,6 +47,7 @@ func (p bookingSearchPolicy) checkLimits() error {
 // Canonical sets make duplicate detection independent of list order without
 // changing the order used by the search planner or the original user input.
 type alternativeKey struct {
+	preferences map[string]map[string]string
 	branches, masters map[int64]string
 	names             map[string]string
 	dates, excluded   map[string]bool
@@ -154,7 +155,9 @@ func (p bookingSearchPolicy) validate(alts []BookingAlternative, branches []Book
 		if windows > p.MaxTimeWindows {
 			return invalidTime
 		}
-		if len(key.branches)+len(key.masters)+len(key.names)+len(a.DateRanges)+len(a.ExcludedDates)+len(a.TimeWindows) == 0 {
+		key.preferences, ok = validatePreferences(a.Preferences,p)
+		if !ok { return invalidTime }
+		if len(key.preferences)+len(key.branches)+len(key.masters)+len(key.names)+len(a.DateRanges)+len(a.ExcludedDates)+len(a.TimeWindows) == 0 {
 			return invalidDates
 		}
 		for _, r := range a.DateRanges {
