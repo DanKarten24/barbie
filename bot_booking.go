@@ -244,6 +244,10 @@ var botDraftClock = regexp.MustCompile(`\b(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\b`)
 
 
 func (p dailyGreetingPolicy) render(reply string, at time.Time) string {
+	return p.renderFor(reply,at,"")
+}
+
+func (p dailyGreetingPolicy) renderFor(reply string, at time.Time, name string) string {
 	if !p.Enabled || strings.TrimSpace(reply) == "" {
 		return reply
 	}
@@ -256,10 +260,14 @@ func (p dailyGreetingPolicy) render(reply string, at time.Time) string {
 	}
 	for i := len(p.Periods) - 1; i >= 0; i-- {
 		if at.Hour() >= p.Periods[i].FromHour {
-			if strings.TrimSpace(body) == "" {
-				return p.Periods[i].Text
+			greeting:=p.Periods[i].Text
+			if name!="" && p.FirstNames.lookup[strings.ToLower(name)]==name && !strings.HasPrefix(serviceKey(body),strings.ToLower(name)+",") {
+				greeting=strings.NewReplacer("{greeting}",strings.TrimRight(greeting,"!. "),"{name}",name).Replace(p.Named)
 			}
-			return p.Periods[i].Text + " " + body
+			if strings.TrimSpace(body) == "" {
+				return greeting
+			}
+			return greeting + " " + body
 		}
 	}
 	return body
@@ -368,12 +376,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	// Registered before draft generation so templates and model replies share this step.
 	var previousAddress string
 	var greetingAt time.Time
+	var greetingName string
 	var historyLoaded bool
 	defer func() {
 		if !historyLoaded || turn.DraftFailed || turn.NoReply() || turn.State.Handoff != nil || ctx.Err() != nil {
 			return
 		}
-		reply := activeSpecBundle.dailyGreeting.render(turn.Reply, greetingAt)
+		reply := activeSpecBundle.dailyGreeting.renderFor(turn.Reply, greetingAt, greetingName)
 		if reply != turn.Reply {
 			turn.Reply = reply
 			event := addEvent("conversation-ux", "ok", "Приветствие за день", time.Now())
@@ -729,6 +738,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			}
 		} else {
 			ctx = context.WithValue(ctx, memoryFactsKey{}, memory.After)
+			greetingName = memory.After["ClientFirstName"].Value
 			reason := "Использованы сохранённые параметры"
 			if memory.Processed > 0 {
 				reason = "Обновлены параметры диалога"

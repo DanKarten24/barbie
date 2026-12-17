@@ -546,7 +546,7 @@ func (t *botTrace) memory(result memoryResult) {
 	t.data(map[string]any{"PreviousMemory": result.Before}, map[string]any{"ConversationMemory": result.After})
 	changes := map[string]map[string]string{}
 	for field, label := range map[string]string{
-		"Service": "Услуги", "Master": "Мастер", "Level": "Уровень мастера",
+		"ClientFirstName": "Имя клиента", "Service": "Услуги", "Master": "Мастер", "Level": "Уровень мастера",
 		"Branch": "Филиал", "Schedule": "Дата и время", "Wishes": "Пожелания",
 	} {
 		before, after := result.Before[field], result.After[field]

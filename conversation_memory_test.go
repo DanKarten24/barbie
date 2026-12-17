@@ -263,3 +263,63 @@ func TestSharedMasterRepeatedAcrossDates(t *testing.T) {
 		t.Fatal("conflicting preference silently replaced")
 	}
 }
+
+func TestClientFirstName(t *testing.T) {
+	for label,want:=range map[string]string{
+		"TanyaKleynos":"Татьяна","Tanya":"Татьяна","Юлия 🌸":"Юлия","Юлия Иванова":"Юлия",
+		"Иванова Юлия":"Юлия","Юлия Александровна":"Юлия","🌷 Елена К.":"Елена","Иван":"Иван",
+		"TanyaPhotos":"","TanyaKleynos22":"","Jlapa2709":"","alexivaaa":"","sm.vikos":"","Аня Оля":"",
+		"Мама двух принцесс":"","Клиент":"","TanyaBeauty":"","Иванова":"","yuuupiiieee":"","Саша":"",
+	} {
+		if got:=memoryClientName(label);got!=want {t.Errorf("%q => %q, want %q",label,got,want)}
+	}
+	at:=time.Date(2026,12,17,14,0,0,0,time.UTC)
+	in:=memoryInput{ClientName:"TanyaKleynos",New:[]memoryLine{{"1","client","Можно к Юлии?",at}}}
+	facts,err:=applyMemoryPatch(in,memoryPatch{})
+	if err!=nil || facts["ClientFirstName"].Value!="Татьяна" || facts["ClientFirstName"].Source!="profile:1" {t.Fatal(facts,err)}
+	if _,ok:=modelFacts(facts)["ClientFirstName"];ok {t.Fatal("unexpected name in model context")}
+	p:=activeSpecBundle.dailyGreeting
+	if got:=p.renderFor("Есть время.",at,facts["ClientFirstName"].Value);got!="Добрый день, Татьяна! Есть время." {t.Fatal(got)}
+	if got:=p.renderFor("Есть время.",time.Time{},"Татьяна");got!="Есть время." {t.Fatal(got)}
+	if got:=p.renderFor("Есть время.",at,"TanyaKleynos");got!="Добрый день! Есть время." {t.Fatal(got)}
+	in.Previous=facts
+	in.New=[]memoryLine{{"2","operator","Меня зовут Вера",at},{"3","client","Здравствуйте! Меня зовут Юлия.",at}}
+	facts,err=applyMemoryPatch(in,memoryPatch{})
+	if err!=nil || facts["ClientFirstName"].Value!="Юлия" || facts["ClientFirstName"].Source!="self:3" {t.Fatal(facts,err)}
+	in.Previous=facts
+	in.New=[]memoryLine{{"4","client","Запишите дочь Анну",at}}
+	facts,err=applyMemoryPatch(in,memoryPatch{Reset:true})
+	if err!=nil || facts["ClientFirstName"].Value!="Юлия" {t.Fatal(facts,err)}
+}
+
+func TestClientNameSpec(t *testing.T) {
+	src:=activeSpecBundle.Sources[uxSpecPath]
+	var policy dailyGreetingPolicy
+	if err:=policy.compile(strings.Replace(src,"Таня Tanya","Таня Tanja",1));err!=nil || policy.FirstNames.lookup["tanja"]!="Татьяна" {t.Fatal(err)}
+	for key, bad:=range map[string]string{
+		"aliases":strings.Replace(src,"Таня Tanya","Таня Anna",1),
+		"named":strings.Replace(src,"{greeting}, {name}!","{greeting}!",1),
+		"joined":strings.Replace(src,"joined: '","joined: '(",1),
+	} {
+		var invalid dailyGreetingPolicy
+		if err:=invalid.compile(bad);err==nil || !strings.Contains(err.Error(),key) {t.Fatal(key,err)}
+	}
+}
+
+type nameGreetingModel struct {
+	scriptedBotModel
+	*sandboxMemoryRecorder
+}
+
+func TestNameGreetingThroughMemory(t *testing.T) {
+	now := time.Date(2026,12,17,13,0,0,0,time.UTC)
+	req:=memoryRequest{botID:"test",clientName:"TanyaKleynos",sandbox:[]memoryLine{{"1","client","Хочу записаться",now}}}
+	model:=nameGreetingModel{scriptedBotModel{decision:botDecision{Intent:"intent_booking_create"}},new(sandboxMemoryRecorder)}
+	run:=func() botTurn {
+		return botRun(withConversationMemory(context.Background(),req),botFixture{},model,botState{},"Хочу записаться",botID(),now,false)
+	}
+	first:=run()
+	if !strings.HasPrefix(first.Reply,"Добрый день, Татьяна! ") || len(model.seen)!=1 {t.Fatal(first.Reply)}
+	req.sandbox=append(req.sandbox,memoryLine{"2","operator",first.Reply,now},memoryLine{"3","client","Хочу записаться",now})
+	if next:=run(); next.Reply=="" || strings.Contains(next.Reply,"Татьяна") {t.Fatal(next.Reply)}
+}

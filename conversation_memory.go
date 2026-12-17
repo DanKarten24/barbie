@@ -133,12 +133,71 @@ func (r memoryRequest) lines(ctx context.Context, now time.Time) ([]memoryLine, 
 // Match the complete prefix, including edited, backfilled and reordered messages.
 // Replaying an older turn cannot overwrite or read a later snapshot.
 // Pass only short name-like labels to the extractor, never contact details.
-var memoryNamePattern = regexp.MustCompile(`^[\pL][\pL .'-]{1,63}$`)
+type firstNamePolicy struct {
+	Names string `yaml:"names"`
+	Aliases map[string]string `yaml:"aliases"`
+	Decoration string `yaml:"decoration"`
+	Joined string `yaml:"joined"`
+	Nickname string `yaml:"nickname"`
+	Surname string `yaml:"surname"`
+	Introduction string `yaml:"introduction"`
+	lookup map[string]string
+	decoration, joined, surname, introduction, nickname *regexp.Regexp
+}
+
+func (p *firstNamePolicy) compile() error {
+	fail := func(key string) error { return fmt.Errorf("invalid daily_greeting.first_names.%s", key) }
+	for _, field := range []struct {
+		key, pattern string
+		groups int
+		target **regexp.Regexp
+	}{
+		{"decoration",p.Decoration,0,&p.decoration}, {"joined",p.Joined,2,&p.joined},
+		{"surname",p.Surname,0,&p.surname}, {"introduction",p.Introduction,1,&p.introduction},
+		{"nickname",p.Nickname,0,&p.nickname},
+	} {
+		re,err:=regexp.Compile(field.pattern)
+		if err!=nil || re.MatchString("") || re.NumSubexp()!=field.groups { return fail(field.key) }
+		*field.target=re
+	}
+	p.lookup=map[string]string{}
+	word:=regexp.MustCompile(`^\p{Lu}\p{Ll}+$`)
+	for _,name:=range strings.Fields(p.Names) {
+		key:=strings.ToLower(name)
+		if !word.MatchString(name) || p.lookup[key]!="" {return fail("names")}
+		p.lookup[key]=name
+	}
+	if len(p.lookup)==0 {return fail("names")}
+	if len(p.Aliases)==0 {return fail("aliases")}
+	for name,aliases:=range p.Aliases {
+		if p.lookup[strings.ToLower(name)]!=name || strings.TrimSpace(aliases)=="" {return fail("aliases")}
+		for _,alias:=range strings.Fields(aliases) {
+			key:=strings.ToLower(alias)
+			if !word.MatchString(alias) || p.lookup[key]!="" {return fail("aliases")}
+			p.lookup[key]=name
+		}
+	}
+	return nil
+}
 
 func memoryClientName(raw string) string {
-	name := strings.TrimSpace(raw)
-	if !memoryNamePattern.MatchString(name) || len(strings.Fields(name)) > activeSpecBundle.language.NameWords || strings.EqualFold(name, activeSpecBundle.language.DefaultClient) {
+	p:=activeSpecBundle.dailyGreeting.FirstNames
+	label:=strings.TrimSpace(p.decoration.ReplaceAllString(raw,""))
+	parts:=strings.Fields(label)
+	if len(parts)>activeSpecBundle.language.NameWords || strings.EqualFold(label,activeSpecBundle.language.DefaultClient) || p.nickname.MatchString(label) {
 		return ""
+	}
+	if m:=p.joined.FindStringSubmatch(label); m!=nil {
+		parts=m[1:]
+	}
+	var name string
+	for _,part:=range parts {
+		if full:=p.lookup[strings.ToLower(part)];full!="" {
+			if name!="" {return ""}
+			name=full
+		} else if !p.surname.MatchString(part) {
+			return ""
+		}
 	}
 	return name
 }
@@ -147,6 +206,7 @@ func memoryDigests(lines []memoryLine, bot bool, name ...string) []string {
 	hash := sha256.New()
 	encoder := json.NewEncoder(hash)
 	encoder.Encode(botPrompt("conversation_memory"))
+	encoder.Encode(activeSpecBundle.dailyGreeting.FirstNames)
 	if bot && len(lines) > 0 {
 		encoder.Encode(lines[0].SentAt.Location().String())
 	}
@@ -220,6 +280,9 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 	next := maps.Clone(input.Previous)
 	if patch.Reset || next == nil {
 		next = conversationFacts{}
+		if name, ok := input.Previous["ClientFirstName"]; ok {
+			next["ClientFirstName"] = name
+		}
 		if hint, ok := input.Previous["GenderHint"]; ok {
 			next["GenderHint"] = hint
 		}
@@ -325,9 +388,18 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 		}
 	}
 	// Only the client's own text supplies contacts, independently of model output.
+	profileName:=memoryClientName(input.ClientName)
 	for _, line := range input.New {
 		if line.Role != "client" {
 			continue
+		}
+		if profileName!="" && next["ClientFirstName"].Value=="" {
+			next["ClientFirstName"]=memoryFact{Value:profileName,Source:"profile:"+line.ID,SentAt:line.SentAt}
+		}
+		if m:=activeSpecBundle.dailyGreeting.FirstNames.introduction.FindStringSubmatch(line.Text); m!=nil {
+			if name:=memoryClientName(m[1]);name!="" {
+				next["ClientFirstName"]=memoryFact{Value:name,Source:"self:"+line.ID,SentAt:line.SentAt}
+			}
 		}
 		for _, phone := range phoneCandidates(line.Text) {
 			if bookingPhone(phone) != "" {
@@ -345,11 +417,12 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 // CRM uses the original structured contact. Do not copy its digits into
 // subsequent model instructions when passing saved facts as context.
 func modelFacts(facts conversationFacts) conversationFacts {
-	if _, ok := facts["Phone"]; !ok {
+	if facts["Phone"].Value=="" && facts["ClientFirstName"].Value=="" {
 		return facts
 	}
 	copy := maps.Clone(facts)
 	delete(copy, "Phone")
+	delete(copy, "ClientFirstName")
 	return copy
 }
 
@@ -440,8 +513,8 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return result, memoryFailure{"чтение профиля (profile_read)", err}
 		}
-		if profile := memoryClientName(displayName); profile != "" {
-			name = profile
+		if strings.TrimSpace(displayName)!="" {
+			name = memoryClientName(displayName)
 		}
 	}
 	digests := memoryDigests(lines, r.botID != "", name)

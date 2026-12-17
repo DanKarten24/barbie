@@ -114,6 +114,8 @@ type botCalendar struct {
 
 type dailyGreetingPolicy struct {
 	Enabled bool `yaml:"enabled"`
+	Named string `yaml:"named"`
+	FirstNames firstNamePolicy `yaml:"first_names"`
 	Periods []struct {
 		FromHour int    `yaml:"from_hour"`
 		Text     string `yaml:"text"`
@@ -122,6 +124,12 @@ type dailyGreetingPolicy struct {
 
 func (p *dailyGreetingPolicy) compile(source string) error {
 	if err := validateSpecSection(source, uxSpecPath, "runtime_contract.daily_greeting", p); err != nil {
+		return err
+	}
+	if strings.Count(p.Named, "{greeting}") != 1 || strings.Count(p.Named, "{name}") != 1 || botDraftClock.MatchString(p.Named) {
+		return errors.New("invalid daily_greeting.named")
+	}
+	if err := p.FirstNames.compile(); err != nil {
 		return err
 	}
 	if len(p.Periods) == 0 || p.Periods[0].FromHour != 0 {

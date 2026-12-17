@@ -62,7 +62,7 @@ function traceChangeList(document, changes) {
 function traceRenderMemory(container, facts) {
   if (!facts || typeof facts !== "object") return;
   const labels = {
-    Service: "Услуги", Master: "Мастер", Level: "Уровень мастера",
+    ClientFirstName: "Имя клиента", Service: "Услуги", Master: "Мастер", Level: "Уровень мастера",
     GenderHint: "Пол", OtherRecipient: "Запись не для себя",
     Branch: "Филиал", Schedule: "Дата и время", OriginalSchedule: "Исходная дата и время", Wishes: "Пожелания",
   };
@@ -82,6 +82,7 @@ function traceRenderMemory(container, facts) {
       value += " · ID филиала " + fact.BranchID;
     }
     item.append(name, " ", value);
+    if (field === "ClientFirstName") item.append(fact.Source?.startsWith("self:") ? " · из сообщения клиента" : " · из профиля");
     if (field === "GenderHint" && fact.Source?.startsWith("haircut:")) item.append(" · по выбору стрижки");
     list.append(item);
   }
