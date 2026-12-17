@@ -140,9 +140,17 @@ func resolveBotPhone(ctx context.Context, continuation bool) (string, string) {
 // The key comes from the authenticated lead. Neither a phone alone nor the
 // presence of a similarly named customer is sufficient for a stored profile.
 func profileOwner(ctx context.Context, phone string) *dialogIdentity {
+	d := profileReaderOwner(ctx, phone)
+	if d == nil || d.replay {
+		return nil
+	}
+	return d
+}
+
+func profileReaderOwner(ctx context.Context, phone string) *dialogIdentity {
 	d, _ := ctx.Value(dialogIdentityKey{}).(*dialogIdentity)
 	facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
-	if d == nil || d.db == nil || d.tenant <= 0 || d.replay || d.key.Provider != "umnico" ||
+	if d == nil || d.db == nil || d.tenant <= 0 || d.key.Provider != "umnico" ||
 		d.ambiguous || d.conflict || facts["OtherRecipient"].Value != "" || phone == "" ||
 		d.phone != phone || bookingPhone(phone) != phone ||
 		!(explicitDialogPhone(d.source) || d.source == "confirmed" || d.source == "umnico") {
@@ -263,6 +271,23 @@ func (b yclientsBooking) checkDialogClient(ctx context.Context, companyID, clien
 	key := identity.key
 	if identity.tenant != b.tenantID || identity.db != b.store.db {
 		return bookingError(BookingAmbiguous)
+	}
+	if customer, ok := ctx.Value(replayProfileCustomerKey{}).(string); ok {
+		// A historical lookup must reject both directions of a conflicting
+		// association, but must never create or confirm an association.
+		var conflict bool
+		err := b.store.db.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM umnico_client_links
+				WHERE tenant_id=$1 AND account_id=$2 AND company_id=$3 AND
+				((customer_id=$4 AND client_id<>$5) OR (customer_id<>$4 AND client_id=$5)))`,
+			identity.tenant, key.AccountID, companyID, customer, clientID).Scan(&conflict)
+		if err != nil {
+			return bookingError(BookingUnavailable)
+		}
+		if conflict {
+			return bookingError(BookingAmbiguous)
+		}
+		return nil
 	}
 	if profileOwner(ctx, phone) != nil && companyID > 0 {
 		if err := identity.linkClient(ctx, phone, companyID, clientID); err != nil {

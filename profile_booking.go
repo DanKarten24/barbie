@@ -176,8 +176,8 @@ func makeProfileSuggestion(p clientProfile, branches []BookingBranch, menus map[
 }
 
 // Scope ranking to the client's requested branch, but keep the cached profile
-// complete across branches. No extra model call and no profile in a replay.
-func findProfileSuggestion(ctx context.Context, booking BookingCatalog, reader clientProfileReader, branches []BookingBranch, phone, request, level string, fixed int64, now time.Time) (*profileSuggestion, *profileReport, error) {
+// complete across branches. A named specialist restricts eligible service IDs.
+func findProfileSuggestion(ctx context.Context, booking BookingCatalog, reader clientProfileReader, branches []BookingBranch, phone, request, level, master string, fixed int64, now time.Time) (*profileSuggestion, *profileReport, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(activeSpecBundle.profile.TimeoutSeconds)*time.Second)
 	defer cancel()
 	visits, source, err := reader.loadClientVisits(ctx,branches,phone,now)
@@ -194,7 +194,11 @@ func findProfileSuggestion(ctx context.Context, booking BookingCatalog, reader c
 		if err != nil {
 			return nil,nil,err
 		}
-		menus[branch.ID] = menu
+		input := botModelInput{Services:menu}
+		input.State.Branch, input.State.RequestedMaster, input.State.RequestedService = branch, master, request
+		filtered, err := filterMasterMenu(ctx,booking,input)
+		if err != nil { return nil,nil,err }
+		menus[branch.ID] = filtered.Services
 	}
 	s, report := makeProfileSuggestion(p,branches,menus,request,level,fixed)
 	report.Source = source

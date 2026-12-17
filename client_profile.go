@@ -47,7 +47,7 @@ func (p *clientProfilePolicy) compile(source string) error {
 		{"reconcile_days",p.ReconcileDays,1,365},
 		{"overlap_days",p.OverlapDays,1,365},
 		{"half_life_days",p.HalfLifeDays,1,3650},
-		{"high_min_visits",p.HighMinVisits,2,100},
+		{"high_min_visits",p.HighMinVisits,1,100},
 		{"high_share_percent",p.HighShare,51,100},
 		{"medium_share_percent",p.MediumShare,1,p.HighShare-1},
 	} {

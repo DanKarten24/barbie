@@ -92,9 +92,6 @@ func TestClientProfilePostgres(t *testing.T) {
 	}
 	load(now, "full", 1)
 	load(now.Add(time.Minute), "cache", 1)
-	ident.replay = true
-	load(now, "", 0)
-	ident.replay = false
 	if _, _, err := s.clientVisits(ctx, 2, book, branches, phone, now); err == nil || len(book.queries) != 1 {
 		t.Fatal("tenant isolation or cache miss")
 	}
@@ -104,6 +101,20 @@ func TestClientProfilePostgres(t *testing.T) {
 		t.Fatal("profile serialization", err)
 	}
 	delta := now.Add(time.Duration(activeSpecBundle.profile.RefreshHours) * time.Hour)
+	ident.replay = true
+	load(now.Add(-time.Hour), "replay", 0)
+	load(now.Add(-time.Minute), "replay", 1)
+	before := now.AddDate(0, 0, -5)
+	load(before, "replay", 0)
+	if len(book.queries) != 4 || book.queries[3].DateTo != before.Format(time.DateOnly) {
+		t.Fatal("replay did not use historical window")
+	}
+	load(delta, "replay", 1)
+	var after string
+	if err := db.QueryRowContext(ctx, "SELECT to_jsonb(p)::text FROM client_visit_profiles p").Scan(&after); err != nil || after != row {
+		t.Fatal("replay overwrote live cache", err)
+	}
+	ident.replay = false
 	book.failure = bookingError(BookingUnavailable)
 	if _, _, err := s.clientVisits(ctx, 1, book, branches, phone, delta); err == nil {
 		t.Fatal("failed refresh not propagated")

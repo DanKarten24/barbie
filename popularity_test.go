@@ -39,13 +39,13 @@ func (m rankModel) Extract(ctx context.Context, instruction string, in botModelI
 }
 func TestPopularityRouting(t *testing.T) {
 	b := rankedCatalog{counts: map[int64]int{11: 20, 12: 50, 13: 1000}}
-	m := rankModel{alternativeFixtureModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}, botDecision{RequestedService: "ресницы", BranchIDs: []int64{2}, Nearest: true}}}
+	m := rankModel{alternativeFixtureModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}, botDecision{RequestedService: "уголки с эффектом", BranchIDs: []int64{2}, Nearest: true}}}
 	now := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
 	run := func() botTurn {
-		return botRun(context.Background(), sandboxCatalog{b}, m, botState{}, "ресницы", botID(), now, false)
+		return botRun(context.Background(), sandboxCatalog{b}, m, botState{}, "уголки с эффектом", botID(), now, false)
 	}
 	turn := run()
-	if len(turn.State.Options) == 0 || turn.State.Options[0].ServiceID != 12 || turn.State.RequestedService != "ресницы" {
+	if len(turn.State.Options) == 0 || turn.State.Options[0].ServiceID != 12 || turn.State.RequestedService != "уголки с эффектом" {
 		t.Fatalf("bad pick %s %s", turn.State.Step, turn.Reply)
 	}
 	b.fail = true

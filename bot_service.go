@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -11,6 +12,7 @@ import (
 const servicePolicyPath = "specs/modules/shared/service-normalization.yaml"
 
 type baseServiceRule struct {
+	catalogFamily *catalogFamily
 	BroadPhrases     []string `yaml:"broad_phrases"`
 	BroadNames       []string `yaml:"broad_names"`
 	ProposalQuestion string   `yaml:"proposal_question"`
@@ -34,6 +36,7 @@ type popularityPolicy struct {
 }
 
 type baseServicePolicy struct {
+	Families []catalogFamily `yaml:"catalog_families"`
 	ProposalLabels map[string]string `yaml:"proposal_labels"`
 	Availability struct {
 		CheckBeforeBranch *bool `yaml:"check_before_branch_question"`
@@ -41,6 +44,60 @@ type baseServicePolicy struct {
 	Popularity popularityPolicy `yaml:"popularity"`
 	Rules  []baseServiceRule `yaml:"rules"`
 	lookup map[string]int
+}
+
+type catalogFamily struct {
+	Request string `yaml:"request"`
+	Title string `yaml:"title"`
+	Exclude string `yaml:"exclude"`
+	request, title, exclude *regexp.Regexp
+	popularity popularityPolicy
+}
+
+func (p baseServicePolicy) family(wording string) *catalogFamily {
+	key := serviceKey(wording)
+	for i := range p.Families {
+		if p.Families[i].request.MatchString(key) {
+			return &p.Families[i]
+		}
+	}
+	return nil
+}
+
+func (f *catalogFamily) matches(name string) bool {
+	return f != nil && f.title.MatchString(name) && !f.exclude.MatchString(name) && !f.popularity.excluded(name)
+}
+
+// Only complete, unqualified requests can expand the candidate set.
+// The caller supplies the branch catalogue filtered by the requested master.
+func (p baseServicePolicy) broadIDs(in botModelInput) ([]int64, bool) {
+	if in.State.Service.ID != 0 || in.State.Intent != "intent_booking_create" {
+		return nil, false
+	}
+	f := p.family(in.State.RequestedService)
+	if f == nil {
+		return nil, false
+	}
+	names := map[string]bool{}
+	if i, ok := p.lookup[serviceKey(in.State.RequestedService)]; ok {
+		r := p.Rules[i]
+		for _, name := range r.RankedNames {
+			names[serviceKey(name)] = true
+		}
+		if r.broad(in.State.RequestedService) {
+			for _, name := range r.BroadNames {
+				names[serviceKey(name)] = true
+			}
+		}
+	}
+	var ids []int64
+	for _, s := range in.Services {
+		key := serviceKey(s.Name)
+		if s.ID > 0 && (names[key] || f.matches(key)) && !wrongServiceTier(s, in.State.MasterLevel, in.Services) && !slices.Contains(ids, s.ID) {
+			ids = append(ids, s.ID)
+		}
+	}
+	return ids, true
 }
 
 func bookingBranchAddress(branch BookingBranch) string {
@@ -81,6 +138,27 @@ func (p *baseServicePolicy) compile(source string, levels map[string]string) err
 	}
 	if v := p.Popularity; v.Enabled && (v.Days < 1 || v.Days > 365) {
 		return fmt.Errorf("%s: invalid popularity policy", servicePolicyPath)
+	}
+	if len(p.Families) == 0 {
+		return fmt.Errorf("%s: missing bot_base_services.catalog_families", servicePolicyPath)
+	}
+	for i := range p.Families {
+		f := &p.Families[i]
+		f.popularity = p.Popularity
+		for _, pattern := range []struct {
+			key, value string
+			target **regexp.Regexp
+		}{
+			{"request", "^(?:"+f.Request+")$", &f.request},
+			{"title", f.Title, &f.title},
+			{"exclude", f.Exclude, &f.exclude},
+		} {
+			re, err := regexp.Compile(pattern.value)
+			if err != nil || re.MatchString("") {
+				return fmt.Errorf("%s: invalid bot_base_services.catalog_families[%d].%s", servicePolicyPath, i, pattern.key)
+			}
+			*pattern.target = re
+		}
 	}
 	if p.Rules == nil {
 		return fmt.Errorf("%s: bot_base_services.rules must be a list", servicePolicyPath)
@@ -171,7 +249,7 @@ func (r baseServiceRule) offered(menu []BookingService, wording string) bool {
 	}
 	for _, s := range menu {
 		name := serviceKey(s.Name)
-		if name == serviceKey(r.CatalogName) || name == serviceKey(wording) ||
+		if r.catalogFamily.matches(name) || name == serviceKey(r.CatalogName) || name == serviceKey(wording) ||
 			slices.ContainsFunc(r.RankedNames, func(title string) bool { return serviceKey(title) == name }) {
 			return true
 		}
@@ -195,7 +273,9 @@ func (p baseServicePolicy) availabilityRule(ctx context.Context, state botState)
 	if !ok || len(p.Rules[i].ByGender) != 0 {
 		return baseServiceRule{}, false
 	}
-	return p.Rules[i], true
+	rule := p.Rules[i]
+	rule.catalogFamily = p.family(state.RequestedService)
+	return rule, true
 }
 
 func (r baseServiceRule) levelFor(name string) string {
@@ -243,6 +323,7 @@ func (p baseServicePolicy) resolve(in botModelInput) (baseServiceRule, int64, bo
 		return baseServiceRule{}, 0, false
 	}
 	rule := p.Rules[i]
+	rule.catalogFamily = p.family(in.State.RequestedService)
 	if in.State.Intent == "intent_booking_create" && in.State.MasterLevel == "" && rule.broad(in.State.RequestedService) && len(rule.BroadNames) > 0 {
 		rule.RankedNames, rule.ByLevel = rule.BroadNames, nil
 		return rule, 0, true
@@ -327,39 +408,18 @@ func (p baseServicePolicy) forMaster(ctx context.Context, catalog BookingCatalog
 	if in.State.RequestedMaster == "" || in.State.MasterPreferred {
 		return in, nil
 	}
-	match, err := findStaffBranch(ctx, catalog, []BookingBranch{in.State.Branch}, in.State.RequestedMaster, in.State.RequestedService)
-	if err != nil || match.master.ID == 0 {
-		// Never rank the full branch catalog for an unresolved master.
-		in.Services = nil
+	in, err := filterMasterMenu(ctx, catalog, in)
+	if err != nil {
 		return in, err
 	}
-	ids := match.master.ServiceIDs
-	if directory, ok := catalog.(interface {
-		services(context.Context, int64, int64) ([]BookingService, error)
-	}); ok {
-		services, err := directory.services(ctx, match.branch.CompanyID, match.master.ID)
-		if err != nil {
-			return in, err
-		}
-		for _, s := range services {
-			ids = append(ids, s.ID)
-		}
-	}
-	var available []BookingService
-	for _, s := range in.Services {
-		if slices.Contains(ids, s.ID) {
-			available = append(available, s)
-		}
-	}
-	in.Services = available
 	rule, id, _ := p.resolve(in)
-	if id != 0 || in.State.MasterLevel != "" {
+	if id != 0 || in.State.MasterLevel != "" || p.family(in.State.RequestedService) != nil {
 		return in, nil
 	}
 	var level string
-	for _, s := range available {
+	for _, s := range in.Services {
 		if serviceKey(s.Name) == serviceKey(rule.CatalogName) {
-			return in, nil // Duplicate base names still require clarification.
+			return in, nil
 		}
 		if key := rule.levelFor(s.Name); key != "" {
 			if level != "" {
@@ -369,6 +429,44 @@ func (p baseServicePolicy) forMaster(ctx context.Context, catalog BookingCatalog
 		}
 	}
 	in.State.MasterLevel = level
+	return in, nil
+}
+
+func filterMasterMenu(ctx context.Context, catalog BookingCatalog, in botModelInput) (botModelInput, error) {
+	if in.State.RequestedMaster == "" {
+		return in, nil
+	}
+	match, err := findStaffBranch(ctx, catalog, []BookingBranch{in.State.Branch}, in.State.RequestedMaster, in.State.RequestedService)
+	if err != nil || match.master.ID == 0 {
+		// Never rank the full branch catalog for an unresolved master.
+		in.Services = nil
+		return in, err
+	}
+	ids := match.master.ServiceIDs
+	prices := map[int64]BookingService{}
+	if directory, ok := catalog.(interface {
+		services(context.Context, int64, int64) ([]BookingService, error)
+	}); ok {
+		services, err := directory.services(ctx, match.branch.CompanyID, match.master.ID)
+		if err != nil {
+			return in, err
+		}
+		ids = nil
+		for _, s := range services {
+			prices[s.ID] = s
+			ids = append(ids, s.ID)
+		}
+	}
+	var available []BookingService
+	for _, s := range in.Services {
+		if slices.Contains(ids, s.ID) {
+			if item, ok := prices[s.ID]; ok && (item.PriceMin != nil || item.PriceMax != nil) {
+				s.PriceMin, s.PriceMax = item.PriceMin, item.PriceMax
+			}
+			available = append(available, s)
+		}
+	}
+	in.Services = available
 	return in, nil
 }
 

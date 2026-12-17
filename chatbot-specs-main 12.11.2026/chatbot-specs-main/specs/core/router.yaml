@@ -171,6 +171,14 @@ bot_booking_context:
     top: '(?i)^топ[ ‑–—-]*мастер(?:$|[ ,:/-])'
     expert: '(?i)^(?:мастер[ ‑–—-]+)?эксперт(?:$|[ ,:/-])'
 bot_prompts:
+  service_options_list: |-
+    {rows}
+    {question}
+  service_options_line: "• {service} — {price}"
+  service_options_level: "{service} · {level}"
+  service_options_question: "Какой вариант вам подойдёт?"
+  service_options_single: "Вам подойдёт этот вариант?"
+  service_options_more: "Есть и другие варианты. Уточните, пожалуйста, что вам хотелось бы?"
   profile_branch: "Посмотреть окошки на {branch}, или вам удобнее другой филиал?"
   profile_services: "На {branch} могу посмотреть окошки на такой вариант — {service}. Проверить его или хотите что-то другое?"
   profile_unavailable: "Не могу подтвердить этот вариант по текущему каталогу. Подскажите, какие именно услуги вам нужны?"
@@ -680,7 +688,7 @@ bot_client_profile:
   reconcile_days: 7
   overlap_days: 14
   half_life_days: 120
-  high_min_visits: 3
+  high_min_visits: 1
   high_share_percent: 70
   medium_share_percent: 50
   split: '\s*(?:\+|,|;)\s*|\s+и\s+'

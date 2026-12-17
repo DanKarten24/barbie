@@ -50,13 +50,44 @@ func (b yclientsBooking) loadClientVisits(ctx context.Context, branches []Bookin
 	return b.store.clientVisits(ctx, b.tenantID, b, branches, phone, now)
 }
 
+type replayProfileCustomerKey struct{}
+
+// Today's rolling cache can omit visits near the start of the historical
+// window. Read that window directly and never replace the live summary.
+func (d *dialogIdentity) replayVisits(ctx context.Context, booking Booking, branches []BookingBranch, phone string, at time.Time) ([]BookingAppointment, string, error) {
+	readOwner := func() (string, error) {
+		var customer string
+		err := d.db.QueryRowContext(ctx, profileOwnerSQL, d.tenant, d.key.AccountID, d.key.ConversationID, phone).Scan(&customer)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return customer, err
+	}
+	customer, err := readOwner()
+	if err != nil || customer == "" {
+		return nil, "", err
+	}
+	ctx = context.WithValue(ctx, replayProfileCustomerKey{}, customer)
+	visits, err := readProfileVisits(ctx, booking, branches, phone, at, "full", time.Time{}, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	if current, err := readOwner(); err != nil || current != customer {
+		return nil, "", err
+	}
+	return visits, "replay", nil
+}
+
 func (s credentialStore) clientVisits(ctx context.Context, owner int64, booking Booking, branches []BookingBranch, phone string, now time.Time) ([]BookingAppointment, string, error) {
-	d := profileOwner(ctx, phone)
+	d := profileReaderOwner(ctx, phone)
 	if d == nil {
 		return nil, "", nil
 	}
 	if d.tenant != owner || d.db != s.db {
 		return nil, "", bookingError(BookingAmbiguous)
+	}
+	if d.replay {
+		return d.replayVisits(ctx, booking, branches, phone, now)
 	}
 	tenant, account, customer, verified, err := profileIdentity(ctx, phone)
 	if err != nil {

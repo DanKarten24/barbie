@@ -75,7 +75,7 @@ func TestClientProfileConservative(t *testing.T) {
 	if r:=buildClientProfile([]BookingAppointment{a,b},now).predict("стрижка",menus,""); r.BranchID!=0 || r.BranchConfidence!="low" { t.Fatal("tie",r) }
 	b.StartAt = now.AddDate(0,0,-180)
 	p := buildClientProfile([]BookingAppointment{a,b},now)
-	if r:=p.predict("стрижка",menus,""); r.BranchID!=1 || r.BranchConfidence!="medium" { t.Fatal("recency",r) }
+	if r:=p.predict("стрижка",menus,""); r.BranchID!=1 || r.BranchConfidence!="high" { t.Fatal("recency",r) }
 	if r:=p.predict("стрижка",menus,"top"); len(r.ServiceIDs)>0 { t.Fatal("level",r) }
 	menus[1] = []BookingService{{ID:1,Name:"Мужская стрижка"}}
 	if r:=p.predict("стрижка",menus,""); len(r.ServiceIDs)>0 { t.Fatal("recycled ID",r) }
@@ -91,7 +91,7 @@ func TestClientProfilePolicy(t *testing.T) {
 	if err:=p.compile(sources[routerSpecPath]); err!=nil || p.TimeoutSeconds!=9 || !p.repeat.MatchString("custom") { t.Fatal(err) }
 	for key,value := range map[string]any{
 		"timeout_seconds":0,"refresh_hours":0,"reconcile_days":0,"overlap_days":0,"half_life_days":0,
-		"high_min_visits":1,"high_share_percent":101,"medium_share_percent":0,
+		"high_min_visits":0,"high_share_percent":101,"medium_share_percent":0,
 		"repeat_request":"(","combined_title":"","excluded_titles":"(","split":"","families":[]string{},"directions":map[string]string{},
 	} {
 		bad := maps.Clone(sources)

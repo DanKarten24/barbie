@@ -768,6 +768,18 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			if p := state.ProfileSuggestion; p != nil && !p.Awaiting && p.BranchID == in.State.Branch.ID && len(p.Services) > 0 {
 				for _, item := range in.Services {
 					if item.ID == p.Services[0].ServiceID && item.Name == p.title() {
+						if in.State.RequestedMaster != "" && len(p.Services)==1 {
+							filtered, err := filterMasterMenu(ctx,booking,in)
+							if err != nil {
+								addEvent("master-directory-read","error","masters_unavailable",started)
+								fail("masters_unavailable")
+								return botDecision{},err
+							}
+							if !slices.ContainsFunc(filtered.Services,func(s BookingService) bool { return s.ID==item.ID }) {
+								break
+							}
+							in=filtered
+						}
 						state.rememberProposal(in, item.ID, proposals)
 						addEvent("booking-extraction", "ok", stage, started).Detail = "client_profile · catalog_verified"
 						return botDecision{Intent:state.Intent, ServiceID:item.ID}, nil
@@ -809,13 +821,37 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				fail("masters_unavailable")
 				return botDecision{}, err
 			}
-			if rule, id, matched := activeSpecBundle.baseServices.resolve(serviceInput); matched {
+			policy := activeSpecBundle.baseServices
+			rule, id, matched := policy.resolve(serviceInput)
+			if _, base := policy.baseRuleIndex(in); !base && policy.family(in.State.RequestedService) != nil && in.State.RequestedMaster != "" {
+				serviceInput, err = filterMasterMenu(ctx, booking, in)
+				if err != nil {
+					addEvent("master-directory-read", "error", "masters_unavailable", started)
+					fail("masters_unavailable")
+					return botDecision{}, err
+				}
+			}
+			broadIDs, broad := policy.broadIDs(serviceInput)
+			if len(broadIDs)==1 && !matched && slices.ContainsFunc(serviceInput.Services,func(s BookingService) bool {
+				return s.ID==broadIDs[0] && serviceKey(s.Name)==serviceKey(serviceInput.State.RequestedService)
+			}) {
+				// An exact catalogue title needs no inferred variant or proposal.
+				broad = false
+			}
+			if broad && len(broadIDs) > 0 {
+				matched, id = true, 0
+			}
+			if matched {
 				selection := botDecision{Intent: state.Intent, ServiceID: id}
+				var ids []int64
 				if id == 0 && in.State.Intent == "intent_booking_create" {
-					ids := rule.fallbackIDs(serviceInput)
+					ids = rule.fallbackIDs(serviceInput)
+					if broad {
+						ids = broadIDs
+					}
 					_, check := activeSpecBundle.baseServices.availabilityRule(ctx, in.State)
 					switch decide("base_service_fallback", map[string]bool{
-						"service_absent_in_branch": check && !rule.offered(in.Services, serviceInput.State.RequestedService),
+						"service_absent_in_branch": len(ids)==0 && check && !rule.offered(in.Services, serviceInput.State.RequestedService),
 						"single_variant": len(ids) == 1,
 						"multiple_variants": len(ids) > 1,
 						"ranking_enabled": activeSpecBundle.baseServices.Popularity.Enabled,
@@ -824,7 +860,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 						absentBranches[in.State.Branch.ID] = true
 					case "use_single_variant":
 						selection.ServiceID = ids[0]
-						if len(rule.RankedNames) != 0 {
+						if broad || len(rule.RankedNames) != 0 {
 							state.rememberProposal(serviceInput, ids[0], proposals)
 						}
 					case "rank_variants":
@@ -839,7 +875,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 					reason = "base_service_absent"
 				} else if id == 0 {
 					reason = "base_service_ambiguous"
-					serviceQuestion = rule.Question
+					serviceQuestion = serviceOptions(serviceInput, ids, rule.Question)
 				}
 				event := addEvent("booking-extraction", "ok", reason, time.Now())
 				event.Detail = servicePolicyPath + " · bot_base_services · " + rule.ID
@@ -847,7 +883,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				if detailed {
 					traceLog.data(map[string]any{"Филиал": in.State.Branch.Name, "Запрос": in.State.RequestedService,
 						"Уровень": serviceInput.State.MasterLevel, "Искомое название": rule.target(serviceInput.State.MasterLevel)},
-						map[string]any{"ServiceID": id, "Нужно уточнение": selection.ServiceAmbiguous})
+						map[string]any{"ServiceID": id, "Нужно уточнение": selection.ServiceAmbiguous, "Кандидаты после фильтра":ids})
 				}
 				return selection, nil
 			}
@@ -932,7 +968,24 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			event.Detail = strings.Join(modules, ", ") + " · prompt_behavior.rules · " + routerOutboundContextRuleID
 		}
 		if instruction == botServiceInstruction && stage == "service_parameters_checked" && d.ServiceID == 0 && len(d.CandidateIDs) > 0 && in.State.Intent == "intent_booking_create" && in.State.Service.ID == 0 {
-			rankServices(in, &d)
+			filtered, filterErr := filterMasterMenu(ctx,booking,in)
+			if filterErr != nil {
+				addEvent("master-directory-read","error","masters_unavailable",start)
+				fail("masters_unavailable")
+				return botDecision{},filterErr
+			}
+			d.CandidateIDs = slices.DeleteFunc(slices.Clone(d.CandidateIDs),func(id int64) bool {
+				return !slices.ContainsFunc(filtered.Services,func(s BookingService) bool { return s.ID == id })
+			})
+			if len(d.CandidateIDs)==1 && !d.ServiceAmbiguous && filtered.State.MasterLevel=="" {
+				d.ServiceID=d.CandidateIDs[0]
+				state.rememberProposal(filtered,d.ServiceID,proposals)
+			} else {
+				rankServices(filtered, &d)
+			}
+			if d.ServiceID==0 {
+				serviceQuestion=serviceOptions(filtered,d.CandidateIDs,"")
+			}
 		}
 		if dateSource != "" {
 			value := d.Date + d.DateFrom + d.DateTo
@@ -1811,16 +1864,20 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				state.Branch, state.BranchFromVisit = BookingBranch{}, false
 			}
 		}
-	} else if canSuggest && request != "" && d.RequestedMaster == "" && state.RequestedMaster == "" &&
+	} else if canSuggest && request != "" &&
 		state.OfferID == "" && state.Service.ID == 0 && len(state.BranchChoices) == 0 &&
 		*activeSpecBundle.dialogPolicy.VisitBranch && (!useMemory || memoryIndex >= 0) {
 		if reader, ok := booking.(clientProfileReader); ok {
 			identity, _ := ctx.Value(dialogIdentityKey{}).(*dialogIdentity)
-			if identity != nil && !identity.replay {
+			if identity != nil {
 				profileChecked = true
 				started := time.Now()
 				phone, _ := resolveBotPhone(ctx, false)
-				suggestion, report, readErr := findProfileSuggestion(ctx, booking, reader, branches, phone, request, d.MasterLevel, fixed, now)
+				master := d.RequestedMaster
+				if master == "" && !d.AnyMaster {
+					master = state.RequestedMaster
+				}
+				suggestion, report, readErr := findProfileSuggestion(ctx, booking, reader, branches, phone, request, d.MasterLevel, master, fixed, now)
 				if readErr != nil {
 					addEvent("client-profile", "error", "Не удалось обновить профиль посещений · "+safeCause(readErr), started)
 				} else if report != nil {

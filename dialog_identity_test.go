@@ -73,6 +73,22 @@ func checkProfileIdentityDB(t *testing.T, db *sql.DB) {
 		t.Fatal(err)
 	}
 	verify(true)
+	d.replay = true
+	replay := context.WithValue(ctx, replayProfileCustomerKey{}, "983")
+	if err := b.checkDialogClient(replay, 22, 33, phone); err != nil {
+		t.Fatal("rejected verified contact", err)
+	}
+	if err := b.checkDialogClient(replay, 22, 44, phone); err == nil {
+		t.Fatal("accepted conflicting customer link")
+	}
+	if err := b.checkDialogClient(replay, 23, 55, phone); err != nil {
+		t.Fatal("replay needs no prior link", err)
+	}
+	var links int
+	if err := db.QueryRow("SELECT count(*) FROM umnico_client_links WHERE tenant_id=$1", tenant).Scan(&links); err != nil || links != 1 {
+		t.Fatal("replay established a persistent link", err)
+	}
+	d.replay = false
 	var confirmed bool
 	if err := db.QueryRow("SELECT phone_confirmed_at IS NOT NULL FROM dialog_profiles WHERE tenant_id=$1", tenant).Scan(&confirmed); err != nil || confirmed {
 		t.Fatal("passive contact marked confirmed", err)

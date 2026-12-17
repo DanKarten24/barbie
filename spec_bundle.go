@@ -595,6 +595,7 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		keys []string
 	}{
 		{routerSpecPath, []string{botRouterInstruction, "response_needed", "profile_branch", "profile_services", "profile_unavailable", "profile_slot_scope",
+			"service_options_list", "service_options_line", "service_options_level", "service_options_question", "service_options_single", "service_options_more",
 			"staff_levels", "staff_strength", "salon_clock", "visit_branch", "booking_branch_focus", "service_fragments", "booking_calendar", "booking_availability",
 			"untrusted_context", "price_only", "prior_preferences", "structured_normalization", "calendar_relations", "ordinals", "history_filters", "context_precedence", botBranchInstruction, botServiceInstruction, botTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
 		{"specs/core/orchestrator.yaml", []string{"clarify",
@@ -661,6 +662,9 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		"profile_branch": {"{branch}"},
 		"profile_services": {"{branch}", "{service}"},
 		"profile_slot_scope": {"{branch}"},
+		"service_options_list": {"{rows}", "{question}"},
+		"service_options_line": {"{service}", "{price}"},
+		"service_options_level": {"{service}", "{level}"},
 		"fix_type": {"{type}", "{field}"},
 		"fix_format": {"{field}"},
 		"fix_repeat": {"{field}"},

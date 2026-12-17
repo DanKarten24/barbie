@@ -40,6 +40,12 @@ func TestClientProfileEndToEnd(t *testing.T) {
 		t.Fatal("automatic profile",high.State.Step,high.Reply,c.queries)
 	}
 	c.visits=c.visits[:1]
+	if one:=run(false); one.State.ProfileSuggestion==nil || one.State.ProfileSuggestion.Awaiting || len(c.queries)!=2 {
+		t.Fatal("single visit",one.Reply)
+	}
+	c.queries=c.queries[:1]
+	c.menu=append(c.menu,BookingService{ID:3,Name:"Мужская стрижка"})
+	c.visits=append(c.visits,BookingAppointment{ID:2,BranchID:2,Attendance:1,StartAt:now.AddDate(0,0,-10),Services:[]BookingService{c.menu[0],c.menu[2]}})
 	prompt:=run(false)
 	if prompt.ProfileReport!=nil || prompt.State.Step!="branch" || prompt.State.ProfileSuggestion==nil || !prompt.State.ProfileSuggestion.Awaiting ||
 		!strings.Contains(prompt.Reply,"Уход для волос + Женская стрижка") || len(c.queries)!=1 {
@@ -85,7 +91,7 @@ func TestClientProfileProposal(t *testing.T) {
 		visits=append(visits,BookingAppointment{ID:int64(i),BranchID:2,Attendance:1,StartAt:now.AddDate(0,0,-i),Services:c.menu})
 		var report *profileReport
 		suggestion, report = makeProfileSuggestion(buildClientProfile(visits,now),branches,map[int64][]BookingService{2:c.menu},"уход и стрижка","",0)
-		if suggestion==nil || suggestion.Awaiting!=(i<3) || report.Prediction.ServiceVisits!=i {
+		if suggestion==nil || suggestion.Awaiting || report.Prediction.ServiceVisits!=i {
 			t.Fatal("wrong confidence",i,report)
 		}
 		w:=httptest.NewRecorder()
@@ -127,5 +133,55 @@ func TestClientProfilePromptSettings(t *testing.T) {
 		bad:=maps.Clone(src)
 		setSpecTestValue(t,bad,routerSpecPath,"","bot_prompts",k)
 		if _,err:=loadBotPrompts(bad);err==nil || !strings.Contains(err.Error(),k){ t.Fatal(k,err) }
+	}
+}
+
+type namedProfileCatalog struct {
+	baseRankCatalog
+	history []BookingAppointment
+}
+
+func (c *namedProfileCatalog) SearchAvailableSlots(ctx context.Context,q BookingSlotQuery) ([]BookingSlot,error) {
+	slots,err:=c.sakkoCatalog.SearchAvailableSlots(ctx,q)
+	for i:=range slots { slots[i].MasterID=1 }
+	return slots,err
+}
+
+func (c *namedProfileCatalog) loadClientVisits(context.Context, []BookingBranch, string, time.Time) ([]BookingAppointment,string,error) {
+	return c.history,"replay",nil
+}
+
+func (c *namedProfileCatalog) GetMasters(_ context.Context, _ int64, service int64) ([]BookingMaster,error) {
+	if service!=0 && service!=12 && service!=13 {return nil,nil}
+	return []BookingMaster{{ID:1,Name:"Алиса О.",Specialization:"Мастер маникюра",ServiceIDs:[]int64{12,13}}},nil
+}
+
+func TestClientProfileReplayNamedManicure(t *testing.T) {
+	now:=time.Date(2026,12,8,7,0,0,0,time.UTC)
+	ctx:=withDialogIdentity(context.Background(),nil,credentialStore{},1,dialogKey{Provider:"umnico"},"","",true)
+	ctx.Value(dialogIdentityKey{}).(*dialogIdentity).lookup=func(context.Context)(string,string){return "79990000001","umnico"}
+	c:=&namedProfileCatalog{}
+	c.menu=[]BookingService{{ID:11,Name:"Маникюр без покрытия"},{ID:12,Name:"Маникюр + укрепление гелем — Топ-мастер"},{ID:13,Name:"Маникюр + гель-лак — Топ-мастер"}}
+	c.counts=map[int64]int{11:200,12:1,13:100}
+	c.history=[]BookingAppointment{{ID:1,BranchID:2,Attendance:1,StartAt:now.AddDate(0,0,-10),Services:c.menu[1:2]}}
+	d:=botDecision{RequestedService:"маникюр",RequestedMaster:"Алиса О.",Date:"2026-12-14"}
+	run:=func() botTurn {
+		model:=alternativeFixtureModel{scriptedBotModel{decision:botDecision{Intent:"intent_booking_create"}},d}
+		return botRun(ctx,c,model,botState{},"К Алисе О. на маникюр",botID(),now,true)
+	}
+	first:=run()
+	if first.ProfileReport==nil || len(first.State.Options)==0 || first.State.Options[0].ServiceID!=12 || c.lookups!=0 || strings.Contains(first.Reply,"с покрытием или без") {
+		t.Fatalf("profile %v step %v reply %s ranked %v",first.ProfileReport,first.State.Step,first.Reply,c.ranked)
+	}
+	c.history=nil
+	d.BranchIDs=[]int64{2}
+	second:=run()
+	if len(second.State.Options)==0 || second.State.Options[0].ServiceID!=13 || !slices.Equal(c.ranked,[]int64{12,13}) {
+		t.Fatalf("fallback %v %s",c.ranked,second.Reply)
+	}
+	c.counts=nil
+	third:=run()
+	if !strings.Contains(third.Reply,"укрепление") || !strings.Contains(third.Reply,"гель-лак") || strings.Contains(third.Reply,"без покрытия") {
+		t.Fatal(third.Reply)
 	}
 }

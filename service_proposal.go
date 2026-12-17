@@ -91,7 +91,7 @@ func (menu proposalMenu) reply(s *botState, branches []BookingBranch) string {
 	}
 	policy := activeSpecBundle.baseServices
 	question := botPrompt("proposal_question")
-	if i, ok := policy.lookup[serviceKey(s.RequestedService)]; ok && policy.Rules[i].ProposalQuestion != "" {
+	if i, ok := policy.lookup[serviceKey(s.RequestedService)]; ok && policy.Rules[i].ProposalQuestion != "" && s.RequestedMaster == "" && s.ProfileSuggestion == nil {
 		question = policy.Rules[i].ProposalQuestion
 	}
 	var lines []string
