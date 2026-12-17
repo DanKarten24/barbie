@@ -9,6 +9,87 @@ import (
 	"time"
 )
 
+func TestPhoneBeforeBranch(t *testing.T) {
+	now := time.Now()
+	lines := []memoryLine{
+		{"1", "client", "Во сколько я записана?", now.Add(-15*time.Minute)},
+		{"2", "operator", "Подскажите номер телефона и филиал", now.Add(-4*time.Minute)},
+		{"3", "client", "8 999 123 45 67", now.Add(-time.Minute)},
+		{"4", "client", "На Гоголя.", now},
+	}
+	ctx := withDialogIdentity(context.Background(), nil, credentialStore{}, 1, dialogKey{Provider:"umnico"}, "", lines[3].Text, true)
+	ctx.Value(dialogIdentityKey{}).(*dialogIdentity).lookup = func(context.Context) (string, string) {
+		t.Fatal("replay should use the supplied phone before the profile")
+		return "", ""
+	}
+	req := memoryRequest{botID:"test", sandbox:lines}
+	memory, err := req.resolve(ctx, new(sandboxMemoryRecorder), &botTurn{CreatedAt:now})
+	if err != nil || memory.After["Phone"].Source != "3" || modelFacts(memory.After)["Phone"].Value != "" {
+		t.Fatal("missing or exposed contact", err)
+	}
+	ctx = context.WithValue(ctx, memoryFactsKey{}, memory.After)
+	if phone, source := resolveBotPhone(ctx, false); source != "dialog_history" || phone != "79991234567" {
+		t.Fatal("failed to resolve split response", source)
+	}
+	model := scriptedBotModel{decision: botDecision{Intent:"intent_appointment_check", AppointmentRequest:botAppointmentRequest{Mode:"current", Fact:"branch"}}}
+	catalog := &identityCatalog{appointmentLookupFixture:&appointmentLookupFixture{appointment:BookingAppointment{BranchID:2,StartAt:now.Add(time.Hour)}}}
+	turn := botRun(ctx, catalog, model, botState{}, lines[3].Text, botID(), now, false)
+	if turn.State.Step == "appointment_identity" || catalog.calls != 2 || turn.Reply != "Второй" {
+		t.Fatal("no CRM lookup after branch",turn.State.Step,catalog.calls)
+	}
+	memory.After["OtherRecipient"] = memoryFact{Value:"да"}
+	if phone, _ := resolveBotPhone(ctx, false); phone != "" {
+		t.Fatal("another recipient")
+	}
+}
+
+func TestRecentDialogPhoneScope(t *testing.T) {
+	now := time.Now()
+	first := memoryLine{"1","client","8 999 123 45 67",now.Add(-time.Minute)}
+	last := memoryLine{"3","client","На Гоголя",now}
+	for _, tc := range []struct{ role,text,want string; conflict bool }{
+		{"operator","А какой филиал?","79991234567",false},
+		{"operator","Ваш номер 79990000000?","",false},
+		{"operator","Записала вас!","",false},
+		{"client","Здравствуйте! Когда я записана?","",false},
+		{"client","Для мамы","",true},
+		{"client","79990000000","",true},
+		{"client","79990000000 или 79990000001","",true},
+		{"client","Ошиблась, правильный номер 79990000000","79990000000",false},
+		{"client","2026-12-16 18:30","79991234567",false},
+	} {
+		got, conflict := recentDialogPhone([]memoryLine{first, {"2",tc.role,tc.text,now}, last})
+		if got.Value != tc.want || conflict != tc.conflict {
+			t.Fatal("wrong contact scope",tc.role,conflict)
+		}
+	}
+	first.SentAt = now.Add(-2*time.Hour)
+	if got, _ := recentDialogPhone([]memoryLine{first,last}); got.Value != "" {
+		t.Fatal("expired contact reused")
+	}
+}
+
+func TestHistoryPhoneSettings(t *testing.T) {
+	src := maps.Clone(activeSpecBundle.Sources)
+	setSpecTestValue(t,src,routerSpecPath,7,"bot_booking_context","phone_history_minutes")
+	setSpecTestValue(t,src,routerSpecPath,"custom","bot_language","patterns","phone_followup")
+	b, err := compileSpecBundle(specBundle{Sources:src})
+	if err != nil || b.bookingContext.PhoneHistoryMinutes != 7 || !b.language.compiled["phone_followup"].MatchString("custom") {
+		t.Fatal("phone policy ignored",err)
+	}
+	setSpecTestValue(t,src,routerSpecPath,0,"bot_booking_context","phone_history_minutes")
+	if _, err := compileSpecBundle(specBundle{Sources:src}); err == nil || !strings.Contains(err.Error(),"phone_history_minutes") {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"phone_followup","phone_correction","phone_other_person","phone_new_request"} {
+		bad := maps.Clone(activeSpecBundle.Sources)
+		setSpecTestValue(t,bad,routerSpecPath,"(","bot_language","patterns",key)
+		if _, err := compileSpecBundle(specBundle{Sources:bad}); err == nil || !strings.Contains(err.Error(),key) {
+			t.Fatal(key,err)
+		}
+	}
+}
+
 func TestAlternatePhoneTemplate(t *testing.T) {
 	const key = "appointment_alternate_phone_question"
 	src := maps.Clone(activeSpecBundle.Sources)

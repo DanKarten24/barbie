@@ -34,6 +34,7 @@ type bookingContextPolicy struct {
 	TierNames map[string]string `yaml:"level_labels"`
 	TierGenitive map[string]string `yaml:"level_genitive"`
 	Confirmations confirmationPolicy `yaml:"confirmation_history"`
+	PhoneHistoryMinutes int `yaml:"phone_history_minutes"`
 	HistoryHours int               `yaml:"history_hours"`
 	Levels       map[string]string `yaml:"master_levels"`
 	Decline      string `yaml:"explicit_decline"`
@@ -47,6 +48,9 @@ func (p *bookingContextPolicy) compile(source string) error {
 	}
 	if err := p.Confirmations.compile(); err != nil {
 		return err
+	}
+	if p.PhoneHistoryMinutes < 1 || p.PhoneHistoryMinutes > 1440 {
+		return fmt.Errorf("%s: invalid phone_history_minutes", routerSpecPath)
 	}
 	if p.HistoryHours < 1 || p.HistoryHours > 168 || len(p.Levels) == 0 {
 		return fmt.Errorf("%s: invalid bot_booking_context", routerSpecPath)

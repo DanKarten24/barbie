@@ -499,13 +499,13 @@ func (m polzaModel) complete(ctx context.Context, component, model, instruction 
 		input = struct {
 			ConversationMemory conversationFacts
 			Task               any
-		}{facts, input}
+		}{modelFacts(facts), input}
 	} else if prior, ok := ctx.Value(priorMemoryKey{}).(conversationFacts); ok {
 		instruction += "\n" + botPrompt("prior_preferences")
 		input = struct {
 			PriorPreferences conversationFacts
 			Task             any
-		}{prior, input}
+		}{modelFacts(prior), input}
 	}
 	if j := currentJudge(ctx); j != nil {
 		defer func() {

@@ -342,7 +342,19 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 	return next, nil
 }
 
+// CRM uses the original structured contact. Do not copy its digits into
+// subsequent model instructions when passing saved facts as context.
+func modelFacts(facts conversationFacts) conversationFacts {
+	if _, ok := facts["Phone"]; !ok {
+		return facts
+	}
+	copy := maps.Clone(facts)
+	delete(copy, "Phone")
+	return copy
+}
+
 func (m polzaModel) remember(ctx context.Context, input memoryInput) (memoryPatch, botUsage, error) {
+	input.Previous = modelFacts(input.Previous)
 	var patch memoryPatch
 	usage, err := m.complete(ctx, "Память диалога", m.config.Extraction, botPrompt("conversation_memory"), input, &patch)
 	return patch, usage, err
@@ -413,6 +425,9 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 	}
 	// Use the full, cursor-bounded history even on a memory cache hit.
 	if j := currentJudge(ctx); j != nil { j.history(lines) }
+	if identity, _ := ctx.Value(dialogIdentityKey{}).(*dialogIdentity); identity != nil {
+		identity.recent, identity.conflict = recentDialogPhone(lines)
+	}
 	result.historyLoaded = true
 	result.selectHistory(lines)
 	result.greetingAt = firstReplyTime(lines, now, r.replay)

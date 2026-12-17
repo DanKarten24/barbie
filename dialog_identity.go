@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
+	"time"
 )
 
 type dialogIdentityKey struct{}
@@ -15,6 +17,8 @@ type dialogIdentity struct {
 	source    string
 	phone     string
 	ambiguous bool
+	recent    memoryFact
+	conflict  bool
 }
 
 func withDialogIdentity(ctx context.Context, db *sql.DB, credentials credentialStore, tenantID int64, key dialogKey, trace, message string, replay bool) context.Context {
@@ -30,6 +34,54 @@ func withDialogIdentity(ctx context.Context, db *sql.DB, credentials credentialS
 	return context.WithValue(ctx, dialogIdentityKey{}, identity)
 }
 
+// The last row is the selected client message, even in a historical replay.
+// Never take a number from the operator, a later message or a previous task.
+func recentDialogPhone(lines []memoryLine) (memoryFact, bool) {
+	var candidate memoryFact
+	if len(lines) < 2 || lines[len(lines)-1].Role != "client" {
+		return candidate, false
+	}
+	last := lines[len(lines)-1]
+	cutoff := last.SentAt.Add(-time.Duration(activeSpecBundle.bookingContext.PhoneHistoryMinutes) * time.Minute)
+	corrected := false
+	for i := len(lines)-1; i >= 0; i-- {
+		line := lines[i]
+		if line.SentAt.Before(cutoff) || line.SentAt.After(last.SentAt) {
+			break
+		}
+		text := strings.TrimSpace(line.Text)
+		if line.Role != "client" {
+			if botPattern("phone_followup").MatchString(text) {
+				continue
+			}
+			break
+		}
+		if botPattern("phone_other_person").MatchString(text) || botPattern("appointment_phone_no").MatchString(text) {
+			return memoryFact{}, true
+		}
+		if i < len(lines)-1 && !corrected {
+			if numbers := phoneCandidates(text); len(numbers) != 0 {
+				phone := singleBotPhone(text)
+				if phone == "" || candidate.Value != "" && candidate.Value != phone {
+					return memoryFact{}, true
+				}
+				if candidate.Value == "" {
+					candidate = memoryFact{Source: line.ID, SentAt: line.SentAt, Value: phone}
+				}
+				corrected = botPattern("phone_correction").MatchString(text)
+			}
+		}
+		if botPattern("phone_new_request").MatchString(text) {
+			break
+		}
+	}
+	return candidate, false
+}
+
+func explicitDialogPhone(source string) bool {
+	return source == "message" || source == "dialog_history"
+}
+
 // Resolve only when an intent needs CRM data. Never put a profile number in model input.
 func resolveBotPhone(ctx context.Context, continuation bool) (string, string) {
 	phone, _ := ctx.Value(botPhoneContextKey{}).(string)
@@ -37,6 +89,19 @@ func resolveBotPhone(ctx context.Context, continuation bool) (string, string) {
 	source := "message"
 	if identity != nil && identity.ambiguous {
 		return "", "conflict"
+	}
+	if identity != nil {
+		facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
+		if facts["OtherRecipient"].Value != "" || phone == "" && identity.conflict {
+			return "", "conflict"
+		}
+		if phone == "" && identity.recent.Value != "" {
+			// A reset, edit or conflicting snapshot invalidates the remembered contact.
+			saved := facts["Phone"]
+			if facts == nil || saved.Source == identity.recent.Source && bookingPhone(saved.Value) == identity.recent.Value {
+				phone, source = identity.recent.Value, "dialog_history"
+			}
+		}
 	}
 	if phone == "" && continuation {
 		phone, _ = ctx.Value(botCancelPhoneContextKey{}).(string)
@@ -48,7 +113,7 @@ func resolveBotPhone(ctx context.Context, continuation bool) (string, string) {
 	if identity != nil {
 		if phone == "" {
 			phone, source = identity.lookup(ctx)
-		} else if source == "message" && !identity.replay && identity.key.Provider == "umnico" {
+		} else if explicitDialogPhone(source) && !identity.replay && identity.key.Provider == "umnico" {
 			// Refresh before confirming a match. Keep the explicit number for this search.
 			identity.lookup(ctx)
 		}
@@ -77,7 +142,7 @@ func (b yclientsBooking) checkDialogClient(ctx context.Context, companyID, clien
 		return nil
 	}
 	key := identity.key
-	if identity.source == "message" && !identity.replay {
+	if explicitDialogPhone(identity.source) && !identity.replay {
 		_, err := b.store.db.ExecContext(ctx, `
             WITH confirmed AS (
                 UPDATE dialog_profiles SET phone=umnico_phone,phone_source='confirmed',phone_confirmed_at=now()
