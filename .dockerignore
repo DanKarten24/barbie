@@ -62,6 +62,7 @@
 !staff_availability.go
 !staff_preference.go
 !staff_preferences.go
+!master_choice.go
 !popularity.go
 !popularity_sync.go
 !popularity_panel.go

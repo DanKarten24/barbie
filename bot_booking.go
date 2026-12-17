@@ -856,6 +856,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			}
 		}
 		if err == nil {
+			if d.MasterLevel != "" {
+				d.MasterLevel = normalizeMemoryValue("Level", d.MasterLevel)
+			}
 			err = botValidate(in, d)
 			if err != nil {
 				failureCode = err.Error()
@@ -1854,6 +1857,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		state.RequestedService = ""
 		state.clearOffer()
 	}
+	if previous.Step == "master" && previous.OfferID != "" && d.RequestedMaster != "" && d.MasterLevel == "" && !d.ChangeService && !d.AnyMaster {
+		d.MasterLevel, d.LevelRequired = previous.MasterLevel, previous.LevelRequired
+	}
 	mergePreferences(state, d)
 	wording, offerNearest := activeSpecBundle.baseServices.normalize(d.RequestedService)
 	d.RequestedService = wording
@@ -2173,6 +2179,10 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	runFlexible := func(choiceIDs []int64, choice botDecision) {
 		flex := botFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: choice,
 			Previous: flexiblePrevious(previous, *state), Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: normalizeBooking, Fail: fail, Handoff: handoff, Decide: decide, CatalogSource: catalogSource}
+		if previous.Step == "master" && previous.OfferID != "" && !choice.ChangeService && !choice.Alternative &&
+			!now.Before(previous.OfferAt) && now.Sub(previous.OfferAt) <= botOfferTTL() {
+			flex.masterOptions = previous.Options
+		}
 		flex.run(&turn, &draft)
 		if draft.Action == "ask_service" && len(absentBranches) > 0 && len(absentBranches) == len(choiceIDs) && askAvailableBranches() {
 			return
@@ -2374,6 +2384,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		d, err = normalizeBooking(in, botTimingInstruction, "booking-extraction", "master_parameters_checked")
 	}
 	if err != nil {
+		recoverMasterChoice(ctx, booking, &turn, &draft, botFlexibleBranch{Branch: state.Branch, Service: state.Service, Masters: masters, Today: in.Now}, addEvent, fail)
 		return turn
 	}
 	d.Secondary = secondary
@@ -2555,6 +2566,14 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		ask("confirmation", "ask_confirmation")
 		return turn
 	case "ask_master":
+		candidate := botFlexibleBranch{Branch: state.Branch, Service: state.Service, Masters: masters, Master: state.Master, Today: in.Now}
+		if offerMasterChoice(&turn, &draft, candidate, selected, trace, now) {
+			addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = slotOfferSpecPath + " · master_choice_at"
+			if detailed {
+				traceLog.data(state.Options, turn.Reply)
+			}
+			return turn
+		}
 		draft.Times = []string{d.Time}
 		ask("master", "ask_master")
 		return turn
@@ -3171,6 +3190,7 @@ type botBranchBooking struct {
 }
 
 type botFlexibleInput struct {
+	masterOptions []BookingSlot
 	namedMasterConflict bool
 	nearby        *nearbySearch
 	Context       context.Context
@@ -3246,6 +3266,12 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 	for _, branch := range branches {
 		candidate, missingMaster, ok := f.resolveBranch(branch)
 		if !ok {
+			if len(branches) == 1 && candidate.Service.ID > 0 && len(candidate.Masters) > 0 && draft.Action == "ask_master" {
+				recoverMasterChoice(f.Context, f.Booking, turn, draft, candidate, f.Event, f.Fail)
+				if turn.Reply != "" || draft.Action != "ask_master" {
+					return
+				}
+			}
 			// A validated service is still usable after the next model
 			// fails. Never retain a rejected master or a previous offer.
 			if candidate.Service.ID != 0 && (draft.Action == "ask_master" || draft.Action == "ask_date") {
@@ -3407,6 +3433,12 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 				return
 			}
 		case "clarify_slot":
+			if !planned && len(candidates) == 1 && state.Date != "" && f.Previous.OfferTier == "" && !f.Previous.OfferOtherStaff {
+				state.PreferredTime = f.Decision.Time
+				if offerMasterChoice(turn, draft, candidates[0], choices, f.Trace, f.Now) {
+					return
+				}
+			}
 			state.Options = choices
 			state.OfferID = f.Trace
 			ask("slot", "clarify_slot")
@@ -3452,6 +3484,29 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 			slots = append(slots, found...)
 		}
 		slices.SortStableFunc(slots, func(a, b BookingSlot) int { return a.StartAt.Compare(b.StartAt) })
+	}
+	if !planned && len(candidates) == 1 && state.Date != "" && state.PreferredTime != "" && len(state.ProposedServices) == 0 {
+		c := candidates[0]
+		if len(slots) == 1 && f.Previous.Step == "master" &&
+			(c.Master.ID == slots[0].MasterID || f.Decision.Confirm && len(f.masterOptions) == 1) &&
+			slices.ContainsFunc(f.masterOptions, func(offered BookingSlot) bool { return sameBotSlot(offered, slots[0]) }) {
+			for _, m := range c.Masters {
+				if m.ID == slots[0].MasterID {
+					c.Master = m
+					break
+				}
+			}
+			state.clearOffer()
+			state.Branch, state.Service, state.Master = c.Branch, c.Service, c.Master
+			state.BranchChoices, state.FlexibleBooking = nil, nil
+			state.Selected, state.OfferID, state.OfferAt = &slots[0], f.Trace, f.Now
+			draft.Master, draft.Times = c.Master.Name, []string{state.PreferredTime}
+			ask("confirmation", "ask_confirmation")
+			return
+		}
+		if len(slots) > 0 && c.Master.ID == 0 && offerMasterChoice(turn, draft, c, slots, f.Trace, f.Now) {
+			return
+		}
 	}
 	if len(slots) == 0 && len(preferenceScope) > 0 && f.offerStaffAlternative(turn, draft, preferenceScope) {
 		return
@@ -3725,6 +3780,7 @@ func (f botFlexibleInput) search(candidate botFlexibleBranch, state botState) ([
 func botFilterSlots(slots []BookingSlot, branchID, serviceID, masterID int64, masters []BookingMaster, date, after string, afterExclusive bool, now time.Time) ([]BookingSlot, map[string]int) {
 	filtered := make([]BookingSlot, 0, len(slots))
 	rejected := make(map[string]int)
+	seen := make(map[BookingSlot]bool)
 	for _, slot := range slots {
 		switch {
 		case slot.BranchID != branchID:
@@ -3733,7 +3789,9 @@ func botFilterSlots(slots []BookingSlot, branchID, serviceID, masterID int64, ma
 			rejected["Другая услуга"]++
 		case masterID != 0 && slot.MasterID != masterID:
 			rejected["Другой мастер"]++
-		case !slices.ContainsFunc(masters, func(master BookingMaster) bool { return master.ID == slot.MasterID }):
+		case !slices.ContainsFunc(masters, func(master BookingMaster) bool {
+			return master.ID == slot.MasterID && (len(master.ServiceIDs) == 0 || slices.Contains(master.ServiceIDs, serviceID))
+		}):
 			rejected["Мастер не входит в список подходящих"]++
 		case slot.StartAt.Format(time.DateOnly) != date:
 			rejected["Другая дата"]++
@@ -3744,6 +3802,13 @@ func botFilterSlots(slots []BookingSlot, branchID, serviceID, masterID int64, ma
 		case after != "" && (slot.StartAt.Format("15:04") < after || afterExclusive && slot.StartAt.Format("15:04") == after):
 			rejected["Раньше допустимого времени"]++
 		default:
+			key := slot
+			key.StartAt, key.EndAt = key.StartAt.UTC(), key.EndAt.UTC()
+			if seen[key] {
+				rejected["Повтор окна мастера"]++
+				continue
+			}
+			seen[key] = true
 			filtered = append(filtered, slot)
 		}
 	}

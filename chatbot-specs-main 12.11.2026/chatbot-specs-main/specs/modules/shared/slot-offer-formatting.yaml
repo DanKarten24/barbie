@@ -12,6 +12,14 @@ metadata:
   created: '2026-06-10T00:00:00Z'
   author: prompt-engineer
 bot_prompts:
+  master_choice_at: "{branch} · {day} в {time} · {service}"
+  master_choice_day: "{branch} · {day} · {service}"
+  master_choice_catalog: "{branch} · {service}"
+  master_choice_price: "• {master} — {price}"
+  master_choice_name: "• {master}"
+  master_choice_question: "К кому вам удобнее записаться?"
+  master_choice_single: "Вам подойдёт этот специалист?"
+  master_choice_unavailable: "На выбранное время подходящих мастеров нет. Посмотреть другое время?"
   # В отрицательной фразе допустимы только запрошенные часы. Предложения берём из CRM.
   unavailable_times: |-
     На {times} свободных мест нет.

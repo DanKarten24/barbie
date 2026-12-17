@@ -42,6 +42,8 @@ type BookingService struct {
 }
 
 type BookingMaster struct {
+	// Only the current staff-specific catalog read may supply this price.
+	serviceQuote *BookingService
 	ID             int64
 	Name           string
 	Specialization string

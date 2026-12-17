@@ -324,6 +324,9 @@ func (b yclientsBooking) masters(ctx context.Context, companyID, serviceID int64
 			}
 			for _, service := range services {
 				master.ServiceIDs = append(master.ServiceIDs, service.ID)
+				if serviceID > 0 && service.ID == serviceID {
+					master.serviceQuote = &service
+				}
 			}
 			if serviceID > 0 && !slices.Contains(master.ServiceIDs, serviceID) {
 				continue
