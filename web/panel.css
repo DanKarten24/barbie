@@ -480,3 +480,19 @@ nav .settings { margin-top: auto; }
 .trace-id code { user-select: all; }
 .trace-price { margin-left: auto; text-align: right; white-space: nowrap; }
 .trace-price span { display: block; font-weight: 600; }
+
+#visit-open, #visit-modal button { display:grid; place-items:center; flex:none; width:34px; height:34px; padding:0; border:0; border-radius:50%; background:#eef3ff; color:#3656ae; font-size:23px; cursor:pointer }
+#visit-open:hover, #visit-modal button:hover { background:#dae6ff }
+#visit-modal { width:min(460px,92vw); max-height:82dvh; padding:0; border:none; border-radius:18px; color:#172033; box-shadow:0 16px 70px #11234630; white-space:normal; overflow-wrap:anywhere; font-size:14px; text-align:left }
+#visit-modal::backdrop { background:#101e3859 }
+#visit-modal form { position:sticky; top:0; display:flex; justify-content:space-between; align-items:center; padding:18px 22px; background:white; border-bottom:1px solid #e6ebf2 }
+#visit-modal small { display:block; font-size:13px; color:#596679 }
+#visit-modal h3 { margin:4px 0 0; font-size:19px }
+.visit-body { padding:18px 22px; line-height:1.45 }
+.visit-total { display:flex; justify-content:space-between; gap:8px; background:#eef3ff; padding:14px; border-radius:12px; color:#435477; font-size:13px }
+.visit-total strong { display:block; font-size:19px; color:#223968 }
+.visit-body h4, .visit-body summary { font-size:15px; margin:18px 0 4px; font-weight:600 }
+.visit-body summary { cursor:pointer }
+.visit-body dl { margin:0 }
+.visit-body dl div { display:flex; justify-content:space-between; gap:12px; padding:7px 0; border-bottom:1px solid #eef0f5 }
+.visit-body dd { margin:0; color:#3656ae; font-weight:600 }

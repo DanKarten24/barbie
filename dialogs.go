@@ -41,7 +41,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 	return func(w http.ResponseWriter, r *http.Request, current tenant, user account) {
 		key := dialogKey{r.PathValue("provider"), r.PathValue("account"), r.PathValue("conversation")}
 		page := panelPage{Login: user.Login, Admin: user.Role == "admin", Timezones: newTimezoneSettings(r, user.Timezone)}
-		if key.ConversationID != "" && r.URL.Query().Has("history") {
+		if key.ConversationID != "" && (r.URL.Query().Has("history") || r.URL.Query().Has("profile")) {
 			var exists bool
 			err := db.QueryRowContext(r.Context(), `
 				SELECT EXISTS (SELECT 1 FROM messages WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4)
@@ -52,6 +52,10 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			}
 			if !exists {
 				http.NotFound(w, r)
+				return
+			}
+			if r.URL.Query().Has("profile") {
+				serveVisitCard(w, r, db, credentials, current.ID, key)
 				return
 			}
 			serveHistory(w, r, db, credentials, current, key)
@@ -91,6 +95,77 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 		page.ShowDialogPreview = canPreviewDialog(page.Messages)
 		renderPanel(w, "panel.html", http.StatusOK, page)
 	}
+}
+
+type visitCard struct {
+	Message string
+	clientProfile
+}
+
+func serveVisitCard(w http.ResponseWriter, r *http.Request, db *sql.DB, s credentialStore, tenantID int64, key dialogKey) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(activeSpecBundle.profile.TimeoutSeconds)*time.Second)
+	defer cancel()
+	ctx = withDialogIdentity(ctx, db, s, tenantID, key, botID(), "", false)
+	phone, source := resolveBotPhone(ctx, false)
+	empty := func(msg string) { renderChecked(w, "visit-card", visitCard{Message: msg}) }
+	if source == "conflict" {
+		empty("Номера телефона расходятся. История скрыта до уточнения контакта.")
+		return
+	}
+	if phone == "" {
+		empty("Не удалось подтвердить номер телефона в Umnico. Для поиска визитов нужен номер клиента.")
+		return
+	}
+	fail := func(err error) { panelError(w, "Не удалось загрузить историю визитов", http.StatusServiceUnavailable, err) }
+	booking := s.booking(tenantID)
+	branches, err := booking.GetBranches(ctx)
+	if err != nil {
+		fail(err)
+		return
+	}
+	now := time.Now().In(organizationLocation(ctx))
+	visits, mode, err := s.clientVisits(ctx, tenantID, booking, branches, phone, now)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if mode == "" {
+		empty("Не удалось однозначно связать диалог с клиентом YCLIENTS.")
+		return
+	}
+	renderChecked(w, "visit-card", makeVisitCard(buildClientProfile(visits, now), branches))
+}
+
+func makeVisitCard(p clientProfile, branches []BookingBranch) visitCard {
+	names := map[int64]string{}
+	for _, b := range branches {
+		names[b.ID] = shortBranchName(b.Name)
+	}
+	for i, b := range p.Branches {
+		p.Branches[i].Name = names[b.BranchID]
+	}
+	for _, group := range [][]profileStat{p.Services, p.Combinations, p.Masters} {
+		for i, stat := range group {
+			if name := names[stat.BranchID]; name != "" {
+				group[i].Name += " · " + name
+			}
+		}
+	}
+	for i, d := range []string{"Воскресенье","Понедельник","Вторник","Среда","Четверг","Пятница","Суббота"} {
+		for j, day := range p.Days {
+			if day.Name == time.Weekday(i).String() {
+				p.Days[j].Name = d
+			}
+		}
+	}
+	for i, level := range p.Levels {
+		if label := (map[string]string{"standard":"Мастер","top":"Топ-мастер","expert":"Мастер-эксперт"})[level.Name]; label != "" {
+			p.Levels[i].Name = label
+		}
+	}
+	return visitCard{clientProfile:p}
 }
 
 func populateDialogList(w http.ResponseWriter, r *http.Request, db *sql.DB, current tenant, key dialogKey, page *panelPage) bool {

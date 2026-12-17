@@ -420,3 +420,20 @@ async function refreshDialogs(button) {
   }
 }
 if (dialogList) setInterval(refreshDialogs, 10000);
+
+const visitModal = document.getElementById("visit-modal");
+document.getElementById("visit-open")?.addEventListener("click", async () => {
+  const box = visitModal.querySelector(".visit-body");
+  const controller = new AbortController();
+  visitModal.addEventListener("close", () => controller.abort(), {once:true});
+  box.textContent = "Загружаем историю визитов…";
+  visitModal.showModal();
+  try {
+    const response = await fetch(location.pathname + "?profile=1", {signal:controller.signal, redirect:"error", cache:"no-store"});
+    if (!response.ok) throw new Error();
+    const html = await response.text();
+    if (!controller.signal.aborted) box.innerHTML = html;
+  } catch {
+    if (!controller.signal.aborted) box.textContent = "Не удалось загрузить историю. Закройте окно и попробуйте ещё раз.";
+  }
+});

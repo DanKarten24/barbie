@@ -191,6 +191,13 @@
           <a class="chat-back" href="/" aria-label="К списку диалогов">←</a>
           {{template "avatar" .}}
           <h2>{{.Name}}</h2>
+          <button type="button" id="visit-open" title="История визитов" aria-label="История визитов" aria-haspopup="dialog" aria-controls="visit-modal">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 6 0 0 1 14 0v2M17 7h5m-4 4h4m-2 4h2"/></svg>
+          </button>
+          <dialog id="visit-modal" aria-labelledby="visit-title">
+            <form method="dialog"><div><small>История визитов · YCLIENTS</small><h3 id="visit-title">{{.Name}}</h3></div><button aria-label="Закрыть" autofocus>×</button></form>
+            <div class="visit-body" aria-live="polite"></div>
+          </dialog>
         </header>
         <div class="chat-messages">
           <button type="button" class="older" hidden>Показать предыдущие сообщения</button>
@@ -265,6 +272,20 @@
   </main>
 </body>
 </html>
+{{define "visit-stats"}}
+<dl>{{range .}}<div><dt>{{.Name}}{{if .PeriodDays}}<small>В среднем раз в {{.PeriodDays}} дн.</small>{{end}}</dt><dd>{{.Visits}}</dd></div>{{end}}</dl>
+{{end}}
+{{define "visit-card"}}
+{{if .Message}}{{.Message}}{{else if .Visits}}
+<div class="visit-total"><div>Завершённых визитов<strong>{{.Visits}}</strong></div><div>Последний визит<strong>{{.LastAt.Format "02.01.2006"}}</strong></div></div>
+{{with .Branches}}<h4>Филиалы</h4>{{template "visit-stats" .}}{{end}}
+{{with .Services}}<h4>Услуги</h4>{{template "visit-stats" .}}{{end}}
+{{with .Combinations}}<h4>Услуги вместе</h4>{{template "visit-stats" .}}{{end}}
+{{with .Masters}}<h4>Мастера</h4>{{template "visit-stats" .}}{{end}}
+{{with .Levels}}<h4>Категории мастеров</h4>{{template "visit-stats" .}}{{end}}
+<details><summary>Дни и время посещений</summary>{{template "visit-stats" .Days}}{{template "visit-stats" .Hours}}</details>
+{{else}}За доступный период завершённых визитов нет.{{end}}
+{{end}}
 {{define "avatar"}}
 <span class="dialog-avatar" aria-hidden="true">
   {{.Initials}}{{if .Avatar}}<img class="dialog-avatar-image" src="{{.Avatar}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{end}}
