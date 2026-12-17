@@ -27,7 +27,7 @@ func TestServiceProposalConversation(t *testing.T) {
 		s.Selected != nil || len(s.Options) == 0 || strings.Count(first.Reply, "?") != 1 || strings.Contains(first.Reply, combo) {
 		t.Fatal(first.Reply, s.ProposedServices)
 	}
-	for _, part := range []string{"Гоголя", "14 декабря", "19:00", "20:00", "1490 ₽", "коррекцию бровей с окрашиванием", "только коррекция формы?"} {
+	for _, part := range []string{"Гоголя", "14 декабря", "19:00", "20:00", "1490 ₽", "коррекция бровей с окрашиванием", "только коррекция формы?"} {
 		if !strings.Contains(first.Reply, part) {
 			t.Fatal(part, first.Reply)
 		}
@@ -89,7 +89,7 @@ func TestProposalRules(t *testing.T) {
 		{"Вам с покрытием или без?", "TEST", "proposal_question"},
 		{"broad_phrases: [маникюр, маникюра]", "broad_phrases: [unknown]", "broad_phrases"},
 		{"broad_names: [\"Маникюр без покрытия\", \"Маникюр + гель-лак\"]", "broad_names: [a, a]", "broad_names"},
-		{": коррекцию формы бровей", ": ''", "proposal_labels"},
+		{": коррекция формы бровей", ": ''", "proposal_labels"},
 	} {
 		var bad baseServicePolicy
 		if err := bad.compile(strings.Replace(src, tc.old, tc.bad, 1), activeSpecBundle.bookingContext.Levels); err == nil || !strings.Contains(err.Error(), tc.key) {

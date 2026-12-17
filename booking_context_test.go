@@ -110,7 +110,7 @@ func TestBookingContextFromActualConversation(t *testing.T) {
 			t.Fatal(slot)
 		}
 	}
-	if !slices.Equal(slices.Compact(dates),[]int{21,22,19}) || !strings.Contains(turn.Reply,"раньше") {
+	if !slices.Equal(slices.Compact(dates),[]int{21,22,20}) || !strings.Contains(turn.Reply,"раньше") {
 		t.Fatal(turn.Reply)
 	}
 }

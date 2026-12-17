@@ -12,10 +12,10 @@ metadata:
   created: '2026-06-10T00:00:00Z'
   author: prompt-engineer
 bot_prompts:
-  range_gap: "Мастер — {master}\nНа {days} подходящих окошек, к сожалению, нет."
-  range_span: "{first} — {last}"
+  range_gap: "{days} подходящих окошек, к сожалению, нет."
+  range_span: "С {first} по {last}"
   range_scope: "{branch} · {service}"
-  range_master: "Мастер — {master}"
+  range_master: "{scope} · {master}"
   range_row: "• {day} — {times}"
   range_earlier: "Если получится прийти раньше, есть время:"
   range_cost: "Стоимость — {price}."
@@ -76,6 +76,7 @@ bot_prompts:
     В проверенном диапазоне подходящих окон нет. Посмотреть другие даты?
 runtime_contract:
   open_range:
+    check_named_day: true
     days: 2
     times_per_day: 2
     earlier_percent: 10

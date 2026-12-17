@@ -70,7 +70,7 @@ func TestCategoryBooking(t *testing.T) {
 			continue
 		}
 		if len(turn.State.Options) == 0 || turn.State.Options[0].ServiceID != tc.want ||
-			turn.State.After != d.After || turn.State.Date != d.Date || (tc.want == 13 && !strings.Contains(turn.Reply, "коррекцию бровей с окрашиванием")) {
+			turn.State.After != d.After || turn.State.Date != d.Date || (tc.want == 13 && !strings.Contains(turn.Reply, "коррекция бровей с окрашиванием")) {
 			t.Fatal(tc.text, turn.State.Step, turn.Reply, c.searches)
 		}
 	}

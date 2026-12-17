@@ -403,6 +403,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}()
 	var in botModelInput
 	proposals := make(proposalMenu)
+	offerStaff := make(map[proposalKey][]BookingMaster)
 	var serviceQuestion string
 	var namedMasterConflict bool
 	var recoveryPrompt string
@@ -424,7 +425,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				turn.verified=verifiedOffer{}
 				return
 			}
-			if reply := proposals.reply(state, in.Branches); reply != "" {
+			if reply := proposals.reply(state, in.Branches, offerStaff); reply != "" {
 				turn.Reply = reply
 				addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = uxSpecPath + " · proposal_line"
 				if detailed {
@@ -582,6 +583,19 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				state.Version, state.SpecsVersion = version, botSpecsVersion
 			}
 			return
+		}
+		if draft.Action == "offer_slots" && len(state.Options)>0 && state.OfferID==trace {
+			slot:=state.Options[0]
+			staff:=offerStaff[proposalKey{slot.BranchID,slot.ServiceID}]
+			if len(staff)>0 {
+				if slices.ContainsFunc(state.Options,func(other BookingSlot) bool {return other.MasterID!=slot.MasterID}) {
+					reply=(botFlexibleInput{}).optionsText(botPrompt("flexible_offer_heading"),state.Options,[]botFlexibleBranch{{Branch:state.Branch,Masters:staff}})
+					if draft.DiscussPrice {reply=catalogPriceText(state.Service)+"\n"+reply}
+				} else if name:=offerMasterName(staff,slot.MasterID); name!="" && !strings.Contains(serviceKey(reply),serviceKey(name)) {
+					scope:=renderBotPrompt("range_scope","{branch}",bookingBranchAddress(state.Branch),"{service}",state.Service.Name)
+					reply=renderBotPrompt("range_master","{scope}",scope,"{master}",name)+"\n"+reply
+				}
+			}
 		}
 		turn.Reply = reply
 		addEvent("conversation-ux", "ok", draft.Action, start)
@@ -2390,7 +2404,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		return choice, nil
 	}
 	runFlexible := func(choiceIDs []int64, choice botDecision) {
-		flex := botFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: choice,
+		flex := botFlexibleInput{Context: ctx, Booking: booking, Input: in, BranchIDs: choiceIDs, Decision: choice, offerStaff:offerStaff,
 			Previous: flexiblePrevious(previous, *state), Now: now, Trace: trace, Dispatch: dispatch, Event: addEvent, Normalize: normalizeBooking, Fail: fail, Handoff: handoff, Decide: decide, CatalogSource: catalogSource}
 		if previous.Step == "master" && previous.OfferID != "" && !choice.ChangeService && !choice.Alternative &&
 			!now.Before(previous.OfferAt) && now.Sub(previous.OfferAt) <= botOfferTTL() {
@@ -2591,6 +2605,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		return turn
 	}
 	in.Masters = masters
+	offerStaff[proposalKey{state.Branch.ID,state.Service.ID}]=masters
 	dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера и уточнить дату и время")
 	if recheckStaff && state.Selected != nil {
 		d = botDecision{MasterID: state.Selected.MasterID, Confirm: true}
@@ -3408,6 +3423,7 @@ type botBranchBooking struct {
 }
 
 type botFlexibleInput struct {
+	offerStaff map[proposalKey][]BookingMaster
 	masterOptions []BookingSlot
 	namedMasterConflict bool
 	nearby        *nearbySearch
@@ -3511,6 +3527,9 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 			blocked = append(blocked, botBranchBooking{branch.ID, candidate.Service.ID, 0})
 		}
 		if candidate.Service.ID != 0 && !missingMaster {
+			if f.offerStaff!=nil {
+				f.offerStaff[proposalKey{branch.ID,candidate.Service.ID}]=candidate.Masters
+			}
 			candidates = append(candidates, candidate)
 			state.FlexibleBooking = append(state.FlexibleBooking, botBranchBooking{branch.ID, candidate.Service.ID, candidate.Master.ID})
 		}
@@ -3729,6 +3748,7 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 		}
 	}
 	var early []BookingSlot
+	emptyBoundary := false
 	if !planned && len(candidates)==1 && openDates(*state) {
 		c:=candidates[0]
 		for _,date:=range activeSpecBundle.openRange.earlier(turn.Message,*state,c.Today) {
@@ -3743,12 +3763,15 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 				early=activeSpecBundle.openRange.selectDates(found)
 				break
 			}
+			if day, err := time.Parse(time.DateOnly, date); err == nil && day.AddDate(0, 0, 1).Format(time.DateOnly) == state.DateFrom {
+				emptyBoundary = true
+			}
 		}
 	}
 	if len(slots)==0 && len(early)>0 {
 		clearOffer()
 		state.Options,state.OfferID,state.OfferAt=early,f.Trace,f.Now
-		turn.verified=verifiedOffer{scope:candidates[0],earlier:len(early)}
+		turn.verified=verifiedOffer{scope:candidates[0],earlier:len(early),emptyBoundary:emptyBoundary}
 		ask("slot","offer_slots")
 		return
 	}
@@ -3787,7 +3810,7 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 			state.Options=append(activeSpecBundle.openRange.selectDates(slots),early...)
 		}
 		if len(candidates)==1 && (openDates(*state) || state.RequestedMaster!="") {
-			turn.verified=verifiedOffer{scope:candidates[0],earlier:len(early)}
+			turn.verified=verifiedOffer{scope:candidates[0],earlier:len(early),emptyBoundary:emptyBoundary}
 		}
 	}
 	event := f.Event("orchestrator-route", "ok", "offer_slots", time.Now())

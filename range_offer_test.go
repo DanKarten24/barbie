@@ -14,6 +14,7 @@ type rangeCatalog struct {
 	dates     []string
 	fail      string
 	onlyEarly bool
+	onBoundary bool
 }
 
 func (c *rangeCatalog) SearchAvailableSlots(ctx context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
@@ -21,7 +22,7 @@ func (c *rangeCatalog) SearchAvailableSlots(ctx context.Context, q BookingSlotQu
 	if q.Date == c.fail {
 		return nil, bookingError(BookingUnavailable)
 	}
-	if q.Date != "2026-12-19" && (c.onlyEarly || q.Date != "2026-12-23" && q.Date != "2026-12-25") {
+	if !(c.onBoundary && q.Date=="2026-12-20") && q.Date != "2026-12-19" && (c.onlyEarly || q.Date != "2026-12-23" && q.Date != "2026-12-25") {
 		return nil, nil
 	}
 	day, _ := time.Parse(time.DateOnly, q.Date)
@@ -46,10 +47,13 @@ func TestOpenRangeOffers(t *testing.T) {
 	}
 	msg := "Есть ли окошки после 20 числа к Алисе О. на маникюр?"
 	first := run(msg)
+	if !strings.Contains(first.Reply, "Гоголя, 33 · Маникюр + укрепление гелем — Топ-мастер · Алиса О.") {
+		t.Fatal(first.Reply)
+	}
 	if strings.Count(first.Reply, "Алиса О") != 1 || strings.Count(first.Reply, "2390") != 1 {
 		t.Fatal(first.Reply)
 	}
-	for _, part := range []string{"Алиса О", "21 декабря", "22 декабря", "23 декабря", "25 декабря", "19 декабря", "2390", "09:00", "16:00", "раньше"} {
+	for _, part := range []string{"Алиса О", "С 20 декабря по 22 декабря", "23 декабря", "25 декабря", "19 декабря", "2390", "09:00", "16:00", "раньше"} {
 		if !strings.Contains(first.Reply, part) {
 			t.Fatalf("missing %s: %s dates=%v", part, first.Reply, c.dates)
 		}
@@ -70,10 +74,15 @@ func TestOpenRangeOffers(t *testing.T) {
 	}
 	for _, text := range []string{"строго после 20 числа", "после 20-го, раньше не получится", "только после 20 декабря", "с 21 декабря"} {
 		turn := run(text)
-		if len(turn.State.Options) != 4 || slices.Contains(c.dates, "2026-12-19") {
+		if len(turn.State.Options) != 4 || slices.Contains(c.dates, "2026-12-19") || slices.Contains(c.dates,"2026-12-20") {
 			t.Fatal(text, c.dates, turn.Reply)
 		}
 	}
+	c.onBoundary=true
+	if boundary:=run(msg); !strings.Contains(boundary.Reply,"• 20 декабря") || slices.Contains(c.dates,"2026-12-19") || !strings.Contains(boundary.Reply,"С 21 декабря") {t.Fatal(boundary.Reply,c.dates)}
+	c.onBoundary=false
+	c.fail="2026-12-20"
+	if unavailable:=run(msg); strings.Contains(unavailable.Reply,"20 декабря") {t.Fatal(unavailable.Reply)}
 	c.fail = "2026-12-19"
 	failed := run(msg)
 	if len(failed.State.Options) != 4 || !slices.ContainsFunc(failed.Events, func(e botEvent) bool { return e.Component == "slot-search" && e.Result == "error" && e.Reason != "" }) {
@@ -90,6 +99,7 @@ func TestOpenRangeOffers(t *testing.T) {
 func TestOpenRangeConfig(t *testing.T) {
 	src := maps.Clone(activeSpecBundle.Sources)
 	setSpecTestValue(t, src, slotOfferSpecPath, 20, "runtime_contract", "open_range", "earlier_percent")
+	setSpecTestValue(t, src, slotOfferSpecPath, false, "runtime_contract", "open_range", "check_named_day")
 	b, err := compileSpecBundle(specBundle{Sources: src})
 	if err != nil {
 		t.Fatal(err)
@@ -98,11 +108,36 @@ func TestOpenRangeConfig(t *testing.T) {
 	if !slices.Equal(got, []string{"2026-12-19", "2026-12-18"}) {
 		t.Fatal(got)
 	}
-	for key, value := range map[string]any{"days": 0, "times_per_day": 0, "earlier_percent": 101, "earlier_max_days": 0, "after_day": "x", "strict": "("} {
+	for key, value := range map[string]any{"check_named_day":nil,"days": 0, "times_per_day": 0, "earlier_percent": 101, "earlier_max_days": 0, "after_day": "x", "strict": "("} {
 		bad := maps.Clone(src)
 		setSpecTestValue(t, bad, slotOfferSpecPath, value, "runtime_contract", "open_range", key)
 		if _, err := compileSpecBundle(specBundle{Sources: bad}); err == nil || !strings.Contains(err.Error(), key) {
 			t.Fatal(key, err)
 		}
 	}
+}
+
+func TestOfferNamesMatchSlots(t *testing.T) {
+	day := time.Date(2026,12,23,9,0,0,0,time.UTC)
+	c := botFlexibleBranch{
+		Branch: BookingBranch{ID:1, Name:"Арбат"},
+		Service: BookingService{ID:2,Name:"Маникюр"},
+		Masters: []BookingMaster{{ID:1,Name:"Анна"},{ID:2,Name:"Ирина"},{ID:3,Name:"Мария"}},
+	}
+	s := botState{DateFrom:"2026-12-21",Options:[]BookingSlot{
+		{BranchID:1,ServiceID:2,MasterID:1,StartAt:day},
+		{BranchID:1,ServiceID:2,MasterID:2,StartAt:day.Add(time.Hour)},
+	}}
+	got := (verifiedOffer{scope:c}).render(&s,nil)
+	for _,part:=range []string{"Арбат · Маникюр · Анна, Ирина","09:00 · Анна","10:00 · Ирина"} {
+		if !strings.Contains(got,part) || strings.Contains(got,"Мария") { t.Fatal(got) }
+	}
+	menu:=proposalMenu{{1,2}:c.Service}
+	got=menu.reply(&s,[]BookingBranch{c.Branch},map[proposalKey][]BookingMaster{{1,2}:c.Masters})
+	for _,part:=range []string{"Арбат · Маникюр · Анна\n23 декабря в 09:00","Арбат · Маникюр · Ирина\n23 декабря в 10:00"} {
+		if !strings.Contains(got,part) {t.Fatal(got)}
+	}
+	src:=maps.Clone(activeSpecBundle.Sources)
+	setSpecTestValue(t,src,slotOfferSpecPath,"{scope}","bot_prompts","range_master")
+	if _,err:=loadBotPrompts(src); err==nil || !strings.Contains(err.Error(),"range_master") {t.Fatal(err)}
 }

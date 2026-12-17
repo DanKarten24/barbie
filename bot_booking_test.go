@@ -567,7 +567,7 @@ func TestBotFollowsOutboundBookingProposal(t *testing.T) {
 	}}
 	turn := botRun(ctx, botFixture{}, model, botState{}, "А есть немного позже?", botID(), now, true)
 	if turn.State.Branch.ID != 2 || turn.State.Service.ID != 1 || turn.State.Date != "2026-12-08" ||
-		len(turn.State.Options) != 1 || turn.Reply != "19:00" || turn.State.ConfirmedOfferID != "" {
+		len(turn.State.Options) != 1 || turn.Reply != "Арбат · Маникюр · Анна\n19:00" || turn.State.ConfirmedOfferID != "" {
 		t.Fatalf("unexpected continuation: %+v", turn)
 	}
 }

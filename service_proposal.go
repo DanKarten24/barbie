@@ -61,13 +61,24 @@ func proposalCost(service BookingService) string {
 	return renderBotPrompt("proposal_cost", "{price}", price)
 }
 
-// Group only slots checked for the very same branch, date and procedure.
-func (menu proposalMenu) reply(s *botState, branches []BookingBranch) string {
+func offerMasterName(staff []BookingMaster, id int64) string {
+	for _, m := range staff {
+		if id > 0 && m.ID == id {
+			name, _ := staffTitle(m.Name)
+			return name
+		}
+	}
+	return ""
+}
+
+// Never group times belonging to different specialists.
+func (menu proposalMenu) reply(s *botState, branches []BookingBranch, staff map[proposalKey][]BookingMaster) string {
 	if len(menu) == 0 || len(s.Options) == 0 || s.OfferTier != "" || s.OfferOtherStaff {
 		return ""
 	}
 	type group struct {
 		key proposalKey
+		master int64
 		day time.Time
 		times []string
 	}
@@ -78,11 +89,11 @@ func (menu proposalMenu) reply(s *botState, branches []BookingBranch) string {
 			return ""
 		}
 		i := slices.IndexFunc(groups, func(g group) bool {
-			return g.key == key && g.day.Format(time.DateOnly) == slot.StartAt.Format(time.DateOnly)
+			return g.key == key && g.master == slot.MasterID && g.day.Format(time.DateOnly) == slot.StartAt.Format(time.DateOnly)
 		})
 		if i < 0 {
 			i = len(groups)
-			groups = append(groups, group{key: key, day: slot.StartAt})
+			groups = append(groups, group{key: key, day: slot.StartAt, master:slot.MasterID})
 		}
 		clock := slot.StartAt.Format("15:04")
 		if !slices.Contains(groups[i].times, clock) {
@@ -116,6 +127,9 @@ func (menu proposalMenu) reply(s *botState, branches []BookingBranch) string {
 		template, label := "proposal_named", service.Name
 		if short := policy.ProposalLabels[service.Name]; short != "" {
 			template, label = "proposal_line", short
+		}
+		if name:=offerMasterName(staff[g.key],g.master); name!="" {
+			label=renderBotPrompt("range_master","{scope}",label,"{master}",name)
 		}
 		lines = append(lines, renderBotPrompt(template, "{day}", offerDay(g.day), "{branch}", bookingBranchAddress(branches[i]),
 			"{times}", times, "{service}", label, "{cost}", proposalCost(service)))

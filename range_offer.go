@@ -10,6 +10,7 @@ import (
 )
 
 type openRangePolicy struct {
+	CheckNamedDay *bool  `yaml:"check_named_day"`
 	Days          int    `yaml:"days"`
 	Times         int    `yaml:"times_per_day"`
 	Percent       int    `yaml:"earlier_percent"`
@@ -22,6 +23,9 @@ type openRangePolicy struct {
 func (p *openRangePolicy) compile() error {
 	invalid := func(key string) error {
 		return fmt.Errorf("%s: invalid runtime_contract.open_range.%s", slotOfferSpecPath, key)
+	}
+	if p.CheckNamedDay == nil {
+		return invalid("check_named_day")
 	}
 	for _, field := range []struct {
 		key      string
@@ -80,11 +84,14 @@ func (p openRangePolicy) earlier(message string, s botState, now time.Time) []st
 	}
 	today, _ := time.Parse(time.DateOnly, now.Format(time.DateOnly))
 	ahead := int(anchor.Sub(today) / (24 * time.Hour))
-	if ahead <= 0 {
+	if ahead < 0 {
 		return nil
 	}
 	count := min(p.MaxDays, max(1, (ahead*p.Percent+50)/100))
 	var dates []string
+	if *p.CheckNamedDay {
+		dates = append(dates, anchor.Format(time.DateOnly))
+	}
 	for i := 1; i <= count; i++ {
 		date := anchor.AddDate(0, 0, -i)
 		if !date.Before(today) {
@@ -114,6 +121,7 @@ func (p openRangePolicy) selectDates(slots []BookingSlot) []BookingSlot {
 
 // Kept only for rendering this turn. Options remain the sole source for rechecks.
 type verifiedOffer struct {
+	emptyBoundary bool
 	scope   botFlexibleBranch
 	earlier int
 }
@@ -141,7 +149,6 @@ func (v verifiedOffer) render(s *botState, menu proposalMenu) string {
 		s.ProposedServices = []serviceProposal{{c.Branch.ID, item.ID, item.Name}}
 	}
 	var lines []string
-	master, _ := staffTitle(c.Master.Name)
 	main := len(s.Options) - v.earlier
 	if named && openDates(*s) {
 		start, err := time.ParseInLocation(time.DateOnly, s.DateFrom, c.Today.Location())
@@ -149,6 +156,9 @@ func (v verifiedOffer) render(s *botState, menu proposalMenu) string {
 			start = c.Today
 		}
 		end := start.AddDate(0, 0, activeSpecBundle.readLimits.NearestDays-1)
+		if v.emptyBoundary {
+			start = start.AddDate(0, 0, -1)
+		}
 		if main > 0 {
 			end = s.Options[0].StartAt.AddDate(0, 0, -1)
 		}
@@ -157,13 +167,31 @@ func (v verifiedOffer) render(s *botState, menu proposalMenu) string {
 			if end.Format(time.DateOnly) != start.Format(time.DateOnly) {
 				days = renderBotPrompt("range_span", "{first}", days, "{last}", offerDay(end))
 			}
-			lines = append(lines, renderBotPrompt("range_gap", "{master}", master, "{days}", days))
+			lines = append(lines, renderBotPrompt("range_gap", "{days}", days))
 		}
 	}
-	if named && len(lines) == 0 {
-		lines = append(lines, renderBotPrompt("range_master", "{master}", master))
+	scope := renderBotPrompt("range_scope", "{branch}", bookingBranchAddress(c.Branch), "{service}", service.Name)
+	// Only staff with a displayed slot belong in the heading.
+	byID := make(map[int64]string)
+	for _, m := range c.Masters {
+		byID[m.ID], _ = staffTitle(m.Name)
 	}
-	lines = append(lines, renderBotPrompt("range_scope", "{branch}", bookingBranchAddress(c.Branch), "{service}", service.Name))
+	if c.Master.ID > 0 && c.Master.Name != "" {
+		byID[c.Master.ID], _ = staffTitle(c.Master.Name)
+	}
+	var names []string
+	oneMaster := true
+	for _, slot := range s.Options {
+		name := byID[slot.MasterID]
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+		oneMaster = oneMaster && slot.MasterID == s.Options[0].MasterID
+	}
+	if len(names) > 0 {
+		scope = renderBotPrompt("range_master", "{scope}", scope, "{master}", strings.Join(names, ", "))
+	}
+	lines = append(lines, scope)
 	if service.PriceMin != nil && service.PriceMax != nil {
 		lines = append(lines, renderBotPrompt("range_cost", "{price}", catalogPriceText(service)))
 	}
@@ -178,7 +206,7 @@ func (v verifiedOffer) render(s *botState, menu proposalMenu) string {
 			i++
 		}
 		row := renderBotPrompt("range_row", "{day}", offerDay(slot.StartAt), "{times}", strings.Join(times, ", "))
-		if !named {
+		if !oneMaster {
 			for _, m := range c.Masters {
 				if m.ID == slot.MasterID {
 					row = renderBotPrompt("slot_master", "{slot}", row, "{master}", m.Name)
