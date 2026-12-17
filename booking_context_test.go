@@ -103,10 +103,15 @@ func TestBookingContextFromActualConversation(t *testing.T) {
 	if calls != 4 || !rule || !changes || !slots {
 		t.Fatalf("trace calls=%d rule=%t changes=%t slots=%t", calls, rule, changes, slots)
 	}
+	var dates []int
 	for _, slot := range turn.State.Options {
-		if slot.BranchID != 1 || slot.MasterID != 1 || slot.StartAt.Format(time.DateOnly) != "2026-12-21" {
+		dates=append(dates,slot.StartAt.Day())
+		if slot.BranchID != 1 || slot.MasterID != 1 || slot.StartAt.Month()!=time.December {
 			t.Fatal(slot)
 		}
+	}
+	if !slices.Equal(slices.Compact(dates),[]int{21,22,19}) || !strings.Contains(turn.Reply,"раньше") {
+		t.Fatal(turn.Reply)
 	}
 }
 
@@ -223,7 +228,7 @@ func TestExactTimeSurvivesBranchQuestion(t *testing.T) {
 	}
 	model.decision = botDecision{Intent: "intent_booking_create", BranchID: 1, ServiceID: 1}
 	next := botRun(context.Background(), botFixture{}, model, first.State, "На Тверской", botID(), now, false)
-	if len(next.State.Options) != 1 || next.State.Options[0].StartAt.Format("15:04") != "19:00" {
+	if len(next.State.Options) != 2 || next.State.Options[0].StartAt.Format("02 15:04") != "21 19:00" || next.State.Options[1].StartAt.Format("02 15:04") != "22 19:00" {
 		t.Fatalf("expected 19:00, got %v", next.State.Options)
 	}
 }

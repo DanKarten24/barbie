@@ -221,6 +221,7 @@ type botEvent struct {
 }
 
 type botTurn struct {
+	verified verifiedOffer
 	ProfileReport *profileReport `json:",omitempty"`
 	HistoryContext *dialogContextReport `json:",omitempty"`
 	ReferenceAt time.Time `json:",omitzero"`
@@ -416,6 +417,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}
 	defer func() {
 		if draft.Action == "offer_slots" && state.OfferID == trace && state.Handoff == nil && ctx.Err() == nil {
+			if reply := turn.verified.render(state,proposals); reply!="" {
+				turn.Reply=reply
+				addEvent("conversation-ux","ok",draft.Action,time.Now()).Detail=slotOfferSpecPath+" · range_row"
+				if detailed {traceLog.data(state.Options,reply)}
+				turn.verified=verifiedOffer{}
+				return
+			}
 			if reply := proposals.reply(state, in.Branches); reply != "" {
 				turn.Reply = reply
 				addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = uxSpecPath + " · proposal_line"
@@ -2069,7 +2077,8 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	} else if d.Nearest {
 		state.Date, state.DateFrom, state.DateTo, state.Nearest = "", "", "", true
 	}
-	if state.Date != previous.Date || state.DateFrom != previous.DateFrom || state.DateTo != previous.DateTo || state.After != previous.After || state.AfterExclusive != previous.AfterExclusive || d.Alternative {
+	dateChanged:=state.Date != previous.Date || state.DateFrom != previous.DateFrom || state.DateTo != previous.DateTo
+	if dateChanged && !selectsRangeSlot(previous,d) || state.After != previous.After || state.AfterExclusive != previous.AfterExclusive || d.Alternative {
 		state.clearOffer()
 	}
 	d.Secondary = secondary
@@ -2813,6 +2822,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}
 	draft.Times = times
 	ask("slot", "offer_slots")
+	if state.RequestedMaster!="" && state.Master.ID!=0 && !draft.PreviousSlotUnavailable {
+		turn.verified.scope=botFlexibleBranch{Branch:state.Branch,Service:state.Service,Master:state.Master}
+	}
 	if len(state.Options) == 2 && state.Options[0].MasterID != state.Options[1].MasterID &&
 		!draft.DiscussPrice && !draft.PreviousSlotUnavailable {
 		turn.Reply = (botFlexibleInput{}).optionsText(botPrompt("flexible_offer_heading"), state.Options,
@@ -3548,12 +3560,13 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 	f.nearby = &nearby
 	rechecks := 0
 	offerAge := f.Now.Sub(f.Previous.OfferAt)
+	selectedOfferedDay := !planned && selectsRangeSlot(f.Previous,f.Decision)
 	if f.Decide("flexible_before_recheck", map[string]bool{
 		"time_requested": f.Decision.Time != "",
 		"awaiting_selection": f.Previous.Step == "slot",
 		"offer_present": f.Previous.OfferID != "",
 		"offer_fresh": offerAge >= 0 && offerAge <= botOfferTTL(),
-		"same_date_constraints": state.Date == f.Previous.Date &&
+		"same_date_constraints": selectedOfferedDay || state.Date == f.Previous.Date &&
 			state.DateFrom == f.Previous.DateFrom && state.DateTo == f.Previous.DateTo,
 		"same_time_constraint": state.After == f.Previous.After && state.AfterExclusive == f.Previous.AfterExclusive,
 		"no_alternative": !f.Decision.Alternative,
@@ -3578,7 +3591,7 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 			}
 		}
 		for _, offered := range f.Previous.Options {
-			if offered.StartAt.Format("15:04") != f.Decision.Time {
+			if offered.StartAt.Format("15:04") != f.Decision.Time || selectedOfferedDay && offered.StartAt.Format(time.DateOnly)!=state.Date {
 				continue
 			}
 			for _, candidate := range candidates {
@@ -3715,6 +3728,30 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 			return
 		}
 	}
+	var early []BookingSlot
+	if !planned && len(candidates)==1 && openDates(*state) {
+		c:=candidates[0]
+		for _,date:=range activeSpecBundle.openRange.earlier(turn.Message,*state,c.Today) {
+			check:=*state
+			check.Date,check.DateFrom=date,""
+			found,err:=f.search(c,check)
+			if err!=nil {
+				// The failed optional read is logged in search. Keep verified dates.
+				break
+			}
+			if len(found)>0 {
+				early=activeSpecBundle.openRange.selectDates(found)
+				break
+			}
+		}
+	}
+	if len(slots)==0 && len(early)>0 {
+		clearOffer()
+		state.Options,state.OfferID,state.OfferAt=early,f.Trace,f.Now
+		turn.verified=verifiedOffer{scope:candidates[0],earlier:len(early)}
+		ask("slot","offer_slots")
+		return
+	}
 	if len(slots) == 0 && len(preferenceScope) > 0 && f.offerStaffAlternative(turn, draft, preferenceScope) {
 		return
 	}
@@ -3746,6 +3783,12 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 	ranking := activeSpecBundle.flexibleRanking
 	if !planned {
 		state.Options = selectFlexibleOfferSlots(slots, botSlotOfferLimit(), ranking)
+		if openDates(*state) {
+			state.Options=append(activeSpecBundle.openRange.selectDates(slots),early...)
+		}
+		if len(candidates)==1 && (openDates(*state) || state.RequestedMaster!="") {
+			turn.verified=verifiedOffer{scope:candidates[0],earlier:len(early)}
+		}
 	}
 	event := f.Event("orchestrator-route", "ok", "offer_slots", time.Now())
 	event.Detail = flexibleRankingRuleID + " = " + ranking
@@ -3943,6 +3986,7 @@ func (f botFlexibleInput) search(candidate botFlexibleBranch, state botState) ([
 		}
 	}
 	var found []BookingSlot
+	matchedDays:=0
 	for day := 0; day < days; day++ {
 		if state.Date == "" {
 			date = firstDay.AddDate(0, 0, day).Format(time.DateOnly)
@@ -3957,6 +4001,7 @@ func (f botFlexibleInput) search(candidate botFlexibleBranch, state botState) ([
 		})
 		if err != nil {
 			f.Event("slot-search", "error", "slot_query_failed", started)
+			if len(found)>0 && openDates(state) {return found,nil}
 			return nil, err
 		}
 		filtered, rejected := botFilterSlots(slots, candidate.Branch.ID, candidate.Service.ID, candidate.Master.ID, candidate.Masters, date, state.After, state.AfterExclusive, candidate.Today)
@@ -3972,7 +4017,14 @@ func (f botFlexibleInput) search(candidate botFlexibleBranch, state botState) ([
 		}
 		f.Event("slot-search", "ok", "branch_service_master_date_verified", started)
 		traceSlots(f.Context, candidate.Branch.ID, candidate.Service.ID, candidate.Master.ID, date, state, slots, filtered, rejected)
-		if f.Decide("flexible_search_day", map[string]bool{"matches_found": len(filtered) > 0}) == "return_matches" {
+		if openDates(state) && len(filtered)>0 {
+			found=append(found,filtered...)
+			matchedDays++
+		}
+		ready:=len(filtered)>0
+		if openDates(state) {ready=matchedDays>=activeSpecBundle.openRange.Days}
+		if f.Decide("flexible_search_day", map[string]bool{"matches_found": ready}) == "return_matches" {
+			if openDates(state) {return found,nil}
 			if !state.Nearest || state.Date != "" || state.PreferredTime != "" || activeSpecBundle.flexibleRanking != "diverse" {
 				return filtered, nil
 			}

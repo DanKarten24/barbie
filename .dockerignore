@@ -64,6 +64,7 @@
 !bot_policy.go
 !bot_search.go
 !slot_choice.go
+!range_offer.go
 !dialog_identity.go
 !conversation_memory.go
 !confirmation_history.go

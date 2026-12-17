@@ -440,11 +440,11 @@ func TestBotSearchesFromFirstAllowedDateAndClarifiesMissingMonth(t *testing.T) {
 	ctx := context.Background()
 	model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchIDs: []int64{1, 2}, ServiceID: 1, DateFrom: "2026-12-24", After: "19:00"}}
 	turn := botRun(ctx, botFixture{}, model, botState{}, "После 23 декабря, после 19:00", botID(), now, true)
-	if turn.State.Handoff != nil || len(turn.State.Options) != 2 || turn.State.DateFrom != "2026-12-24" {
+	if turn.State.Handoff != nil || len(turn.State.Options) != 4 || turn.State.DateFrom != "2026-12-24" {
 		t.Fatalf("unexpected date-range outcome: %+v", turn)
 	}
-	for _, slot := range turn.State.Options {
-		if slot.StartAt.Format(time.DateOnly) != "2026-12-24" || slot.StartAt.Format("15:04") != "19:00" {
+	for i, slot := range turn.State.Options {
+		if slot.StartAt.Format(time.DateOnly) != []string{"2026-12-24","2026-12-25"}[i/2] || slot.StartAt.Format("15:04") != "19:00" {
 			t.Fatalf("unexpected date or time for slot: %+v", slot)
 		}
 	}

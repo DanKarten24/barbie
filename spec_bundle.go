@@ -164,6 +164,7 @@ type specBundle struct {
 	intentActions      map[string]string
 	expectedAnswerByMissing map[string]string
 	maxOfferOptions int
+	openRange openRangePolicy
 	normalizationSpecs map[string][]string
 	normalizationRules map[string][]string
 	uxRules                  []string
@@ -262,6 +263,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	var offer struct {
 		RuntimeContract struct {
 			MaxOfferOptions int `yaml:"max_offer_options"`
+			OpenRange openRangePolicy `yaml:"open_range"`
 			FlexibleRanking string `yaml:"bot_flexible_ranking"`
 			TimeSpread *slotTimeSpread `yaml:"bot_time_spread"`
 		} `yaml:"runtime_contract"`
@@ -281,6 +283,10 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 		return nil, errors.New("invalid " + flexibleRankingRuleID)
 	}
 	bundle.maxOfferOptions = offer.RuntimeContract.MaxOfferOptions
+	bundle.openRange = offer.RuntimeContract.OpenRange
+	if err := bundle.openRange.compile(); err != nil {
+		return nil, err
+	}
 	if bundle.maxOfferOptions < 1 {
 		return nil, errors.New("missing or invalid " + slotOfferLimitRuleID)
 	}
@@ -607,6 +613,7 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		{slotOfferSpecPath, []string{"flexible_offer_heading", "flexible_clarify_heading", "flexible_offer_question", "flexible_single_question", "flexible_empty_range", "unavailable_times", "unavailable_generic", "nearby_heading", "named_master_service", "named_master_empty", "tier_missing", "tier_unresolved", "tier_after", "tier_alternative", "staff_alternative", "tier_price", "no_matching_slots", "other_date_question"}},
 		{uxSpecPath, []string{"service_branch_addresses", "service_single_address", "service_missing_in_branch", "service_missing_in_network"}},
 		{slotOfferSpecPath, []string{"tier_single", "tier_cost", "tier_other_branch"}},
+		{slotOfferSpecPath, []string{"range_gap","range_span","range_scope","range_master","range_row","range_earlier","range_cost","range_other_staff"}},
 		{slotOfferSpecPath, []string{"master_choice_at", "master_choice_day", "master_choice_catalog", "master_choice_price", "master_choice_name", "master_choice_level", "master_choice_question", "master_choice_single", "master_choice_unavailable"}},
 		{uxSpecPath, []string{"proposal_line", "proposal_named", "proposal_cost", "proposal_times", "proposal_question", "proposal_multiple"}},
 		{branchInformationSpecPath, []string{botBranchInformationInstruction}},
@@ -685,6 +692,13 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		"reschedule_summary": {"{branch}", "{time}", "{target}"},
 		"named_master_service": {"{master}"},
 		"named_master_empty": {"{master}"},
+		"range_gap": {"{master}","{days}"},
+		"range_span": {"{first}","{last}"},
+		"range_scope": {"{branch}","{service}"},
+		"range_master": {"{master}"},
+		"range_row": {"{day}","{times}"},
+		"range_cost": {"{price}"},
+		"range_other_staff": {"{master}"},
 		"tier_price": {"{level}", "{price}"},
 		"master_choice_at": {"{branch}", "{day}", "{time}", "{service}"},
 		"master_choice_day": {"{branch}", "{day}", "{service}"},

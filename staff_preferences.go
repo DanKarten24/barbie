@@ -321,6 +321,9 @@ func (f botFlexibleInput) offerStaffAlternative(turn *botTurn, draft *botDraftIn
 				s.OfferTier, s.OfferOtherStaff = tier, other
 				s.Step, s.Pending, draft.Action = "slot", []string{"slot"}, "offer_slots"
 				heading := botPrompt("staff_alternative")
+				if other && s.RequestedMaster!="" {
+					heading=renderBotPrompt("range_other_staff","{master}",s.RequestedMaster)
+				}
 				if tier != s.MasterLevel {
 					if reply := singleTierOffer(*s, c, len(f.Input.Branches) > len(f.BranchIDs)); reply != "" {
 						turn.Reply = reply

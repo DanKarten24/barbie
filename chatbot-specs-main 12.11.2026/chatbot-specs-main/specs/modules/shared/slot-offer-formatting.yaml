@@ -12,6 +12,14 @@ metadata:
   created: '2026-06-10T00:00:00Z'
   author: prompt-engineer
 bot_prompts:
+  range_gap: "Мастер — {master}\nНа {days} подходящих окошек, к сожалению, нет."
+  range_span: "{first} — {last}"
+  range_scope: "{branch} · {service}"
+  range_master: "Мастер — {master}"
+  range_row: "• {day} — {times}"
+  range_earlier: "Если получится прийти раньше, есть время:"
+  range_cost: "Стоимость — {price}."
+  range_other_staff: "Мастер — {master}. Подходящих окошек нет. Вот варианты у других специалистов."
   master_choice_at: "{branch} · {day} в {time} · {service}"
   master_choice_day: "{branch} · {day} · {service}"
   master_choice_catalog: "{branch} · {service}"
@@ -67,6 +75,13 @@ bot_prompts:
   flexible_empty_range: |-
     В проверенном диапазоне подходящих окон нет. Посмотреть другие даты?
 runtime_contract:
+  open_range:
+    days: 2
+    times_per_day: 2
+    earlier_percent: 10
+    earlier_max_days: 3
+    after_day: '(?i)(?:^|[^а-яё])после\s+([0-3]?[0-9])(?:\s*(?:-?го|числа|января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря))?(?:$|[\s,?!.)])'
+    strict: '(?i)строг|только|исключительн|не\s+(?:ран|до |могу|получ)|раньш|обязательн|никак|нельзя|ровно|начиная|минимум|не\s*до|лишь|смож[еу].*после|до\s+\d'
   max_offer_options: 2
   bot_flexible_ranking: diverse
   bot_time_spread:
