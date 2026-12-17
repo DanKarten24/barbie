@@ -236,7 +236,7 @@ func requestedClocks(s botState) []string {
 	return times
 }
 
-func unavailableText(times []string) string {
+func unavailableText(times []string, scope botState) string {
 	if len(times) == 0 || len(times) > activeSpecBundle.language.UnavailableTimes {
 		return ""
 	}
@@ -248,6 +248,19 @@ func unavailableText(times []string) string {
 	label := times[0]
 	if len(times) > 1 {
 		label = renderBotPrompt("last_time_pair", "{first}", strings.Join(times[:len(times)-1], ", "), "{last}", times[len(times)-1])
+	}
+	date := scope.Date
+	if len(scope.Alternatives) == 1 && len(scope.Alternatives[0].DateRanges) == 1 {
+		r := scope.Alternatives[0].DateRanges[0]
+		date = ""
+		if r.From == r.To {
+			date = r.From
+		}
+	} else if alternativeDates(scope.Alternatives) {
+		date = ""
+	}
+	if day, err := time.Parse(time.DateOnly, date); err == nil {
+		return renderBotPrompt("unavailable_day", "{day}", offerDay(day), "{times}", label)
 	}
 	return strings.ReplaceAll(botPrompt("unavailable_times"), "{times}", label)
 }

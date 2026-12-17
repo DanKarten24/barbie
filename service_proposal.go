@@ -61,10 +61,10 @@ func proposalCost(service BookingService) string {
 	return renderBotPrompt("proposal_cost", "{price}", price)
 }
 
-func offerMasterName(staff []BookingMaster, id int64) string {
+func offerMasterName(service BookingService, staff []BookingMaster, id int64) string {
 	for _, m := range staff {
 		if id > 0 && m.ID == id {
-			name, _ := staffTitle(m.Name)
+			name, _ := masterChoiceLabel(botFlexibleBranch{Service: service}, m, m.Name)
 			return name
 		}
 	}
@@ -128,7 +128,7 @@ func (menu proposalMenu) reply(s *botState, branches []BookingBranch, staff map[
 		if short := policy.ProposalLabels[service.Name]; short != "" {
 			template, label = "proposal_line", short
 		}
-		if name:=offerMasterName(staff[g.key],g.master); name!="" {
+		if name := offerMasterName(service, staff[g.key], g.master); name != "" {
 			label=renderBotPrompt("range_master","{scope}",label,"{master}",name)
 		}
 		lines = append(lines, renderBotPrompt(template, "{day}", offerDay(g.day), "{branch}", bookingBranchAddress(branches[i]),

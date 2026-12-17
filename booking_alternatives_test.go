@@ -56,7 +56,7 @@ func TestNearbyTimesStayInScopeAndRequireRecheck(t *testing.T) {
 		TimeWindows: []BookingTimeWindow{{From: "12:00", To: "12:00"}, {From: "13:00", To: "13:00"}},
 	}}}
 	first := run(botState{}, request)
-	if !strings.Contains(first.Reply, "12:00 и 13:00 свободных мест нет") || len(first.State.Options) < 2 {
+	if !strings.Contains(first.Reply, "22 декабря на 12:00 и 13:00 свободных мест нет") || len(first.State.Options) < 2 {
 		t.Fatalf("unexpected offer %q, options %v", first.Reply, first.State.Options)
 	}
 	for i, clock := range []string{"12:30", "14:00"} {
@@ -88,11 +88,42 @@ func TestNearbyTimesStayInScopeAndRequireRecheck(t *testing.T) {
 	}
 }
 
+type conflictingDateModel struct{ alternativeFixtureModel }
+
+func (m conflictingDateModel) Extract(ctx context.Context, instruction string, in botModelInput) (botDecision, botUsage, error) {
+	if instruction == botTimingInstruction {
+		return botDecision{Date: "2026-12-27", Time: "17:00", MasterID: 1}, botUsage{}, nil
+	}
+	return m.alternativeFixtureModel.Extract(ctx, instruction, in)
+}
+
+type oneNearbySlot struct{ botFixture }
+
+func (b oneNearbySlot) SearchAvailableSlots(ctx context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
+	slots, err := b.botFixture.SearchAvailableSlots(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	slots[0].StartAt = slots[0].StartAt.Add(-100 * time.Minute)
+	slots[0].EndAt = slots[0].StartAt.Add(time.Hour)
+	return slots[:1], nil
+}
+
+func TestNearbyConflictingDay(t *testing.T) {
+	m := conflictingDateModel{alternativeFixtureModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}},
+		botDecision{BranchIDs: []int64{1}, RequestedService: "маникюр", Date: "2026-12-19", Time: "17:00"}}}
+	turn := botRun(context.Background(), oneNearbySlot{}, m, botState{}, "Можно 19 числа в 17?", botID(), time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC), true)
+	if turn.State.Date != "2026-12-19" || len(turn.State.Options) != 1 || !strings.Contains(turn.Reply, "19 декабря на 17:00") ||
+		!strings.Contains(turn.Reply, "Могу предложить") || !strings.Contains(turn.Reply, "16:50") {
+		t.Fatalf("%s %+v", turn.Reply, turn.State.Options)
+	}
+}
+
 func TestNearbySingleTime(t *testing.T) {
 	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchID: 1, ServiceID: 1, Date: "2026-12-08", Time: "19:10"}}
 	turn := botRun(context.Background(), botFixture{}, model, botState{}, "Можно на 19:10?", botID(), now, true)
-	if !strings.Contains(turn.Reply, "19:10 свободных мест нет") || len(turn.State.Options) != 2 || turn.State.Options[0].StartAt.Format("15:04") != "19:00" {
+	if !strings.Contains(turn.Reply, "8 декабря на 19:10 свободных мест нет") || len(turn.State.Options) != 2 || turn.State.Options[0].StartAt.Format("15:04") != "19:00" {
 		t.Fatalf("single %q %v", turn.Reply, turn.State.Options)
 	}
 }

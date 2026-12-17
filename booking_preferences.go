@@ -545,10 +545,7 @@ func (f botFlexibleInput) choiceText(slots []BookingSlot, cs []botFlexibleBranch
 	var lines []string
 	for _, slot := range slots {
 		c, m := slotStaff(slot, cs)
-		label, known := masterChoiceLabel(c, m, m.Name)
-		if !known {
-			label = renderBotPrompt("master_choice_level", "{master}", m.Name, "{level}", botPrompt("choice_unknown"))
-		}
+		label, _ := masterChoiceLabel(c, m, m.Name)
 		line := renderBotPrompt("slot_line", "{branch}", shortBranchName(c.Branch.Name), "{day}", offerDay(slot.StartAt), "{time}", slot.StartAt.Format("15:04"))
 		lines = append(lines, renderBotPrompt("choice_slot", "{slot}", line, "{master}", label, "{service}", c.Service.Name, "{price}", catalogPriceText(staffQuote(c, m))))
 	}

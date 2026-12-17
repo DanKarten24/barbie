@@ -471,7 +471,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 		if draft.Action == "no_slots" {
 			turn.Reply = botPrompt("no_matching_slots")
-			if text := unavailableText(requestedClocks(*state)); text != "" {
+			if text := unavailableText(requestedClocks(*state), *state); text != "" {
 				turn.Reply = text + " " + botPrompt("other_date_question")
 			}
 			if draft.DiscussPrice && state.Service.ID != 0 {
@@ -601,9 +601,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			staff:=offerStaff[proposalKey{slot.BranchID,slot.ServiceID}]
 			if len(staff)>0 {
 				if slices.ContainsFunc(state.Options,func(other BookingSlot) bool {return other.MasterID!=slot.MasterID}) {
-					reply=(botFlexibleInput{}).optionsText(botPrompt("flexible_offer_heading"),state.Options,[]botFlexibleBranch{{Branch:state.Branch,Masters:staff}})
+					reply=(botFlexibleInput{}).optionsText(botPrompt("flexible_offer_heading"),state.Options,[]botFlexibleBranch{{Branch:state.Branch,Service:state.Service,Masters:staff}})
 					if draft.DiscussPrice {reply=catalogPriceText(state.Service)+"\n"+reply}
-				} else if name:=offerMasterName(staff,slot.MasterID); name!="" && !strings.Contains(serviceKey(reply),serviceKey(name)) {
+				} else if name := offerMasterName(state.Service, staff, slot.MasterID); name != "" && !strings.Contains(serviceKey(reply), serviceKey(name)) {
 					scope:=renderBotPrompt("range_scope","{branch}",bookingBranchAddress(state.Branch),"{service}",state.Service.Name)
 					reply=renderBotPrompt("range_master","{scope}",scope,"{master}",name)+"\n"+reply
 				}
@@ -1831,6 +1831,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if err != nil {
 		return turn
 	}
+	extractedDate := d.Date
 	explicitAny := d.AnyMaster || d.RequestedMaster != ""
 	state.ProposedBranchID = 0
 	if id := previous.ProposedBranchID; id > 0 && previous.Step == "branch" && d.Confirm {
@@ -2673,7 +2674,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	useBranch := func(hasValue bool) bool {
 		return decide("timing_source", map[string]bool{"timing_value_present": hasValue}) == "use_branch_value"
 	}
-	if useBranch(d.Date != "") {
+	dateSource := decide("timing_source", map[string]bool{
+		"timing_value_present": d.Date != "",
+		"extracted_date_conflict": extractedDate != "" && extractedDate == branchChoice.Date && d.Date != "" && d.Date != extractedDate,
+	})
+	if dateSource == "use_branch_value" {
 		d.Date = branchChoice.Date
 	}
 	if useBranch(d.After != "") {
@@ -2856,8 +2861,8 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			resetOffer()
 			state.Options, state.OfferID, state.OfferAt = options, trace, now
 			ask("slot", "offer_slots")
-			turn.Reply = (botFlexibleInput{Context: ctx, Event: addEvent}).nearbyText(nearby.times, options,
-				[]botFlexibleBranch{{Branch: state.Branch, Masters: masters}})
+			turn.Reply = (botFlexibleInput{Context: ctx, Event: addEvent}).nearbyText(nearby.times, *state, options,
+				[]botFlexibleBranch{{Branch: state.Branch, Service: state.Service, Masters: masters}})
 			if draft.DiscussPrice {
 				turn.Reply = catalogPriceText(state.Service) + "\n" + turn.Reply
 			}
@@ -2881,7 +2886,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if len(state.Options) == 2 && state.Options[0].MasterID != state.Options[1].MasterID &&
 		!draft.DiscussPrice && !draft.PreviousSlotUnavailable {
 		turn.Reply = (botFlexibleInput{}).optionsText(botPrompt("flexible_offer_heading"), state.Options,
-			[]botFlexibleBranch{{Branch: state.Branch, Masters: masters}})
+			[]botFlexibleBranch{{Branch: state.Branch, Service: state.Service, Masters: masters}})
 		addEvent("conversation-ux", "ok", draft.Action, time.Now())
 		if detailed {
 			traceLog.data(state.Options, turn.Reply)
@@ -3838,7 +3843,7 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 		state.Options = nearby.closest()
 		state.OfferID, state.OfferAt = f.Trace, f.Now
 		ask("slot", "offer_slots")
-		turn.Reply = f.nearbyText(nearby.times, state.Options, candidates)
+		turn.Reply = f.nearbyText(nearby.times, *state, state.Options, candidates)
 		return
 	}
 	if action := f.Decide("flexible_after_search", map[string]bool{
@@ -3909,8 +3914,8 @@ func botSlotOfferLimit() int {
 	return activeSpecBundle.maxOfferOptions
 }
 
-func (f botFlexibleInput) nearbyText(times []string, slots []BookingSlot, candidates []botFlexibleBranch) string {
-	prefix := unavailableText(times)
+func (f botFlexibleInput) nearbyText(times []string, scope botState, slots []BookingSlot, candidates []botFlexibleBranch) string {
+	prefix := unavailableText(times, scope)
 	if prefix == "" {
 		prefix = botPrompt("unavailable_generic")
 	}
@@ -3919,6 +3924,27 @@ func (f botFlexibleInput) nearbyText(times []string, slots []BookingSlot, candid
 		event.Detail = transitionSpecPath + " · suggest_nearby_times"
 		if trace, _ := f.Context.Value(botTraceContextKey{}).(*botTrace); trace != nil && trace.debug {
 			trace.data(map[string]any{"Запрошено": times}, slots)
+		}
+	}
+	if len(slots) == 1 && *activeSpecBundle.dialogPolicy.SingleOffer {
+		slot := slots[0]
+		for _, c := range candidates {
+			if c.Branch.ID != slot.BranchID {
+				continue
+			}
+			for _, m := range c.Masters {
+				if m.ID == slot.MasterID {
+					day := offerDay(slot.StartAt)
+					if strings.Contains(prefix, day) {
+						day = ""
+					} else {
+						day += " "
+					}
+					label, _ := masterChoiceLabel(c, m, m.Name)
+					return prefix + "\n" + renderBotPrompt("nearby_single", "{time}", slot.StartAt.Format("15:04"),
+						"{master}", label, "{branch}", shortBranchName(c.Branch.Name), "{day}", day) + " " + botPrompt("flexible_single_question")
+				}
+			}
 		}
 	}
 	return prefix + "\n" + f.optionsText(botPrompt("nearby_heading"), slots, candidates)
@@ -3931,7 +3957,9 @@ func (f botFlexibleInput) optionsText(prefix string, slots []BookingSlot, candid
 			if candidate.Branch.ID == slot.BranchID && (candidate.Service.ID==0 || candidate.Service.ID==slot.ServiceID) {
 				line := renderBotPrompt("slot_line", "{branch}", shortBranchName(candidate.Branch.Name), "{day}", offerDay(slot.StartAt), "{time}", slot.StartAt.Format("15:04"))
 				if index := slices.IndexFunc(candidate.Masters, func(master BookingMaster) bool { return master.ID == slot.MasterID }); index >= 0 {
-					line = renderBotPrompt("slot_master", "{slot}", line, "{master}", candidate.Masters[index].Name)
+					m := candidate.Masters[index]
+					label, _ := masterChoiceLabel(candidate, m, m.Name)
+					line = renderBotPrompt("slot_master", "{slot}", line, "{master}", label)
 				}
 				lines = append(lines, line)
 				break

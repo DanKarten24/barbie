@@ -26,7 +26,6 @@ bot_prompts:
   choice_slot: "• {slot} · {service} · {master} · {price}"
   choice_partial: "Окошек со всеми пожеланиями не нашлось. Могу предложить такие варианты"
   choice_browse: "Вот доступные варианты на выбранное время"
-  choice_unknown: "категория не указана"
   choice_empty: "На выбранное время по вашим условиям свободных окошек нет. Посмотреть другие даты?"
   master_choice_price: "• {master} — {price}"
   master_choice_name: "• {master}"
@@ -35,6 +34,8 @@ bot_prompts:
   master_choice_single: "Вам подойдёт этот специалист?"
   master_choice_unavailable: "На выбранное время подходящих мастеров нет. Посмотреть другое время?"
   # В отрицательной фразе допустимы только запрошенные часы. Предложения берём из CRM.
+  unavailable_day: "{day} на {times} свободных мест нет."
+  nearby_single: "Могу предложить {day}в {time}. Мастер — {master}, {branch}."
   unavailable_times: |-
     На {times} свободных мест нет.
   unavailable_generic: |-

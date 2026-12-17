@@ -124,6 +124,7 @@ runtime_contract:
   - DATE_EXCLUSION_INVALID
 prompt_behavior:
   rules: &stage_rules
+  - When the client adds another acceptable day, preserve all still acceptable client dates in Alternatives.DateRanges. A replacement cancels the old day. Never include a staff proposal without client acceptance. Keep a shared preferred clock across days. In date context a bare day number followed by a separate clock with a master supplies the day and the time respectively. If the context cannot distinguish day from hour, request clarification.
   - If a date needs clarification use DateNeedsClarification. Do not generate any client-facing text.
 bot_prompt_bindings:
   stages: [branch, timing]

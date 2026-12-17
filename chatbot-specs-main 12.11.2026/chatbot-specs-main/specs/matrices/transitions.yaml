@@ -213,6 +213,7 @@ spec:
     - {id: any_master, all: [any_master], action: clear_master}
     - {id: fallback, action: validate_saved_master}
     timing_source:
+    - {id: extracted_date_conflict, all: [extracted_date_conflict], action: use_branch_value}
     - {id: timing_value_present, all: [timing_value_present], action: use_timing_value}
     - {id: fallback, action: use_branch_value}
     flexible_search_day:

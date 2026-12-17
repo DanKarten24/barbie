@@ -18,6 +18,25 @@ func (*choiceFixture) GetMasters(_ context.Context, branch, id int64) ([]Booking
 	return []BookingMaster{{ID: 1, Name: "Анна", Specialization: "Мастер-эксперт", ServiceIDs: []int64{id}}, {ID: 2, Name: "Мария", Specialization: "Топ-мастер", ServiceIDs: []int64{id}}}, nil
 }
 
+func TestChoiceOfferWithoutCategory(t *testing.T) {
+	price := 1590.
+	c := botFlexibleBranch{
+		Branch: BookingBranch{ID: 1, Name: "Центр"},
+		Service: BookingService{ID: 1, Name: "Укладка", PriceMin: &price, PriceMax: &price},
+		Masters: []BookingMaster{{ID: 1, Name: "Ирина"}, {ID: 2, Name: "Ольга ТОП-мастер"}},
+	}
+	slots := []BookingSlot{
+		{BranchID: 1, ServiceID: 1, MasterID: 1, StartAt: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)},
+		{BranchID: 1, ServiceID: 1, MasterID: 2, StartAt: time.Date(2026, 12, 21, 19, 0, 0, 0, time.UTC)},
+	}
+	f := botFlexibleInput{Decision: botDecision{browse: true}}
+	reply := f.choiceText(slots, []botFlexibleBranch{c}, botState{})
+	if !strings.Contains(reply, "Ирина · 1590") || strings.Contains(reply, "категория не указана") ||
+		!strings.Contains(reply, "Ольга") || strings.Count(strings.ToLower(reply), "топ") != 1 {
+		t.Fatal(reply)
+	}
+}
+
 func TestChoiceDialogue(t *testing.T) {
 	b := &choiceFixture{}
 	now := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)

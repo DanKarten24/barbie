@@ -8,6 +8,27 @@ import (
 	"time"
 )
 
+func TestProposalKeepsMasterLevel(t *testing.T) {
+	price := 1590.
+	key := proposalKey{1, 2}
+	menu := proposalMenu{key: {ID: 2, Name: "Укладка", PriceMin: &price, PriceMax: &price}}
+	masters := []BookingMaster{
+		{ID: 1, Name: "Ирина"},
+		{ID: 2, Name: "Ольга ТОП-мастер", Specialization: "Укладки"},
+		{ID: 3, Name: "Мария", Specialization: "Мастер-эксперт", ServiceIDs: []int64{2}},
+	}
+	s := botState{}
+	for _, m := range masters {
+		s.Options = append(s.Options, BookingSlot{BranchID: 1, ServiceID: 2, MasterID: m.ID, StartAt: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)})
+	}
+	reply := menu.reply(&s, []BookingBranch{{ID: 1, Name: "Центр"}}, map[proposalKey][]BookingMaster{key: masters})
+	lower := strings.ToLower(reply)
+	if !strings.Contains(reply, "Ирина") || strings.Contains(lower, "категория не указана") ||
+		strings.Count(lower, "топ") != 1 || strings.Count(lower, "эксперт") != 1 || strings.Count(reply, "1590") != 3 {
+		t.Fatal(reply)
+	}
+}
+
 func TestServiceProposalConversation(t *testing.T) {
 	const combo = "Коррекция бровей пинцетом/воском + окрашивание хной/краской"
 	const shape = "Коррекция формы: пинцет, воск"

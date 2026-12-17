@@ -240,8 +240,9 @@ var decisionCapabilities = map[string]decisionCapability{
 		blockFallback: [][]string{{"explicit_master"}, {"any_master"}},
 	},
 	"timing_source": {
-		facts: []string{"timing_value_present"},
+		facts: []string{"timing_value_present", "extracted_date_conflict"},
 		requiredByAction: map[string][]string{
+			"use_branch_value": {"extracted_date_conflict"},
 			"use_timing_value": {"timing_value_present"},
 		},
 		fallback:      "use_branch_value",

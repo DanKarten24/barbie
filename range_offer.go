@@ -174,10 +174,12 @@ func (v verifiedOffer) render(s *botState, menu proposalMenu) string {
 	// Only staff with a displayed slot belong in the heading.
 	byID := make(map[int64]string)
 	for _, m := range c.Masters {
-		byID[m.ID], _ = staffTitle(m.Name)
+		byID[m.ID], _ = masterChoiceLabel(c, m, m.Name)
 	}
 	if c.Master.ID > 0 && c.Master.Name != "" {
-		byID[c.Master.ID], _ = staffTitle(c.Master.Name)
+		if byID[c.Master.ID] == "" {
+			byID[c.Master.ID], _ = masterChoiceLabel(c, c.Master, c.Master.Name)
+		}
 	}
 	var names []string
 	oneMaster := true
