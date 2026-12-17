@@ -496,6 +496,12 @@ func bookingPhone(value string) string {
 		}
 		return -1
 	}, value)
+	if len(digits) == 10 && digits[0] == '9' {
+		if strings.Contains(value, "+") {
+			return ""
+		}
+		digits = "7" + digits
+	}
 	if len(digits) == 11 && digits[0] == '8' {
 		digits = "7" + digits[1:]
 	}

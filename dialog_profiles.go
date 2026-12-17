@@ -187,6 +187,7 @@ func (job dialogProfileJob) readPhone(ctx context.Context, db *sql.DB) (dialogPh
 		FROM dialog_profiles d JOIN messaging_webhooks w USING (tenant_id, provider, account_id)
 		WHERE d.tenant_id = $1 AND d.provider = 'umnico' AND d.account_id = $2 AND d.conversation_id = $3
 	`, job.tenantID, job.accountID, job.conversationID).Scan(&p.current, &p.confirmed, &p.fresh)
+	p.current, p.confirmed = bookingPhone(p.current), bookingPhone(p.confirmed)
 	return p, err
 }
 

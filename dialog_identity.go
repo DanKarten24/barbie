@@ -153,20 +153,22 @@ func profileOwner(ctx context.Context, phone string) *dialogIdentity {
 
 // Require a fresh provider number, an unambiguous owner within this account,
 // and agreement across all leads of that owner with a confirmed phone.
+const profilePhoneForms = `($4, CASE WHEN $4::text ~ '^79[0-9]{9}$' THEN substr($4,2) ELSE $4 END)`
+
 const profileOwnerSQL = `
 	SELECT p.umnico_customer_id
 	FROM dialog_profiles p JOIN messaging_webhooks w USING (tenant_id,provider,account_id)
 	WHERE p.tenant_id=$1 AND p.provider='umnico' AND p.account_id=$2 AND p.conversation_id=$3
-	  AND p.umnico_customer_id NOT IN ('','0') AND p.umnico_phone=$4
+	  AND p.umnico_customer_id NOT IN ('','0') AND p.umnico_phone IN ` + profilePhoneForms + `
 	  AND p.phone_updated_at > now() - interval '1 day'
 	  AND NOT EXISTS (
 	    SELECT 1 FROM dialog_profiles o
 	    WHERE o.tenant_id=p.tenant_id AND o.provider=p.provider AND o.account_id=p.account_id
 	      AND ((o.umnico_customer_id<>p.umnico_customer_id AND
-	            (o.umnico_phone=$4 OR (o.phone_confirmed_at IS NOT NULL AND o.phone=$4)))
+	            (o.umnico_phone IN ` + profilePhoneForms + ` OR (o.phone_confirmed_at IS NOT NULL AND o.phone IN ` + profilePhoneForms + `)))
 	        OR (o.umnico_customer_id=p.umnico_customer_id AND
-	            ((o.phone_confirmed_at IS NOT NULL AND o.phone<>$4) OR
-	             (o.phone_updated_at > now() - interval '1 day' AND o.umnico_phone NOT IN ('',$4)))))
+	            ((o.phone_confirmed_at IS NOT NULL AND o.phone NOT IN ` + profilePhoneForms + `) OR
+	             (o.phone_updated_at > now() - interval '1 day' AND o.umnico_phone<>'' AND o.umnico_phone NOT IN ` + profilePhoneForms + `))))
 	  )`
 
 func profileCandidate(ctx context.Context, phone string) (bool, error) {

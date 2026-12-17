@@ -6,6 +6,17 @@ import (
 	"testing"
 )
 
+func TestVisitCardPhoneForms(t *testing.T) {
+	for _, value := range []string{"9123456789", "8 (912) 345-67-89", "+7 912 3456789", `"79123456789"`} {
+		if bookingPhone(value) != "79123456789" {
+			t.Fatal("mobile phone mismatch")
+		}
+	}
+	if bookingPhone("3822123456") != "3822123456" {
+		t.Fatal("unexpected landline conversion")
+	}
+}
+
 func TestVisitCardPanel(t *testing.T) {
 	card := makeVisitCard(clientProfile{
 		Visits: 2,

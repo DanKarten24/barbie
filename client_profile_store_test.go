@@ -69,7 +69,7 @@ func TestClientProfilePostgres(t *testing.T) {
 		INSERT INTO tenants(slug,name) VALUES ('first','First'),('other','Other');
 		INSERT INTO messaging_webhooks VALUES (1,'umnico','713');
 		INSERT INTO dialog_profiles(tenant_id, provider, account_id, conversation_id, umnico_customer_id, umnico_phone, phone_updated_at)
-		VALUES (1,'umnico','713','456','789','79990000001',now());
+		VALUES (1,'umnico','713','456','789','9990000001',now());
 		INSERT INTO umnico_client_links(tenant_id,account_id,customer_id,company_id,client_id) VALUES (1,'713','789',900,10);
 	`)
 	const phone = "79990000001"

@@ -132,6 +132,13 @@ func serveVisitCard(w http.ResponseWriter, r *http.Request, db *sql.DB, s creden
 		return
 	}
 	if mode == "" {
+		if ok, checkErr := profileCandidate(ctx, phone); checkErr != nil {
+			fail(checkErr)
+			return
+		} else if ok && len(branches) > 0 {
+			empty("По номеру из Umnico клиент в подключённых филиалах YCLIENTS не найден.")
+			return
+		}
 		empty("Не удалось однозначно связать диалог с клиентом YCLIENTS.")
 		return
 	}
