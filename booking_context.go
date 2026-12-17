@@ -27,6 +27,8 @@ type bookingContextPolicy struct {
 	CatalogBaseLevel string `yaml:"catalog_base_level"`
 	CatalogLevelSuffix string `yaml:"catalog_level_suffix"`
 	levelSuffix *regexp.Regexp
+	StaffLevelSuffix string `yaml:"staff_level_suffix"`
+	staffSuffix *regexp.Regexp
 	UseServiceLevel *bool `yaml:"use_service_level_binding"`
 	TierOrder []string `yaml:"alternative_level_order"`
 	TierNames map[string]string `yaml:"level_labels"`
@@ -64,6 +66,11 @@ func (p *bookingContextPolicy) compile(source string) error {
 		return fmt.Errorf("%s: invalid catalog_level_suffix", routerSpecPath)
 	}
 	p.levelSuffix = suffix
+	staff, err := regexp.Compile(p.StaffLevelSuffix)
+	if err != nil || staff.NumSubexp() != 1 || staff.MatchString("") || !strings.HasSuffix(p.StaffLevelSuffix, "$") {
+		return fmt.Errorf("%s: invalid staff_level_suffix", routerSpecPath)
+	}
+	p.staffSuffix = staff
 	seen := map[string]bool{}
 	for _, level := range p.TierOrder {
 		if seen[level] || p.Levels[level] == "" {

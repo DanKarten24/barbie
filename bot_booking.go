@@ -858,6 +858,10 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		if err == nil {
 			if d.MasterLevel != "" {
 				d.MasterLevel = normalizeMemoryValue("Level", d.MasterLevel)
+				if d.MasterLevel == activeSpecBundle.language.AnyLevel {
+					d.MasterLevel, d.LevelRequired = "", false
+					d.AnyMaster = d.RequestedMaster == "" && d.MasterID == 0
+				}
 			}
 			err = botValidate(in, d)
 			if err != nil {

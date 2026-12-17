@@ -34,21 +34,15 @@ func recoverMasterChoice(ctx context.Context, catalog BookingCatalog, turn *botT
 	}
 }
 
-// Use the same qualification checks as slot search. A title in a display
-// name is only used to avoid repeating an already verified qualification.
+// Use the same qualification checks and directory tags as slot search.
 func masterChoiceLabel(c botFlexibleBranch, m BookingMaster, name string) (string, bool) {
 	p := activeSpecBundle.bookingContext
 	for _, code := range p.TierOrder {
 		if len(serviceStaff([]BookingMaster{m}, c.Service, code, c.Catalog...)) == 0 {
 			continue
 		}
-		words := strings.Fields(name)
-		for i := 1; i < len(words); i++ {
-			suffix := strings.Trim(strings.Join(words[i:], " "), " ()·,–—-")
-			if activeSpecBundle.language.LevelAliases[serviceKey(suffix)] == code {
-				name = strings.TrimRight(strings.Join(words[:i], " "), " ·,–—-")
-				break
-			}
+		if bare, tag := staffTitle(name); tag == code {
+			name = bare
 		}
 		return renderBotPrompt("master_choice_level", "{master}", name, "{level}", p.TierNames[code]), true
 	}

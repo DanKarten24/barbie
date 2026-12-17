@@ -76,7 +76,7 @@ runtime_contract:
       raw_response_ref: string | null
     normalization_rules:
     - Normalize to master_id, provider_master_id, name, aliases, branch_ids, service_ids, active and bookable flags.
-    - Master level is not inferred from name or position.
+    - Never infer level from a personal name or position. An explicit qualification suffix in the directory excludes conflicting levels even for a shared service binding.
     - Active/bookable, branch and service bindings are current directory facts; the tool does not infer why an inactive or unavailable master is unavailable.
     - Empty result does not prove the master is inactive or cannot perform the service until filters and cache are checked.
   execution:

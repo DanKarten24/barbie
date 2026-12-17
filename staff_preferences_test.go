@@ -48,6 +48,73 @@ func (c *preferenceCatalog) SearchAvailableSlots(ctx context.Context, q BookingS
 	return slots, nil
 }
 
+type sharedTierCatalog struct{ preferenceCatalog }
+
+func (c *sharedTierCatalog) GetMasters(_ context.Context, branch, id int64) ([]BookingMaster, error) {
+	return []BookingMaster{
+		{ID: 1, Name: "Ирина Б. ТОП-мастер", Specialization: "Стрижки", ServiceIDs: []int64{1, 2}},
+		{ID: 2, Name: "Анна", Specialization: "Стрижки", ServiceIDs: []int64{1}},
+	}, nil
+}
+
+func (c *sharedTierCatalog) SearchAvailableSlots(ctx context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
+	slots, err := c.preferenceCatalog.SearchAvailableSlots(ctx, q)
+	for i := range slots {
+		slots[i].MasterID = 1
+	}
+	return slots, err
+}
+
+func TestSharedTierAlternative(t *testing.T) {
+	c := &sharedTierCatalog{}
+	c.primary = true
+	for _, strict := range []bool{false, true} {
+		c.queries = nil
+		d := botDecision{Intent: "intent_booking_create", BranchIDs: []int64{2}, RequestedService: "женская стрижка", ServiceID: 1, MasterLevel: "standard", LevelRequired: strict, Date: "2026-12-24"}
+		turn := botRun(context.Background(), c, scriptedBotModel{decision: d}, botState{}, "24 декабря, просто мастер", botID(), time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC), false)
+		if strict {
+			if len(turn.State.Options) != 0 || len(c.queries) != 1 {
+				t.Fatal(turn.Reply, c.queries)
+			}
+			continue
+		}
+		if len(c.queries) != 2 || c.queries[1].ServiceID != 2 || turn.State.OfferTier != "top" || turn.State.MasterLevel != "standard" || len(turn.State.Options) == 0 || turn.State.Options[0].ServiceID != 2 {
+			t.Fatal(turn.Reply, c.queries)
+		}
+		for _, part := range []string{"У мастера подходящих окошек", "топ-мастер", "3200"} {
+			if !strings.Contains(turn.Reply, part) {
+				t.Fatal(turn.Reply)
+			}
+		}
+	}
+}
+
+func TestAnyLevelMemory(t *testing.T) {
+	input := memoryInput{New: []memoryLine{{"1", "client", "Любой", time.Now()}}}
+	for _, tc := range []struct{ field, value, want string }{
+		{"Level", "любой уровень", "any"}, {"Master", "любой", "any"}, {"Level", "any", "any"}, {"Level", "standart", "standard"},
+	} {
+		facts, err := applyMemoryPatch(input, memoryPatch{Set: []memoryChange{{tc.field, tc.value, "1"}}})
+		if err != nil || facts["Level"].Value != tc.want {
+			t.Fatal(facts, err)
+		}
+		d := botDecision{}
+		memoryDefaults(context.WithValue(context.Background(), memoryFactsKey{}, facts), &d)
+		if d.AnyMaster != (tc.want == "any") || d.MasterLevel == "any" || d.LevelRequired {
+			t.Fatal(d)
+		}
+	}
+	facts, err := applyMemoryPatch(input, memoryPatch{Set: []memoryChange{{"Master", "любой", "1"}, {"Level", "top", "1"}}})
+	if err != nil || facts["Level"].Value != "top" || facts["Master"].AnyMaster {
+		t.Fatal(facts, err)
+	}
+	sources := maps.Clone(activeSpecBundle.Sources)
+	setSpecTestValue(t, sources, routerSpecPath, "top", "bot_language", "any_level")
+	if _, err := compileSpecBundle(specBundle{Sources: sources}); err == nil || !strings.Contains(err.Error(), "any_level") {
+		t.Fatal(err)
+	}
+}
+
 func TestStaffPreference(t *testing.T) {
 	now := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
 	d := botDecision{Intent: "intent_booking_create", BranchIDs: []int64{2}, RequestedService: "женская стрижка", ServiceID: 1, MasterLevel: "standard", Date: "2026-12-17", After: "16:30", AfterExclusive: true}
@@ -141,12 +208,12 @@ func TestThreeMasterLevels(t *testing.T) {
 	}
 	input := memoryInput{New: []memoryLine{{"1", "client", "К мастеру", time.Now()}}}
 	for _, alias := range []string{"обычный", "мастер", "эксперт", "мастер–эксперт", "standard", "expert", "топ", "ТОП-мастер"} {
-		want := "мастер"
+		want := "standard"
 		if alias == "эксперт" || alias == "мастер–эксперт" || alias == "expert" {
-			want = "мастер-эксперт"
+			want = "expert"
 		}
 		if alias == "топ" || alias == "ТОП-мастер" {
-			want = "топ-мастер"
+			want = "top"
 		}
 		patch := memoryPatch{Set: []memoryChange{{"Level", alias, "1"}}, LevelRequired: true}
 		facts, err := applyMemoryPatch(input, patch)
@@ -272,11 +339,12 @@ func TestCatalogLevelPolicy(t *testing.T) {
 	sources := maps.Clone(activeSpecBundle.Sources)
 	setSpecTestValue(t, sources, routerSpecPath, "top", "bot_booking_context", "catalog_base_level")
 	setSpecTestValue(t, sources, routerSpecPath, " (TEST)$", "bot_booking_context", "catalog_level_suffix")
+	setSpecTestValue(t, sources, routerSpecPath, " (TAG)$", "bot_booking_context", "staff_level_suffix")
 	var p bookingContextPolicy
-	if err := p.compile(sources[routerSpecPath]); err != nil || p.CatalogBaseLevel != "top" || !p.levelSuffix.MatchString("X TEST") {
+	if err := p.compile(sources[routerSpecPath]); err != nil || !p.staffSuffix.MatchString("X TAG") || p.CatalogBaseLevel != "top" || !p.levelSuffix.MatchString("X TEST") {
 		t.Fatal("ignored catalog level settings", err)
 	}
-	for _, key := range []string{"catalog_base_level", "catalog_level_suffix"} {
+	for _, key := range []string{"catalog_base_level", "catalog_level_suffix", "staff_level_suffix"} {
 		bad := maps.Clone(activeSpecBundle.Sources)
 		setSpecTestValue(t, bad, routerSpecPath, "", "bot_booking_context", key)
 		var invalid bookingContextPolicy

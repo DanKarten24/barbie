@@ -25,6 +25,7 @@ type languagePolicy struct {
 	HaircutCorrections map[string]string `yaml:"haircut_corrections"`
 	GenderWords        map[string]string `yaml:"gender_words"`
 	MasterTitles       []string          `yaml:"master_titles"`
+	AnyLevel           string `yaml:"any_level"`
 	LevelAliases       map[string]string `yaml:"level_aliases"`
 	DefaultClient      string            `yaml:"default_client_name"`
 	NameWords          int               `yaml:"max_name_words"`
@@ -105,8 +106,11 @@ func (p *languagePolicy) compile(source string, levels map[string]string) error 
 	if len(p.LevelAliases) == 0 || len(p.MasterTitles) == 0 {
 		return invalid("level_aliases")
 	}
+	if p.AnyLevel == "" || levels[p.AnyLevel] != "" || p.LevelAliases[p.AnyLevel] != p.AnyLevel {
+		return invalid("any_level")
+	}
 	for k, v := range p.LevelAliases {
-		if k == "" || serviceKey(k) != k || levels[v] == "" {
+		if k == "" || serviceKey(k) != k || v != p.AnyLevel && levels[v] == "" {
 			return invalid("level_aliases." + k)
 		}
 	}

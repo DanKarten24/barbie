@@ -261,8 +261,7 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 		source := line.ID
 		value = normalizeMemoryValue(change.Field, value)
 		if change.Field == "Level" {
-			value = activeSpecBundle.bookingContext.TierNames[value]
-			if value == "" {
+			if value != activeSpecBundle.language.AnyLevel && activeSpecBundle.bookingContext.TierNames[value] == "" {
 				return nil, memoryFailure{fmt.Sprintf("set[%d] · неизвестная категория (unknown_master_level)", i), errStructuredModelReply}
 			}
 		}
@@ -273,9 +272,16 @@ func applyMemoryPatch(input memoryInput, patch memoryPatch) (conversationFacts, 
 			source = "name:" + source
 		}
 		next[change.Field] = memoryFact{Value: value, Source: source, SentAt: line.SentAt,
-			LevelRequired: change.Field == "Level" && patch.LevelRequired,
+			LevelRequired: change.Field == "Level" && value != activeSpecBundle.language.AnyLevel && patch.LevelRequired,
 			MasterPreferred: change.Field == "Master" && patch.MasterPreferred,
 			AnyMaster: change.Field == "Master" && botPattern("any_master").MatchString(value)}
+	}
+	anyLevel := activeSpecBundle.language.AnyLevel
+	if master := next["Master"]; seen["Master"] && master.AnyMaster && !seen["Level"] {
+		next["Level"] = memoryFact{Value: anyLevel, Source: master.Source, SentAt: master.SentAt}
+	}
+	if seen["Level"] && next["Level"].Value != anyLevel && next["Master"].AnyMaster {
+		delete(next, "Master")
 	}
 	// A bare correction can follow an offer even when the extractor omits a change.
 	if len(input.New) > 0 && !patch.Reset && !seen["Service"] && strings.Contains(serviceKey(next["Service"].Value), activeSpecBundle.language.HaircutRoot) {
@@ -808,6 +814,8 @@ func memoryDefaults(ctx context.Context, d *botDecision) {
 		if _, ok := activeSpecBundle.bookingContext.Levels[level]; ok {
 			d.MasterLevel = level
 			d.LevelRequired = facts["Level"].LevelRequired
+		} else if level == activeSpecBundle.language.AnyLevel && d.MasterID == 0 {
+			d.AnyMaster = true
 		}
 	}
 	if d.Wishes == "" && !d.ClearWishes {

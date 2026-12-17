@@ -10,12 +10,29 @@ func (s botState) hasStaffPreference() bool {
 	return len(s.Alternatives) == 0 && (s.MasterPreferred && s.RequestedMaster != "" || s.MasterLevel != "" && !s.LevelRequired)
 }
 
+// A directory tag can veto a conflicting classification, but cannot
+// establish eligibility on its own.
+func staffTitle(name string) (string, string) {
+	name = strings.Join(strings.Fields(name), " ")
+	m := activeSpecBundle.bookingContext.staffSuffix.FindStringSubmatchIndex(name)
+	if m == nil || m[2] < 0 {
+		return name, ""
+	}
+	return strings.TrimRight(name[:m[0]], " ·,–—-"), activeSpecBundle.language.LevelAliases[serviceKey(name[m[2]:m[3]])]
+}
+
 // An exact service binding can establish a tier when a generic specialty
 // provides no level. Never override a contradictory or ambiguous staff title.
 func serviceStaff(all []BookingMaster, service BookingService, level string, menu ...BookingService) []BookingMaster {
 	p := activeSpecBundle.bookingContext
 	if wrongServiceTier(service, level, menu) {
 		return nil
+	}
+	if level != "" {
+		all = slices.DeleteFunc(slices.Clone(all), func(m BookingMaster) bool {
+			_, tag := staffTitle(m.Name)
+			return tag != "" && tag != level
+		})
 	}
 	staff := p.eligible(all, level)
 	if level == "" || !*p.UseServiceLevel {
@@ -242,8 +259,8 @@ func singleTierOffer(s botState, candidate botFlexibleBranch, otherBranches bool
 			break
 		}
 	}
-	if i := strings.LastIndex(name, " "); i > 0 && activeSpecBundle.language.LevelAliases[serviceKey(name[i+1:])] == s.OfferTier {
-		name = strings.TrimSpace(name[:i])
+	if bare, tag := staffTitle(name); tag == s.OfferTier {
+		name = bare
 	}
 	name = strings.TrimSuffix(name, ".")
 	current := candidate.Service

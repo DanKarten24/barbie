@@ -91,7 +91,7 @@ runtime_contract:
     - request_parameters_context.master
   blocking_rules:
   - Block master-level constraint without service_id.
-  - Do not use master name text as source of truth for level.
+  - A personal name cannot establish a level. Reject a conflicting explicit qualification suffix in the directory even when the service is linked.
   - Do not offer another master when master_constraint_type is specific_master_required or same_master_required unless client gives permission.
   - Block slot-search progression when a hard excluded-master reference is unresolved or ambiguous.
   handoff_triggers:
