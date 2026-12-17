@@ -11,6 +11,8 @@ import (
 type dialogIdentityKey struct{}
 
 type dialogIdentity struct {
+	db        *sql.DB
+	tenant    int64
 	key       dialogKey
 	replay    bool
 	lookup    func(context.Context) (string, string)
@@ -24,7 +26,8 @@ type dialogIdentity struct {
 func withDialogIdentity(ctx context.Context, db *sql.DB, credentials credentialStore, tenantID int64, key dialogKey, trace, message string, replay bool) context.Context {
 	explicit := singleBotPhone(message)
 	identity := &dialogIdentity{
-		key: key, replay: replay,
+		db: db, tenant: tenantID, key: key, replay: replay,
+		conflict: botPattern("phone_other_person").MatchString(message),
 		ambiguous: explicit == "" && len(phoneCandidates(message)) > 0,
 		lookup: func(ctx context.Context) (string, string) {
 			return resolveUmnicoPhone(ctx, db, credentials, tenantID, key, trace)
@@ -38,7 +41,7 @@ func withDialogIdentity(ctx context.Context, db *sql.DB, credentials credentialS
 // Never take a number from the operator, a later message or a previous task.
 func recentDialogPhone(lines []memoryLine) (memoryFact, bool) {
 	var candidate memoryFact
-	if len(lines) < 2 || lines[len(lines)-1].Role != "client" {
+	if len(lines) == 0 || lines[len(lines)-1].Role != "client" {
 		return candidate, false
 	}
 	last := lines[len(lines)-1]
@@ -134,6 +137,120 @@ func resolveBotPhone(ctx context.Context, continuation bool) (string, string) {
 	return phone, source
 }
 
+// The key comes from the authenticated lead. Neither a phone alone nor the
+// presence of a similarly named customer is sufficient for a stored profile.
+func profileOwner(ctx context.Context, phone string) *dialogIdentity {
+	d, _ := ctx.Value(dialogIdentityKey{}).(*dialogIdentity)
+	facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
+	if d == nil || d.db == nil || d.tenant <= 0 || d.replay || d.key.Provider != "umnico" ||
+		d.ambiguous || d.conflict || facts["OtherRecipient"].Value != "" || phone == "" ||
+		d.phone != phone || bookingPhone(phone) != phone ||
+		!(explicitDialogPhone(d.source) || d.source == "confirmed" || d.source == "umnico") {
+		return nil
+	}
+	return d
+}
+
+// Require a fresh provider number, an unambiguous owner within this account,
+// and agreement across all leads of that owner with a confirmed phone.
+const profileOwnerSQL = `
+	SELECT p.umnico_customer_id
+	FROM dialog_profiles p JOIN messaging_webhooks w USING (tenant_id,provider,account_id)
+	WHERE p.tenant_id=$1 AND p.provider='umnico' AND p.account_id=$2 AND p.conversation_id=$3
+	  AND p.umnico_customer_id NOT IN ('','0') AND p.umnico_phone=$4
+	  AND p.phone_updated_at > now() - interval '1 day'
+	  AND NOT EXISTS (
+	    SELECT 1 FROM dialog_profiles o
+	    WHERE o.tenant_id=p.tenant_id AND o.provider=p.provider AND o.account_id=p.account_id
+	      AND ((o.umnico_customer_id<>p.umnico_customer_id AND
+	            (o.umnico_phone=$4 OR (o.phone_confirmed_at IS NOT NULL AND o.phone=$4)))
+	        OR (o.umnico_customer_id=p.umnico_customer_id AND
+	            ((o.phone_confirmed_at IS NOT NULL AND o.phone<>$4) OR
+	             (o.phone_updated_at > now() - interval '1 day' AND o.umnico_phone NOT IN ('',$4)))))
+	  )`
+
+func profileCandidate(ctx context.Context, phone string) (bool, error) {
+	d := profileOwner(ctx, phone)
+	if d == nil {
+		return false, nil
+	}
+	var ok bool
+	err := d.db.QueryRowContext(ctx, "SELECT EXISTS("+profileOwnerSQL+")",
+		d.tenant, d.key.AccountID, d.key.ConversationID, phone).Scan(&ok)
+	return ok, err
+}
+
+func profileIdentity(ctx context.Context, phone string) (tenant int64, account, customer string, ok bool, err error) {
+	d := profileOwner(ctx, phone)
+	if d == nil {
+		return
+	}
+	err = d.db.QueryRowContext(ctx, profileOwnerSQL+`
+	  AND EXISTS (SELECT 1 FROM umnico_client_links l WHERE l.tenant_id=p.tenant_id
+	        AND l.account_id=p.account_id AND l.customer_id=p.umnico_customer_id)
+	  AND NOT EXISTS (SELECT 1 FROM umnico_client_links l JOIN umnico_client_links o
+	        USING (tenant_id,account_id,company_id,client_id)
+	        WHERE l.tenant_id=p.tenant_id AND l.account_id=p.account_id
+	        AND l.customer_id=p.umnico_customer_id AND o.customer_id<>l.customer_id)`,
+		d.tenant, d.key.AccountID, d.key.ConversationID, phone).Scan(&customer)
+	if err == sql.ErrNoRows {
+		return 0, "", "", false, nil
+	}
+	if err != nil {
+		return 0, "", "", false, err
+	}
+	return d.tenant, d.key.AccountID, customer, true, nil
+}
+
+func (d *dialogIdentity) linkClient(ctx context.Context, phone string, companyID, clientID int64) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return bookingError(BookingUnavailable)
+	}
+	defer tx.Rollback()
+	// Serialize first links in this tenant to prevent two concurrent leads
+	// claiming the same company/client pair. No network calls under the lock.
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(-($1::bigint))", d.tenant); err != nil {
+		return bookingError(BookingUnavailable)
+	}
+	var customer string
+	err = tx.QueryRowContext(ctx, profileOwnerSQL+" FOR UPDATE OF p", d.tenant, d.key.AccountID, d.key.ConversationID, phone).Scan(&customer)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return bookingError(BookingUnavailable)
+	}
+	result, err := tx.ExecContext(ctx, `
+		INSERT INTO umnico_client_links(tenant_id,account_id,customer_id,company_id,client_id)
+		SELECT $1,$2,$3,$4,$5 WHERE NOT EXISTS (
+			SELECT 1 FROM umnico_client_links WHERE tenant_id=$1 AND account_id=$2
+			AND company_id=$4 AND client_id=$5 AND customer_id<>$3)
+		ON CONFLICT(tenant_id,account_id,customer_id,company_id)
+		DO UPDATE SET confirmed_at=now() WHERE umnico_client_links.client_id=excluded.client_id`,
+		d.tenant, d.key.AccountID, customer, companyID, clientID)
+	if err != nil {
+		return bookingError(BookingUnavailable)
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return bookingError(BookingUnavailable)
+	} else if n != 1 {
+		return bookingError(BookingAmbiguous)
+	}
+	if explicitDialogPhone(d.source) {
+		if _, err = tx.ExecContext(ctx, `
+			UPDATE dialog_profiles SET phone=umnico_phone,phone_source='confirmed',phone_confirmed_at=now()
+			WHERE tenant_id=$1 AND provider='umnico' AND account_id=$2 AND conversation_id=$3`,
+			d.tenant, d.key.AccountID, d.key.ConversationID); err != nil {
+			return bookingError(BookingUnavailable)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return bookingError(BookingUnavailable)
+	}
+	return nil
+}
+
 // An explicit matching phone and a unique CRM match can confirm a contact.
 // A preview of an old message must never establish a permanent association.
 func (b yclientsBooking) checkDialogClient(ctx context.Context, companyID, clientID int64, phone string) error {
@@ -142,23 +259,13 @@ func (b yclientsBooking) checkDialogClient(ctx context.Context, companyID, clien
 		return nil
 	}
 	key := identity.key
-	if explicitDialogPhone(identity.source) && !identity.replay {
-		_, err := b.store.db.ExecContext(ctx, `
-            WITH confirmed AS (
-                UPDATE dialog_profiles SET phone=umnico_phone,phone_source='confirmed',phone_confirmed_at=now()
-                WHERE tenant_id=$1 AND provider='umnico' AND account_id=$2 AND conversation_id=$3
-                    AND umnico_phone=$4 AND umnico_customer_id<>'' AND phone_updated_at > now() - interval '1 day'
-                RETURNING tenant_id,account_id,umnico_customer_id
-            )
-            INSERT INTO umnico_client_links(tenant_id,account_id,customer_id,company_id,client_id)
-            SELECT tenant_id,account_id,umnico_customer_id,$5,$6 FROM confirmed
-            ON CONFLICT(tenant_id,account_id,customer_id,company_id)
-            DO UPDATE SET client_id=excluded.client_id, confirmed_at=now()`,
-			b.tenantID, key.AccountID, key.ConversationID, phone, companyID, clientID)
-		if err != nil {
-			return bookingError(BookingUnavailable)
+	if identity.tenant != b.tenantID || identity.db != b.store.db {
+		return bookingError(BookingAmbiguous)
+	}
+	if profileOwner(ctx, phone) != nil && companyID > 0 {
+		if err := identity.linkClient(ctx, phone, companyID, clientID); err != nil {
+			return err
 		}
-		return nil
 	}
 	if identity.source != "confirmed" && identity.source != "umnico" {
 		return nil

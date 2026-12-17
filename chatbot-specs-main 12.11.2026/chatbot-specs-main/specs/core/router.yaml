@@ -171,6 +171,10 @@ bot_booking_context:
     top: '(?i)^топ[ ‑–—-]*мастер(?:$|[ ,:/-])'
     expert: '(?i)^(?:мастер[ ‑–—-]+)?эксперт(?:$|[ ,:/-])'
 bot_prompts:
+  profile_branch: "Посмотреть окошки на {branch}, или вам удобнее другой филиал?"
+  profile_services: "На {branch} могу посмотреть окошки на такой вариант — {service}. Проверить его или хотите что-то другое?"
+  profile_unavailable: "Не могу подтвердить этот вариант по текущему каталогу. Подскажите, какие именно услуги вам нужны?"
+  profile_slot_scope: "Проверила вариант на {branch}."
   staff_levels: |-
     Three distinct qualifications exist. In a level choice "обычный", "просто мастер" or "мастер" means standard (memory Level="standard"), "топ" or "топ-мастер" means top (Level="top"), "эксперт" or "мастер-эксперт" means expert (Level="expert"). Never treat an expert as an ordinary master, even if the base option is absent. A generic question about staff does not select a level. Preserve the client's preference across date or location changes. Never infer a level from price.
     "Опытный" alone is a wish, not a catalog qualification. "Любой топ-мастер" leaves the person open but keeps the top qualification. A price comparison alone is not a lasting preference. Do not copy the bot's alternative into client preferences without acceptance.
@@ -250,6 +254,8 @@ bot_prompts:
     For Intent=no_reply return Secondary=[], PriceOnly=false and NewBooking=false.
     Do not choose tools, invent facts, or make claims about booking.
   branch: |-
+    ProfileSuggestion is a tentative option for the current request. Never treat it as a new client preference. When Awaiting is true a clear acceptance of the whole proposal sets Confirm=true for a search only, with no change of service. A refusal sets BranchUnclear=true for an address refusal or ChangeService=true for a procedure refusal. Never silently accept a proposal from a follow-up question. Retain the original schedule. A client correction takes precedence.
+    Keep broad client wording including "как обычно" when an exact service was not specified. Preserve all services of a requested combination.
     For a single master offered at a specific time, an explicit yes to that specialist sets Confirm=true only to recheck the proposed option and ask for final booking confirmation. A bare yes must not select from a list of multiple specialists.
     For MasterLevel return the exact code from MasterLevels, never the translated memory label. When Step is master and a verified list of specialists was offered, a name selects the person for that service and time. Keep branch, qualification, date and time unless explicitly changed. Do not treat choosing a person as final booking confirmation.
     {rule:staff_levels}
@@ -664,3 +670,55 @@ changelog:
 human_notes:
   - "Long signal dictionaries from current Router spec should move to Router test cases or config."
   - "Router must stay thin. Business logic belongs to intent modules and shared capabilities."
+
+bot_client_profile:
+  timeout_seconds: 20
+  repeat_request: '(?:как обычно|как всегда|то же что и обычно|как я обычно делаю)'
+  excluded_titles: 'ч[её]лк|детск|реб[её]нк|мальчик|девочк|подрост|чистк.{0,8}лиц|лиц[аоу]|кож[аи] лиц|тела|массаж|уходов[а-я]+ процедур'
+  combined_title: 'стрижк.*\+|\+.*стрижк|комплекс|пакет услуг'
+  refresh_hours: 24
+  reconcile_days: 7
+  overlap_days: 14
+  half_life_days: 120
+  high_min_visits: 3
+  high_share_percent: 70
+  medium_share_percent: 50
+  split: '\s*(?:\+|,|;)\s*|\s+и\s+'
+  # Only whole, unqualified requests may be specialised from prior visits.
+  # Service names and directions apply to the current branch catalogue.
+  families:
+    - request: 'стрижк[ауи]|подстричься'
+      title: 'стрижк'
+      direction: hair
+    - request: 'женск(?:ая|ую) стрижк[ау]|стрижк[ау] женск(?:ая|ую)'
+      title: 'женск[а-я]+ стрижк|стрижка женск'
+      direction: hair
+    - request: 'мужск(?:ая|ую) стрижк[ау]|стрижк[ау] мужск(?:ая|ую)'
+      title: 'мужск[а-я]+ стрижк|стрижка мужск'
+      direction: hair
+    - request: 'уход(?: за волосами| для волос)?'
+      title: 'уход|счастье для волос'
+      direction: hair
+    - request: 'окрашивание(?: волос)?|покраска волос'
+      title: 'окрашивани|мелировани|балаяж|airtouch|аиртач'
+      direction: hair
+    - request: 'укладк[ауи]'
+      title: 'укладк|локон'
+      direction: hair
+    - request: 'маникюр[а]?'
+      title: 'маникюр'
+      direction: nails
+    - request: 'педикюр[а]?'
+      title: 'педикюр'
+      direction: nails
+    - request: 'ресниц[ыи]|реснички|наращивание ресниц'
+      title: 'ресниц|реснич'
+      direction: lashes
+    - request: 'брови|бровки|оформление бровей'
+      title: 'бров'
+      direction: brows
+  directions:
+    hair: 'волос|парикмах|стрижк|укладк|колорист'
+    nails: 'ногт|маникюр|педикюр'
+    lashes: 'ресниц|реснич'
+    brows: 'бров'

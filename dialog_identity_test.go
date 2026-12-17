@@ -2,12 +2,101 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"maps"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestProfileIdentityExcludesUnsafeContext(t *testing.T) {
+	const phone = "79990000001"
+	d := &dialogIdentity{tenant: 1, db: new(sql.DB), key: dialogKey{"umnico", "1", "2"}, phone: phone, source: "message"}
+	ctx := context.WithValue(context.Background(), dialogIdentityKey{}, d)
+	if profileOwner(ctx, phone) == nil {
+		t.Fatal("lost direct contact")
+	}
+	for _, invalid := range []func(*dialogIdentity){
+		func(v *dialogIdentity) { v.replay = true },
+		func(v *dialogIdentity) { v.conflict = true },
+		func(v *dialogIdentity) { v.ambiguous = true },
+		func(v *dialogIdentity) { v.phone = "" },
+		func(v *dialogIdentity) { v.source = "continuation" },
+		func(v *dialogIdentity) { v.tenant = 0 },
+	} {
+		copy := *d
+		invalid(&copy)
+		if profileOwner(context.WithValue(ctx, dialogIdentityKey{}, &copy), phone) != nil {
+			t.Fatal("unsafe identity")
+		}
+	}
+	ctx = context.WithValue(ctx, memoryFactsKey{}, conversationFacts{"OtherRecipient": {Value:"да"}})
+	if profileOwner(ctx, phone) != nil {
+		t.Fatal("borrowed contact")
+	}
+}
+
+// Called only by the profile store test on a disposable database.
+func checkProfileIdentityDB(t *testing.T, db *sql.DB) {
+	t.Helper()
+	const phone = "79990000001"
+	var tenant int64
+	if err := db.QueryRow("INSERT INTO tenants(slug,name) VALUES ('identity-test','Identity') RETURNING id").Scan(&tenant); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := db.Exec(query, tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO messaging_webhooks VALUES ($1,'umnico','981')")
+	exec(`INSERT INTO dialog_profiles(tenant_id,provider,account_id,conversation_id,umnico_customer_id,umnico_phone,phone_updated_at)
+		VALUES($1,'umnico','981','982','983','79990000001',now())`)
+	ctx := withDialogIdentity(context.Background(), db, credentialStore{}, tenant, dialogKey{"umnico","981","982"}, "", "", false)
+	d := ctx.Value(dialogIdentityKey{}).(*dialogIdentity)
+	d.source, d.phone = "umnico", phone
+	b := yclientsBooking{tenantID: tenant, store: credentialStore{db:db}}
+	verify := func(want bool) {
+		t.Helper()
+		got, account, customer, ok, err := profileIdentity(ctx, phone)
+		if err != nil || ok != want || ok && (got != tenant || account != "981" || customer != "983") {
+			t.Fatal("profile identity mismatch", ok, err)
+		}
+	}
+	verify(false)
+	if ok, err := profileCandidate(ctx, phone); err != nil || !ok {
+		t.Fatal("missing initial candidate", err)
+	}
+	if err := b.checkDialogClient(ctx, 22, 33, phone); err != nil {
+		t.Fatal(err)
+	}
+	verify(true)
+	var confirmed bool
+	if err := db.QueryRow("SELECT phone_confirmed_at IS NOT NULL FROM dialog_profiles WHERE tenant_id=$1", tenant).Scan(&confirmed); err != nil || confirmed {
+		t.Fatal("passive contact marked confirmed", err)
+	}
+	d.source = "dialog_history"
+	if err := b.checkDialogClient(ctx, 22, 33, phone); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.checkDialogClient(ctx, 22, 44, phone); err == nil {
+		t.Fatal("linked a different CRM client")
+	}
+	verify(true)
+	exec("UPDATE dialog_profiles SET umnico_phone='79990000002' WHERE tenant_id=$1")
+	verify(false)
+	d.phone = "79990000002"
+	if ok, err := profileCandidate(ctx, d.phone); err != nil || ok {
+		t.Fatal("accepted changed phone despite existing confirmation", err)
+	}
+	d.phone = phone
+	exec("UPDATE dialog_profiles SET umnico_phone='79990000001' WHERE tenant_id=$1")
+	exec(`INSERT INTO dialog_profiles(tenant_id,provider,account_id,conversation_id,umnico_customer_id,umnico_phone,phone_updated_at)
+		VALUES($1,'umnico','981','984','985','79990000001',now())`)
+	verify(false)
+}
 
 func TestPhoneBeforeBranch(t *testing.T) {
 	now := time.Now()

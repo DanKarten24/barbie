@@ -330,11 +330,24 @@ func (m ycStaff) available() bool {
 	return m.ID > 0 && (m.Bookable == nil || *m.Bookable)
 }
 
-func (b yclientsBooking) masters(ctx context.Context, companyID, serviceID int64, bindings bool) ([]BookingMaster, error) {
+func serviceQueryIDs(ctx context.Context, branchID, primaryID int64) []int64 {
+	ids := profileServiceIDs(ctx, branchID, primaryID)
+	if len(ids) == 0 && primaryID > 0 {
+		return []int64{primaryID}
+	}
+	return ids
+}
+
+func serviceQuery(ids []int64) url.Values {
 	query := url.Values{}
-	if serviceID > 0 {
+	for _, serviceID := range ids {
 		query.Add("service_ids[]", strconv.FormatInt(serviceID, 10))
 	}
+	return query
+}
+
+func (b yclientsBooking) masters(ctx context.Context, companyID int64, ids []int64, bindings bool) ([]BookingMaster, error) {
+	query := serviceQuery(ids)
 	var data []ycStaff
 	_, err := b.request(ctx, "masters", fmt.Sprintf("/book_staff/%d", companyID), query, nil, false, &data)
 	if err != nil {
@@ -353,11 +366,11 @@ func (b yclientsBooking) masters(ctx context.Context, companyID, serviceID int64
 			}
 			for _, service := range services {
 				master.ServiceIDs = append(master.ServiceIDs, service.ID)
-				if serviceID > 0 && service.ID == serviceID {
+				if len(ids) == 1 && service.ID == ids[0] {
 					master.serviceQuote = &service
 				}
 			}
-			if serviceID > 0 && !slices.Contains(master.ServiceIDs, serviceID) {
+			if slices.ContainsFunc(ids, func(id int64) bool { return !slices.Contains(master.ServiceIDs, id) }) {
 				continue
 			}
 		}
@@ -369,7 +382,7 @@ func (b yclientsBooking) masters(ctx context.Context, companyID, serviceID int64
 // Branch discovery needs names and specialties only. Do not fetch
 // service bindings for every member of staff in the network.
 func (b yclientsBooking) branchStaff(ctx context.Context, branch BookingBranch) ([]BookingMaster, error) {
-	return b.masters(ctx, branch.CompanyID, 0, false)
+	return b.masters(ctx, branch.CompanyID, nil, false)
 }
 
 func (b yclientsBooking) GetMasters(ctx context.Context, id, serviceID int64) ([]BookingMaster, error) {
@@ -377,7 +390,7 @@ func (b yclientsBooking) GetMasters(ctx context.Context, id, serviceID int64) ([
 	if err != nil {
 		return nil, err
 	}
-	return b.masters(ctx, branch.CompanyID, serviceID, true)
+	return b.masters(ctx, branch.CompanyID, serviceQueryIDs(ctx, id, serviceID), true)
 }
 
 func validBookingRange(start, end string, limit int) bool {
@@ -436,12 +449,13 @@ func (b yclientsBooking) SearchAvailableSlots(ctx context.Context, q BookingSlot
 	if err != nil {
 		return nil, bookingError(BookingNotConfigured)
 	}
-	masters, err := b.masters(ctx, branch.CompanyID, q.ServiceID, false)
+	ids := serviceQueryIDs(ctx, q.BranchID, q.ServiceID)
+	masters, err := b.masters(ctx, branch.CompanyID, ids, len(ids) > 1)
 	if err != nil {
 		return nil, err
 	}
 	result := []BookingSlot{}
-	query := url.Values{"service_ids[]": {strconv.FormatInt(q.ServiceID, 10)}}
+	query := serviceQuery(ids)
 	now := bookingInstant(ctx)
 	for _, master := range masters {
 		if slices.Contains(q.ExcludedMasterIDs, master.ID) || (q.MasterID != 0 && q.MasterID != master.ID) {
@@ -619,7 +633,7 @@ func readAppointmentPages(q BookingClientQuery, branch BookingBranch, clientID i
 				continue
 			}
 			seen[row.ID] = true
-			if !history && len(row.Deleted) > 0 && string(row.Deleted) != "false" && string(row.Deleted) != "0" && string(row.Deleted) != "null" {
+			if len(row.Deleted) > 0 && string(row.Deleted) != "false" && string(row.Deleted) != "0" && string(row.Deleted) != "null" {
 				continue
 			}
 			if int64(row.CompanyID) != branch.CompanyID || int64(row.Client.ID) != clientID || row.DateTime.IsZero() {

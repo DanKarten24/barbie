@@ -25,6 +25,9 @@ func (b yclientsBooking) cacheFor(ctx context.Context, operation string) (*ycCac
 	case "eligible_branches":
 		return b.store.catalog, time.Hour
 	case "services":
+		if ctx.Value(freshAvailabilityKey{}) == true {
+			return nil, 0
+		}
 		return b.store.catalog, 15 * time.Minute
 	case "masters":
 		if ctx.Value(freshAvailabilityKey{}) == true {

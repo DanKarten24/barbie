@@ -27,6 +27,9 @@
 !sync_history.go
 !memory_history.go
 !dialog_context.go
+!client_profile.go
+!client_profile_store.go
+!profile_booking.go
 !dialog_profiles.go
 !booking.go
 !booking_cli.go

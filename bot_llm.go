@@ -239,6 +239,7 @@ func botModelPayload(ctx context.Context, in botModelInput, intents []string, st
 		details = memoryHistory{}
 	}
 	catalog := struct {
+		ProfileSuggestion *profileSuggestion `json:",omitempty"`
 		Archive *memoryArchive `json:",omitempty"`
 		HistoryTimes []time.Time `json:",omitempty"`
 		Participants any `json:",omitempty"`
@@ -261,6 +262,7 @@ func botModelPayload(ctx context.Context, in botModelInput, intents []string, st
 		Branches, Services, Masters   []modelEntity
 		Intents                       []string `json:",omitempty"`
 	}{
+		ProfileSuggestion: in.State.ProfileSuggestion,
 		bookingPreferences: in.State.bookingPreferences, Nearest: in.State.Nearest, AfterExclusive: in.State.AfterExclusive,
 		CurrentDateTime: in.Now.Format(time.RFC3339), TimeZone: in.Now.Location().String(),
 		Tomorrow: in.Now.AddDate(0, 0, 1).Format(time.DateOnly), Weekday: in.Now.Weekday().String(),

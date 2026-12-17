@@ -85,6 +85,9 @@ var sandboxMigration string
 //go:embed migrations/026_history_sync.sql
 var historySyncMigration string
 
+//go:embed migrations/027_client_profiles.sql
+var clientProfilesMigration string
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -98,7 +101,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY)"); err != nil {
 		return err
 	}
-	for index, migration := range []string{tenantsMigration, panelMigration, credentialsMigration, messagingMigration, incomingMessagesMigration, dialogProfilesMigration, messagesMigration, yclientsBranchesMigration, botDialogsMigration, diagnosticsMigration, llmSettingsMigration, requireLLMProviderMigration, botDebugMigration, alertsMigration, importantMigration, dialogPhonesMigration, conversationMemoryMigration, botDebugTracesMigration, popularityMigration, judgeMigration, judgeRequestsMigration, debugRetentionMigration, timezonesMigration, judgeUsageMigration, sandboxMigration, historySyncMigration} {
+	for index, migration := range []string{tenantsMigration, panelMigration, credentialsMigration, messagingMigration, incomingMessagesMigration, dialogProfilesMigration, messagesMigration, yclientsBranchesMigration, botDialogsMigration, diagnosticsMigration, llmSettingsMigration, requireLLMProviderMigration, botDebugMigration, alertsMigration, importantMigration, dialogPhonesMigration, conversationMemoryMigration, botDebugTracesMigration, popularityMigration, judgeMigration, judgeRequestsMigration, debugRetentionMigration, timezonesMigration, judgeUsageMigration, sandboxMigration, historySyncMigration, clientProfilesMigration} {
 		version := index + 1
 		var applied bool
 		err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)", version).Scan(&applied)

@@ -576,7 +576,7 @@ func generateDialogPreview(ctx context.Context, db *sql.DB, credentials credenti
 		}
 		page.Turn.State.PreviewSource = last.Local
 		page.Turn.State.PreviewReplyHash = ""
-		if page.Turn.Reply != "" && page.Turn.State.OfferID == trace {
+		if page.Turn.Reply != "" && (page.Turn.State.OfferID == trace || page.Turn.State.ProfileSuggestion != nil) {
 			page.Turn.State.PreviewReplyHash = previewReplyHash(page.Turn.Reply)
 		}
 	}

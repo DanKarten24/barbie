@@ -7,6 +7,22 @@ import (
 	"time"
 )
 
+func TestHistoryIgnoresDeletedVisits(t *testing.T) {
+	q := BookingClientQuery{BranchID: 1, DateFrom: "2026-12-01", DateTo: "2026-12-31"}
+	branch := BookingBranch{ID: 1, CompanyID: 22}
+	row := ycAppointmentRow{ID: 1, CompanyID: 22, DateTime: time.Date(2026, 12, 17, 15, 0, 0, 0, time.UTC), Attendance: 1}
+	row.Client.ID = 33
+	deleted := row
+	deleted.ID, deleted.Deleted = 2, []byte("true")
+	items, err := readAppointmentPages(q, branch, 33, true, row.DateTime.Add(time.Hour), func(query url.Values, data *[]ycAppointmentRow) (int, error) {
+		*data = []ycAppointmentRow{row, deleted}
+		return 2, nil
+	})
+	if err != nil || len(items) != 1 || items[0].ID != 1 {
+		t.Fatal("deleted visit used in profile", err)
+	}
+}
+
 func TestUpcomingPagesAcrossYears(t *testing.T) {
 	q := BookingClientQuery{BranchID: 1, DateFrom: "2026-12-16"}
 	branch := BookingBranch{ID: 1, CompanyID: 22}

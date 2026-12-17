@@ -97,6 +97,56 @@ func (r *ycTestRows) Next(dest []driver.Value) error {
 	return nil
 }
 
+func TestProfileCombinedServices(t *testing.T) {
+	block, _ := aes.NewCipher(make([]byte, 32))
+	key, _ := cipher.NewGCMWithRandomNonce(block)
+	db := sql.OpenDB(ycTestDB{key: key})
+	defer db.Close()
+	available := true
+	var times int
+	client := &http.Client{Transport: attemptTransport(func(r *http.Request) (*http.Response, error) {
+		data := "[]"
+		switch r.URL.Path {
+		case "/book_staff/2", "/book_times/2/3/2030-01-02":
+			if strings.Join(r.URL.Query()["service_ids[]"], ",") != "4,5" {
+				t.Fatal("omitted additional service")
+			}
+			if r.URL.Path == "/book_staff/2" {
+				data = `[{"id":3},{"id":6}]`
+			} else {
+				times++
+				data = `[{"datetime":"2030-01-02T12:00:00+03:00","seance_length":5400}]`
+			}
+		case "/book_services/2":
+			data = `{"services":[{"id":4,"price_min":10}]}`
+			if available && r.URL.Query().Get("staff_id") == "3" {
+				data = `{"services":[{"id":4,"price_min":10},{"id":5,"price_min":20}]}`
+			}
+		default:
+			t.Fatal("ineligible master or unexpected endpoint", r.URL.Path)
+		}
+		body := `{"success":true,"data":` + data + "}"
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	b := yclientsBooking{credentialStore{db: db, key: key, catalog: &ycCache{}}, 1, client, "https://example.invalid"}
+	ctx := withSlotCache(context.WithValue(context.Background(), bookingInstantKey{}, time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)))
+	ctx = withProfileServices(ctx, 1, 4, []int64{4,5})
+	staff, err := b.GetMasters(ctx, 1, 4)
+	if err != nil || len(staff) != 1 || staff[0].ID != 3 || staff[0].serviceQuote != nil {
+		t.Fatal("combined staff eligibility or quote error", err)
+	}
+	q := BookingSlotQuery{BranchID: 1, ServiceID: 4, Date: "2030-01-02"}
+	slots, err := b.SearchAvailableSlots(ctx, q)
+	if err != nil || len(slots) != 1 || slots[0].MasterID != 3 || times != 1 {
+		t.Fatal("unexpected combined search", err)
+	}
+	available = false
+	slots, err = b.SearchAvailableSlots(withFreshAvailability(ctx), q)
+	if err != nil || len(slots) != 0 || times != 1 {
+		t.Fatal("stale service binding", err)
+	}
+}
+
 func TestYCBookingCacheLiveReads(t *testing.T) {
 	block, _ := aes.NewCipher(make([]byte, 32))
 	key, _ := cipher.NewGCMWithRandomNonce(block)

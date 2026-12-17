@@ -186,6 +186,14 @@ func previewBookingContext(stored []byte, version int64, messages []dialogMessag
 	// slot reply only when the matching text was actually sent immediately before it.
 	sent := messages[len(messages)-2]
 	if !sent.Outgoing || previewReplyHash(sent.Text) != saved.PreviewReplyHash || anchor != len(messages)-3 {
+		if p := saved.ProfileSuggestion; p != nil {
+			saved.ProfileSuggestion, saved.ProposedServices = nil, nil
+			saved.Service, saved.Master = BookingService{}, BookingMaster{}
+			saved.FlexibleBooking, saved.BranchChoices = nil, nil
+			if p.GuessedBranch {
+				saved.Branch, saved.BranchFromVisit = BookingBranch{}, false
+			}
+		}
 		saved.clearOffer()
 		saved.Step, saved.Pending, saved.ExpectedAnswerFor = "", nil, ""
 	}

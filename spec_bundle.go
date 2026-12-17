@@ -143,6 +143,7 @@ type specBundle struct {
 	qualityCapacity chan struct{}
 	alternativeExample BookingAlternative
 	dailyGreeting dailyGreetingPolicy
+	profile clientProfilePolicy
 	bookingContext bookingContextPolicy
 	baseServices baseServicePolicy
 	historyOrdinals []string
@@ -544,6 +545,9 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if err := bundle.dailyGreeting.compile(bundle.Sources[uxSpecPath]); err != nil {
 		return nil, err
 	}
+	if err := bundle.profile.compile(bundle.Sources[routerSpecPath]); err != nil {
+		return nil, err
+	}
 	if err := bundle.bookingContext.compile(bundle.Sources[routerSpecPath]); err != nil {
 		return nil, err
 	}
@@ -590,7 +594,7 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		path string
 		keys []string
 	}{
-		{routerSpecPath, []string{botRouterInstruction, "response_needed",
+		{routerSpecPath, []string{botRouterInstruction, "response_needed", "profile_branch", "profile_services", "profile_unavailable", "profile_slot_scope",
 			"staff_levels", "staff_strength", "salon_clock", "visit_branch", "booking_branch_focus", "service_fragments", "booking_calendar", "booking_availability",
 			"untrusted_context", "price_only", "prior_preferences", "structured_normalization", "calendar_relations", "ordinals", "history_filters", "context_precedence", botBranchInstruction, botServiceInstruction, botTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
 		{"specs/core/orchestrator.yaml", []string{"clarify",
@@ -654,6 +658,9 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		}
 	}
 	for key, required := range map[string][]string{
+		"profile_branch": {"{branch}"},
+		"profile_services": {"{branch}", "{service}"},
+		"profile_slot_scope": {"{branch}"},
 		"fix_type": {"{type}", "{field}"},
 		"fix_format": {"{field}"},
 		"fix_repeat": {"{field}"},

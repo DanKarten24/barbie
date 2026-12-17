@@ -15,6 +15,7 @@ import (
 const botSpecsVersion = "snapshot-12.11.2026/router-1.7.0/booking-1.10.0"
 
 type botState struct {
+	ProfileSuggestion *profileSuggestion `json:",omitempty"`
 	ProposedServices []serviceProposal `json:",omitempty"`
 	Participants []BookingParticipant `json:",omitempty"`
 	Intents []string `json:",omitempty"`
@@ -220,6 +221,7 @@ type botEvent struct {
 }
 
 type botTurn struct {
+	ProfileReport *profileReport `json:",omitempty"`
 	HistoryContext *dialogContextReport `json:",omitempty"`
 	ReferenceAt time.Time `json:",omitzero"`
 	AppointmentLookup *appointmentLookupSummary `json:"-"`
@@ -384,7 +386,14 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			}
 		}
 	}()
+	draft := botDraftInput{Message: message}
 	var catalogAnswer string
+	defer func() {
+		if proposal := state.ProfileSuggestion; proposal != nil && proposal.GuessedBranch && turn.Reply != "" &&
+			!turn.DraftFailed && state.Handoff == nil && (draft.Action == "no_slots" || draft.Action == "no_slots_in_range") {
+			turn.Reply = renderBotPrompt("profile_slot_scope", "{branch}", proposal.Address) + " " + turn.Reply
+		}
+	}()
 	consultedMenus := make(map[int64][]BookingService)
 	defer func() {
 		if catalogAnswer != "" && turn.Reply != "" && !turn.DraftFailed && state.Handoff == nil && !turn.NoReply() && ctx.Err() == nil {
@@ -392,7 +401,6 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 	}()
 	var in botModelInput
-	draft := botDraftInput{Message: message}
 	proposals := make(proposalMenu)
 	var serviceQuestion string
 	var namedMasterConflict bool
@@ -757,6 +765,18 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	route := func(in botModelInput, instruction, component, stage string) (botDecision, error) {
 		if instruction == botServiceInstruction && stage == "service_parameters_checked" {
 			started := time.Now()
+			if p := state.ProfileSuggestion; p != nil && !p.Awaiting && p.BranchID == in.State.Branch.ID && len(p.Services) > 0 {
+				for _, item := range in.Services {
+					if item.ID == p.Services[0].ServiceID && item.Name == p.title() {
+						state.rememberProposal(in, item.ID, proposals)
+						addEvent("booking-extraction", "ok", stage, started).Detail = "client_profile · catalog_verified"
+						return botDecision{Intent:state.Intent, ServiceID:item.ID}, nil
+					}
+				}
+				state.ProfileSuggestion = nil
+				serviceQuestion = botPrompt("profile_unavailable")
+				return botDecision{Intent:state.Intent, ServiceAmbiguous:true}, nil
+			}
 			// A choice from the previous offer must still match both identifiers
 			// and the current catalog title. Do not rank it again.
 			for _, pending := range previous.ProposedServices {
@@ -1753,6 +1773,79 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			}
 		}
 	}
+	profileChecked := false
+	request, singleRecipient := profileRequest(d, *state)
+	currentFacts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
+	fixed := d.BranchID
+	if len(d.BranchIDs) == 1 {
+		fixed = d.BranchIDs[0]
+	}
+	if fixed == 0 && !state.BranchFromVisit {
+		fixed = state.Branch.ID
+	}
+	if fixed == 0 {
+		fixed, _ = rememberedBranch(ctx, branches)
+	}
+	if fixed == 0 && d.ResumeBooking {
+		fixed, _ = branchChoiceFromHistory(ctx, branches)
+	}
+	canSuggest := singleRecipient && currentFacts["OtherRecipient"].Value == "" && !d.UseLastVisit &&
+		!d.AnyBranch && !d.BranchUnclear && len(d.BranchIDs) <= 1 && profileTimeOnly(d.Alternatives) && profileTimeOnly(state.Alternatives) &&
+		len(secondary) == 0 && !priceOnly && !d.ChangeService && !d.Alternative && !d.DateNeedsClarification
+	if pending := previous.ProfileSuggestion; pending != nil {
+		profileChecked = true
+		state.ProfileSuggestion = nil
+		if canSuggest && pending.compatible(d, request) && (fixed == 0 || fixed == pending.BranchID) &&
+			(d.MasterLevel == "" || d.MasterLevel == previous.MasterLevel) &&
+			(!pending.Awaiting || previous.Step == "branch" && d.Confirm) {
+			copy := *pending
+			if copy.Awaiting {
+				copy.Awaiting, copy.GuessedBranch, d.Confirm = false, false, false
+			}
+			state.ProfileSuggestion = &copy
+		} else {
+			state.Service, state.ProposedServices = BookingService{}, nil
+			state.Master, state.FlexibleBooking, state.BranchChoices = BookingMaster{}, nil, nil
+			state.clearOffer()
+			if pending.GuessedBranch {
+				state.Branch, state.BranchFromVisit = BookingBranch{}, false
+			}
+		}
+	} else if canSuggest && request != "" && d.RequestedMaster == "" && state.RequestedMaster == "" &&
+		state.OfferID == "" && state.Service.ID == 0 && len(state.BranchChoices) == 0 &&
+		*activeSpecBundle.dialogPolicy.VisitBranch && (!useMemory || memoryIndex >= 0) {
+		if reader, ok := booking.(clientProfileReader); ok {
+			identity, _ := ctx.Value(dialogIdentityKey{}).(*dialogIdentity)
+			if identity != nil && !identity.replay {
+				profileChecked = true
+				started := time.Now()
+				phone, _ := resolveBotPhone(ctx, false)
+				suggestion, report, readErr := findProfileSuggestion(ctx, booking, reader, branches, phone, request, d.MasterLevel, fixed, now)
+				if readErr != nil {
+					addEvent("client-profile", "error", "Не удалось обновить профиль посещений · "+safeCause(readErr), started)
+				} else if report != nil {
+					state.ProfileSuggestion = suggestion
+					addEvent("client-profile", "ok", report.Decision, started).Detail = report.Source
+					if detailed {
+						turn.ProfileReport = report
+						traceLog.data(report.Prediction, suggestion)
+					}
+				} else {
+					addEvent("client-profile", "ok", "Нет однозначной связи с клиентом", started)
+				}
+			}
+		}
+	}
+	if p := state.ProfileSuggestion; p != nil {
+		if len(p.Services) > 0 {
+			d.Participants, state.Participants = nil, nil
+			d.RequestedService = p.Request
+			if ids := p.ids(); len(ids) > 1 {
+				ctx = withProfileServices(ctx, p.BranchID, ids[0], ids)
+			}
+		}
+		d.BranchID, d.BranchIDs = p.BranchID, []int64{p.BranchID}
+	}
 	if len(d.Participants)>0 {
 		state.Participants=d.Participants
 		if len(d.Participants)>1||len(d.Participants[0].Services)>1 {
@@ -1845,7 +1938,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			// A visit suggests a location only for the sender. Keep a named
 			// master available for the directory lookup below.
 			saved := facts["Branch"]
-			automatic := *activeSpecBundle.dialogPolicy.VisitBranch && (!useMemory || memoryIndex >= 0) && len(state.Alternatives) == 0 &&
+			automatic := !profileChecked && *activeSpecBundle.dialogPolicy.VisitBranch && (!useMemory || memoryIndex >= 0) && len(state.Alternatives) == 0 &&
 				(saved.Value == "" || strings.HasPrefix(saved.Source, "visit:")) &&
 				d.RequestedMaster == "" && (state.RequestedMaster == "" || d.AnyMaster)
 			records, readable := booking.(Booking)
@@ -1925,6 +2018,18 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	d.Secondary = secondary
 	if wording := d.RequestedService; wording != "" {
 		state.RequestedService = wording
+	}
+	if p := state.ProfileSuggestion; p != nil {
+		state.BranchFromVisit = p.GuessedBranch
+		if p.Awaiting {
+			state.Step, state.Pending, draft.Action = "branch", []string{"branch"}, "ask_branch"
+			turn.Reply = renderBotPrompt("profile_branch", "{branch}", p.Address)
+			if len(p.Services) != 0 {
+				turn.Reply = renderBotPrompt("profile_services", "{branch}", p.Address, "{service}", p.title())
+			}
+			addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = "client_profile"
+			return turn
+		}
 	}
 	in.State = *state
 	askAvailableBranches := func() bool {
@@ -2335,6 +2440,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}
 	addEvent("service-catalog-read", "ok", "branch_catalog", start)
 	traceCatalog(ctx, state.Branch.ID, services)
+	services = state.ProfileSuggestion.menu(state.Branch.ID, services)
 	in.State = *state
 	in.Now, in.Services = routingNow(state.Branch), services
 	dispatch("Вызываю нормализацию услуги", "Сопоставить услугу из сообщения с каталогом")
@@ -3689,6 +3795,7 @@ func (f botFlexibleInput) resolveBranch(branch BookingBranch) (botFlexibleBranch
 	}
 	f.Event("service-catalog-read", "ok", "branch_catalog", started)
 	traceCatalog(f.Context, branch.ID, services)
+	services = in.State.ProfileSuggestion.menu(branch.ID, services)
 	in.Services = services
 	f.Dispatch("Вызываю нормализацию услуги", "Сопоставить услугу с каталогом филиала "+branch.Name)
 	service, err := f.Normalize(in, botServiceInstruction, "booking-extraction", "service_parameters_checked")
