@@ -2384,7 +2384,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		d, err = normalizeBooking(in, botTimingInstruction, "booking-extraction", "master_parameters_checked")
 	}
 	if err != nil {
-		recoverMasterChoice(ctx, booking, &turn, &draft, botFlexibleBranch{Branch: state.Branch, Service: state.Service, Masters: masters, Today: in.Now}, addEvent, fail)
+		recoverMasterChoice(ctx, booking, &turn, &draft, botFlexibleBranch{Branch: state.Branch, Service: state.Service, Catalog: services, Masters: masters, Today: in.Now}, addEvent, fail)
 		return turn
 	}
 	d.Secondary = secondary
@@ -2566,7 +2566,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		ask("confirmation", "ask_confirmation")
 		return turn
 	case "ask_master":
-		candidate := botFlexibleBranch{Branch: state.Branch, Service: state.Service, Masters: masters, Master: state.Master, Today: in.Now}
+		candidate := botFlexibleBranch{Branch: state.Branch, Service: state.Service, Catalog: services, Masters: masters, Master: state.Master, Today: in.Now}
 		if offerMasterChoice(&turn, &draft, candidate, selected, trace, now) {
 			addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = slotOfferSpecPath + " · master_choice_at"
 			if detailed {

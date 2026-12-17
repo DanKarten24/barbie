@@ -17,6 +17,7 @@ bot_prompts:
   master_choice_catalog: "{branch} · {service}"
   master_choice_price: "• {master} — {price}"
   master_choice_name: "• {master}"
+  master_choice_level: "{master} · {level}"
   master_choice_question: "К кому вам удобнее записаться?"
   master_choice_single: "Вам подойдёт этот специалист?"
   master_choice_unavailable: "На выбранное время подходящих мастеров нет. Посмотреть другое время?"

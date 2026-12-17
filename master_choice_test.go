@@ -89,7 +89,7 @@ func TestVerifiedMasterChoice(t *testing.T) {
 			level != "" && turn.State.MasterLevel != "top" || strings.Count(turn.Reply, "Мария") != 1 {
 			t.Fatal(level, turn.State.Step, turn.Reply, turn.State.Options)
 		}
-		for _, part := range []string{"Арбат", "17 декабря", "19:30", "Анна — 2290 ₽", "Мария — 2490 ₽"} {
+		for _, part := range []string{"Арбат", "17 декабря", "19:30", "Анна · топ-мастер — 2290 ₽", "Мария · топ-мастер — 2490 ₽"} {
 			if !strings.Contains(turn.Reply, part) {
 				t.Fatal(part, turn.Reply)
 			}
@@ -118,6 +118,39 @@ func TestVerifiedMasterChoice(t *testing.T) {
 	c.fail, c.empty = false, true
 	if got := run(botState{}, d); strings.Contains(got.Reply, "Анна") || got.State.Step == "master" {
 		t.Fatal("no slots", got.Reply)
+	}
+}
+
+func TestMasterChoiceLevels(t *testing.T) {
+	c := botFlexibleBranch{
+		Branch: BookingBranch{ID: 1, Name: "Филиал"},
+		Service: BookingService{ID: 8, Name: "Уход"},
+		Masters: []BookingMaster{
+			{ID: 1, Name: "Анна", Specialization: "Мастер"},
+			{ID: 2, Name: "Мария Е. ТОП-мастер", Specialization: "Топ-мастер"},
+			{ID: 3, Name: "Ирина К.  Мастер–эксперт", Specialization: "Эксперт"},
+			{ID: 4, Name: "Елена", Specialization: "Стилист"},
+		},
+	}
+	reply, _ := masterChoice(c, "", "", nil)
+	if !strings.Contains(reply, "• Анна · мастер\n• Мария Е. · топ-мастер\n• Ирина К. · мастер-эксперт\n• Елена\n") {
+		t.Fatal(reply)
+	}
+	c.Service.Name = "Женская стрижка — Мастер-эксперт"
+	c.Masters = []BookingMaster{{ID: 5, Name: "Лидия", ServiceIDs: []int64{8}}}
+	reply, _ = masterChoice(c, "", "", nil)
+	if strings.Count(strings.ToLower(reply), "мастер-эксперт") != 1 || !strings.Contains(reply, "Лидия · мастер-эксперт") {
+		t.Fatal(reply)
+	}
+	sources := maps.Clone(activeSpecBundle.Sources)
+	setSpecTestValue(t, sources, slotOfferSpecPath, "{level} {master}", "bot_prompts", "master_choice_level")
+	prompts, err := loadBotPrompts(sources)
+	if err != nil || prompts["master_choice_level"] != "{level} {master}" {
+		t.Fatal("changed master label ignored", err)
+	}
+	setSpecTestValue(t, sources, slotOfferSpecPath, "{master}", "bot_prompts", "master_choice_level")
+	if _, err := loadBotPrompts(sources); err == nil || !strings.Contains(err.Error(), "master_choice_level") {
+		t.Fatal("missing level accepted", err)
 	}
 }
 
