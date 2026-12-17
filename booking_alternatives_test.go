@@ -114,7 +114,7 @@ func TestNearbyConflictingDay(t *testing.T) {
 		botDecision{BranchIDs: []int64{1}, RequestedService: "маникюр", Date: "2026-12-19", Time: "17:00"}}}
 	turn := botRun(context.Background(), oneNearbySlot{}, m, botState{}, "Можно 19 числа в 17?", botID(), time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC), true)
 	if turn.State.Date != "2026-12-19" || len(turn.State.Options) != 1 || !strings.Contains(turn.Reply, "19 декабря на 17:00") ||
-		!strings.Contains(turn.Reply, "Могу предложить") || !strings.Contains(turn.Reply, "16:50") {
+		!strings.Contains(turn.Reply, "Для подтверждения записи напишите +") || !strings.Contains(turn.Reply, "16:50") {
 		t.Fatalf("%s %+v", turn.Reply, turn.State.Options)
 	}
 }
@@ -123,8 +123,64 @@ func TestNearbySingleTime(t *testing.T) {
 	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchID: 1, ServiceID: 1, Date: "2026-12-08", Time: "19:10"}}
 	turn := botRun(context.Background(), botFixture{}, model, botState{}, "Можно на 19:10?", botID(), now, true)
-	if !strings.Contains(turn.Reply, "8 декабря на 19:10 свободных мест нет") || len(turn.State.Options) != 2 || turn.State.Options[0].StartAt.Format("15:04") != "19:00" {
+	if !strings.Contains(turn.Reply, "8 декабря на 19:10 свободных мест нет") || len(turn.State.Options) != 1 || turn.State.Options[0].StartAt.Format("15:04") != "19:00" {
 		t.Fatalf("single %q %v", turn.Reply, turn.State.Options)
+	}
+	model.decision.Time = "19:11"
+	far := botRun(context.Background(), botFixture{}, model, botState{}, "Можно на 19:11?", botID(), now, true)
+	if len(far.State.Options) != 2 || far.State.Step != "slot" || far.State.Selected != nil || !strings.Contains(far.Reply, "18:30") {
+		t.Fatal(far.Reply)
+	}
+}
+
+type closeTimeCatalog struct {
+	botFixture
+	reads int
+	fail  bool
+}
+
+func (b *closeTimeCatalog) SearchAvailableSlots(ctx context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
+	b.reads++
+	if b.fail {
+		return nil, context.DeadlineExceeded
+	}
+	slots, err := b.botFixture.SearchAvailableSlots(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	slots[1].StartAt = slots[1].StartAt.Add(-10 * time.Minute)
+	slots[1].EndAt = slots[1].EndAt.Add(-10 * time.Minute)
+	return slots, nil
+}
+
+func TestCloseTimeConfirmation(t *testing.T) {
+	now := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
+	b := &closeTimeCatalog{}
+	run := func(s botState, d botDecision, message string) botTurn {
+		d.Intent = "intent_booking_create"
+		return botRun(context.Background(), b, scriptedBotModel{decision: d}, s, message, botID(), now, false)
+	}
+	offer := run(botState{}, botDecision{BranchID: 1, ServiceID: 1, Date: "2026-12-19", Time: "19:00"}, "В 19")
+	if offer.State.Step != "confirmation" || offer.State.Selected == nil || offer.State.Selected.StartAt.Format("15:04") != "18:50" ||
+		offer.State.ConfirmedOfferID != "" || !strings.Contains(offer.Reply, "18:50") || strings.Contains(offer.Reply, "18:30") {
+		t.Fatal(offer.Reply)
+	}
+	for _, yes := range []string{" + ", "да", "Подтверждаю", "Да, подтверждаю запись!", "согласна", "согласен", "Подходит"} {
+		b.reads = 0
+		confirmed := run(offer.State, botDecision{}, yes)
+		if confirmed.State.ConfirmedOfferID != offer.State.OfferID || b.reads != 1 {
+			t.Fatalf("%s %s %s reads=%d", yes, confirmed.Reply, confirmed.State.Step, b.reads)
+		}
+	}
+	for _, text := range []string{"да, но позже", "не подтверждаю", "+7", "+ перенесите", "нет"} {
+		if botPattern("booking_consent").MatchString(text) {
+			t.Fatal(text)
+		}
+	}
+	b.fail = true
+	failed := run(offer.State, botDecision{}, "+")
+	if failed.State.ConfirmedOfferID != "" || !slices.ContainsFunc(failed.Events, func(e botEvent) bool { return e.Result == "error" && e.Reason == "slot_query_failed" }) {
+		t.Fatal("failed recheck must be logged")
 	}
 }
 

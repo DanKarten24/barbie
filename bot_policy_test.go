@@ -5,7 +5,53 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestBookingConsentSpec(t *testing.T) {
+	for _, value := range []string{"^ok!$", "(", ""} {
+		src := maps.Clone(activeSpecBundle.Sources)
+		setSpecTestValue(t, src, routerSpecPath, value, "bot_language", "patterns", "booking_consent")
+		b, err := compileSpecBundle(specBundle{Sources: src})
+		if value == "^ok!$" {
+			if err != nil || !b.language.compiled["booking_consent"].MatchString("ok!") || b.language.compiled["booking_consent"].MatchString("да") {
+				t.Fatal(err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "booking_consent") {
+			t.Fatal(value, err)
+		}
+	}
+}
+
+func TestNearbyConfirmationMinutes(t *testing.T) {
+	const key = "nearby_confirmation_minutes"
+	for _, value := range []any{5, 6, 0, 1440, 1.5, nil} {
+		src := maps.Clone(activeSpecBundle.Sources)
+		setSpecTestValue(t, src, transitionSpecPath, value, "spec", "draft_only_search_policy", key)
+		b, err := compileSpecBundle(specBundle{Sources: src})
+		if value != 5 && value != 6 {
+			if err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("%v: %v", value, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := nearbySearch{times: []string{"19:00"}}
+		for _, offset := range []int{6, -6} {
+			n.consider(BookingSlot{StartAt: time.Date(2026, 12, 19, 19, offset, 0, 0, time.UTC)}, n.times, botState{})
+		}
+		options, confirm := n.closest(b.searchPolicy)
+		want := 2
+		if value == 6 {
+			want = 1
+		}
+		if confirm != (value == 6) || len(options) != want || options[0].StartAt.Format("15:04") != "18:54" {
+			t.Fatal(value, options, confirm)
+		}
+	}
+}
 
 func TestSearchPolicySpec(t *testing.T) {
 	for _, tc := range []struct{ key, replacement string }{

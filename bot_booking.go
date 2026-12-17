@@ -797,7 +797,15 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 	}
 	absentBranches := make(map[int64]bool)
+	consent := previous.Intent == "intent_booking_create" && previous.Step == "confirmation" &&
+		previous.Selected != nil && previous.OfferID != "" && previous.ConfirmedOfferID == "" &&
+		previous.Handoff == nil && !now.Before(previous.OfferAt) && now.Sub(previous.OfferAt) <= botOfferTTL() &&
+		botPattern("booking_consent").MatchString(strings.TrimSpace(message))
 	route := func(in botModelInput, instruction, component, stage string) (botDecision, error) {
+		if consent && (component == "router" || instruction == botBranchInstruction) {
+			addEvent(component, "ok", "booking_consent", time.Now()).Detail = routerSpecPath + " · bot_language.patterns.booking_consent"
+			return botDecision{Intent: previous.Intent, Confirm: true}, nil
+		}
 		if instruction == botServiceInstruction && stage == "service_parameters_checked" {
 			started := time.Now()
 			if p := state.ProfileSuggestion; p != nil && !p.Awaiting && p.BranchID == in.State.Branch.ID && len(p.Services) > 0 {
@@ -1843,7 +1851,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			d.BranchIDs = []int64{id}
 		}
 	}
-	if len(state.Alternatives)==0 && !d.NewBooking && (d.ResumeBooking||previous.Intent=="intent_booking_create") && !d.ClearAlternatives {
+	if !consent && len(state.Alternatives)==0 && !d.NewBooking && (d.ResumeBooking||previous.Intent=="intent_booking_create") && !d.ClearAlternatives {
 		fact:=snapshot.After["Preferences"]
 		if fact.Source=="booking" && fact.current(in.Now) {
 			var saved []BookingAlternative
@@ -1856,8 +1864,10 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 	}
 	explicitLevel:=d.MasterLevel
-	memoryDefaults(ctx, &d)
-	applyChoices(state,&d,message,explicitLevel)
+	if !consent {
+		memoryDefaults(ctx, &d)
+		applyChoices(state,&d,message,explicitLevel)
+	}
 	// A remembered unrestricted preference must not invalidate an active slot offer.
 	if d.AnyMaster && !explicitAny && previous.Step != "" && previous.RequestedMaster == "" && previous.MasterLevel == "" {
 		d.AnyMaster = false
@@ -2564,7 +2574,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	in.State = *state
 	in.Now, in.Services = routingNow(state.Branch), services
 	dispatch("Вызываю нормализацию услуги", "Сопоставить услугу из сообщения с каталогом")
-	recheckStaff := state.Selected != nil && state.OfferID != "" && state.hasStaffPreference() && branchChoice.Confirm
+	recheckStaff := state.Selected != nil && state.OfferID != "" && (state.hasStaffPreference() || consent) && branchChoice.Confirm
 	if recheckStaff {
 		d = botDecision{ServiceID: state.Selected.ServiceID}
 	} else {
@@ -2649,6 +2659,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	dispatch("Вызываю нормализацию параметров записи", "Сопоставить мастера и уточнить дату и время")
 	if recheckStaff && state.Selected != nil {
 		d = botDecision{MasterID: state.Selected.MasterID, Confirm: true}
+		if consent && state.Master.ID == 0 && !state.hasStaffPreference() {
+			// A slot may identify the master even when the search was unrestricted.
+			// Keep the scope unchanged. sameBotSlot checks the exact master below.
+			d.MasterID = 0
+		}
 	} else {
 		d, err = normalizeBooking(in, botTimingInstruction, "booking-extraction", "master_parameters_checked")
 	}
@@ -2858,12 +2873,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		for _, slot := range slots {
 			nearby.consider(slot, nearby.times, *state)
 		}
-		if options := nearby.closest(); len(options) > 0 {
+		if options, closeEnough := nearby.closest(activeSpecBundle.searchPolicy); len(options) > 0 {
 			resetOffer()
 			state.Options, state.OfferID, state.OfferAt = options, trace, now
-			ask("slot", "offer_slots")
-			turn.Reply = (botFlexibleInput{Context: ctx, Event: addEvent}).nearbyText(nearby.times, *state, options,
-				[]botFlexibleBranch{{Branch: state.Branch, Service: state.Service, Masters: masters}})
+			(botFlexibleInput{Context: ctx, Event: addEvent}).offerNearby(&turn, &draft, nearby.times, closeEnough,
+				[]botFlexibleBranch{{Branch: state.Branch, Service: state.Service, Masters: masters, Catalog: services}})
 			if draft.DiscussPrice {
 				turn.Reply = catalogPriceText(state.Service) + "\n" + turn.Reply
 			}
@@ -3841,10 +3855,10 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 	}
 	if len(slots) == 0 && len(nearby.slots) > 0 {
 		clearOffer()
-		state.Options = nearby.closest()
+		options, closeEnough := nearby.closest(activeSpecBundle.searchPolicy)
+		state.Options = options
 		state.OfferID, state.OfferAt = f.Trace, f.Now
-		ask("slot", "offer_slots")
-		turn.Reply = f.nearbyText(nearby.times, *state, state.Options, candidates)
+		f.offerNearby(turn, draft, nearby.times, closeEnough, candidates)
 		return
 	}
 	if action := f.Decide("flexible_after_search", map[string]bool{
@@ -3913,6 +3927,33 @@ func botOfferTTL() time.Duration {
 
 func botSlotOfferLimit() int {
 	return activeSpecBundle.maxOfferOptions
+}
+
+func (f botFlexibleInput) offerNearby(turn *botTurn, draft *botDraftInput, times []string, closeEnough bool, candidates []botFlexibleBranch) {
+	s := &turn.State
+	if closeEnough && len(s.Options) == 1 {
+		slot := s.Options[0]
+		c, m := slotStaff(slot, candidates)
+		if m.ID != 0 {
+			prefix := unavailableText(times, *s)
+			if prefix == "" {
+				prefix = botPrompt("unavailable_generic")
+			}
+			s.Branch, s.Service, s.Master = c.Branch, c.Service, m
+			s.Date, s.DateFrom, s.DateTo = slot.StartAt.Format(time.DateOnly), "", ""
+			s.BranchChoices, s.FlexibleBooking, s.Alternatives, s.Nearest = nil, nil, nil, false
+			s.Selected = &slot
+			s.Step, s.Pending, draft.Action = "confirmation", []string{"confirmation"}, "ask_confirmation"
+			draft.Master, _ = masterChoiceLabel(c, m, m.Name)
+			draft.Times = []string{slot.StartAt.Format("15:04")}
+			details := visitDetails(s.Branch, slot.StartAt, draft.Master, []BookingService{s.Service})
+			turn.Reply = prefix + "\n" + renderBotPrompt("booking_confirmation", "{details}", details)
+			f.Event("alternative-plan", "ok", draft.Action, time.Now()).Detail = transitionSpecPath + " · nearby_confirmation_minutes"
+			return
+		}
+	}
+	s.Step, s.Pending, draft.Action = "slot", []string{"slot"}, "offer_slots"
+	turn.Reply = f.nearbyText(times, *s, s.Options, candidates)
 }
 
 func (f botFlexibleInput) nearbyText(times []string, scope botState, slots []BookingSlot, candidates []botFlexibleBranch) string {

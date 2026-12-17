@@ -50,6 +50,8 @@ spec:
   draft_only_search_policy:
     # Только при отсутствии точного совпадения. Не меняем день, филиал, услугу и мастера.
     suggest_nearby_times: true
+    # При отклонении до этого числа минут включительно предложить одно окно для подтверждения.
+    nearby_confirmation_minutes: 10
     strategy: balanced
     max_alternatives: 5
     max_date_ranges: 10

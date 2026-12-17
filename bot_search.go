@@ -287,13 +287,16 @@ func (n *nearbySearch) consider(slot BookingSlot, clocks []string, s botState) {
 	}
 }
 
-func (n nearbySearch) closest() []BookingSlot {
+func (n nearbySearch) closest(policy bookingSearchPolicy) ([]BookingSlot, bool) {
 	slices.SortStableFunc(n.slots, func(a, b nearbySlot) int {
 		if a.gap != b.gap {
 			return a.gap - b.gap
 		}
 		return a.slot.StartAt.Compare(b.slot.StartAt)
 	})
+	if len(n.slots) > 0 && n.slots[0].gap <= policy.NearbyConfirmationMinutes {
+		return []BookingSlot{n.slots[0].slot}, true
+	}
 	var result []BookingSlot
 	for _, entry := range n.slots {
 		if slices.ContainsFunc(result, func(s BookingSlot) bool {
@@ -306,7 +309,7 @@ func (n nearbySearch) closest() []BookingSlot {
 			break
 		}
 	}
-	return result
+	return result, false
 }
 
 type alternativeMatch struct {

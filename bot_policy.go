@@ -11,6 +11,7 @@ import (
 
 type bookingSearchPolicy struct {
 	SuggestNearby bool `yaml:"suggest_nearby_times"`
+	NearbyConfirmationMinutes int `yaml:"nearby_confirmation_minutes"`
 	MaxAlternatives int    `yaml:"max_alternatives"`
 	MaxDateRanges   int    `yaml:"max_date_ranges"`
 	MaxSearchDays   int    `yaml:"max_search_days"`
@@ -25,6 +26,7 @@ func (p bookingSearchPolicy) checkLimits() error {
 		key            string
 		value, ceiling int
 	}{
+		{"nearby_confirmation_minutes", p.NearbyConfirmationMinutes, 24*60 - 1},
 		{"max_alternatives", p.MaxAlternatives, 16},
 		{"max_date_ranges", p.MaxDateRanges, 31},
 		{"max_search_days", p.MaxSearchDays, 31},
