@@ -19,6 +19,8 @@ type BookingPreference struct {
 }
 
 type preferencePolicy struct {
+	SelectDay                                   string   `yaml:"select_day"`
+	selectDay                                   *regexp.Regexp
 	Weight                                      int      `yaml:"weight"`
 	Afternoon                                   string   `yaml:"afternoon"`
 	AfternoonPattern                            string   `yaml:"afternoon_pattern"`
@@ -49,14 +51,55 @@ func (p *preferencePolicy) compile() error {
 	}{
 		{"afternoon_pattern", p.AfternoonPattern, &p.afternoon}, {"browse", p.Browse, &p.browse}, {"pair", p.Pair, &p.pair}, {"soft", p.Soft, &p.soft},
 		{"level_mention", p.LevelMention, &p.levelMention},
+		{"select_day", p.SelectDay, &p.selectDay},
 	} {
 		re, err := regexp.Compile(rule.expr)
-		if err != nil || re.MatchString("") {
+		if err != nil || re.MatchString("") || rule.key == "select_day" && re.NumSubexp() != 1 {
 			return invalid(rule.key)
 		}
 		*rule.out = re
 	}
 	return nil
+}
+
+// A date-only acceptance refers to the displayed options, never to a new
+// search result. Leave the original constraints in place for the fresh read.
+func (p preferencePolicy) selectOfferedDay(s botState, d *botDecision, message string, now time.Time) {
+	if s.Step != "slot" || s.OfferID == "" || now.Before(s.OfferAt) || now.Sub(s.OfferAt) > botOfferTTL() ||
+		d.NewBooking || d.ChangeService || d.Alternative || d.Nearest || d.DateNeedsClarification ||
+		d.ClearAlternatives || d.ClearTime || d.Time != "" || d.DateFrom != "" || d.DateTo != "" || d.browse {
+		return
+	}
+	match := p.selectDay.FindStringSubmatch(strings.TrimSpace(message))
+	if match == nil {
+		return
+	}
+	day, _ := strconv.Atoi(match[1])
+	date := d.Date
+	for _, a := range d.Alternatives {
+		for _, r := range a.DateRanges {
+			if r.From != r.To || date != "" && date != r.From {
+				return
+			}
+			date = r.From
+		}
+	}
+	var selected *BookingSlot
+	for i, slot := range s.Options {
+		if slot.StartAt.Day() != day || slot.StartAt.Format(time.DateOnly) != date {
+			continue
+		}
+		if selected != nil {
+			return
+		}
+		selected = &s.Options[i]
+	}
+	if selected == nil {
+		return
+	}
+	d.Date, d.Time = date, selected.StartAt.Format("15:04")
+	d.Alternatives, d.Confirm = nil, false
+	d.RequestedService = s.RequestedService
 }
 
 func hasChoices(alts []BookingAlternative, field string) bool {

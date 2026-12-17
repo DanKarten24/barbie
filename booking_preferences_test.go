@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -118,7 +119,70 @@ func TestChoiceFilters(t *testing.T) {
 	}
 }
 
+func TestSelectOfferedDay(t *testing.T) {
+	b := &choiceFixture{}
+	now := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
+	run := func(s botState, d botDecision, text string) botTurn {
+		m := alternativeFixtureModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}, d}
+		return botRun(context.Background(), b, m, s, text, botID(), now, false)
+	}
+	a := BookingAlternative{
+		DateRanges: []BookingDateRange{{"2026-12-20", "2026-12-20"}, {"2026-12-21", "2026-12-21"}},
+		TimeWindows: []BookingTimeWindow{{From: "12:00"}},
+		Preferences: []BookingPreference{{Field: "level", Preferred: []string{"standard"}}},
+	}
+	offer := run(botState{}, botDecision{RequestedService: "Укладка", BranchIDs: []int64{2}, Alternatives: []BookingAlternative{a}}, "Укладка 20 или 21 после обеда")
+	s := offer.State
+	if len(s.Options) < 2 {
+		t.Fatal(offer.Reply)
+	}
+	s.Options = slices.DeleteFunc(slices.Clone(s.Options), func(slot BookingSlot) bool { return slot.StartAt.Day() == 20 })
+	first := offer.State.Options[0]
+	if first.StartAt.Day() != 20 || len(s.Options) == 0 {
+		t.Fatal(offer.Reply)
+	}
+	s.Options = append(s.Options, first)
+	a.DateRanges, a.BranchIDs = a.DateRanges[:1], []int64{2}
+	d := botDecision{ResumeBooking: true, Alternatives: []BookingAlternative{a}}
+	b.queries = nil
+	pick := run(s, d, "давайте на 20")
+	if len(b.queries) != 1 || pick.State.Step != "confirmation" || pick.State.Selected == nil ||
+		!sameBotSlot(*pick.State.Selected, first) || pick.State.ConfirmedOfferID != "" || strings.Contains(pick.Reply, botPrompt("choice_partial")) {
+		t.Fatalf("%s %s %+v", pick.State.Step, pick.Reply, b.queries)
+	}
+	b.fail = true
+	failed := run(s, d, "давайте на 20")
+	if failed.State.Selected != nil || !slices.ContainsFunc(failed.Events, func(e botEvent) bool { return e.Result == "error" }) {
+		t.Fatal("failed recheck must be logged")
+	}
+	p := activeSpecBundle.dialogPolicy.Choices
+	for _, text := range []string{"а на 20?", "давайте на 20 позже", "давайте на 21"} {
+		copy := d
+		p.selectOfferedDay(s, &copy, text, now)
+		if copy.Time != "" {
+			t.Fatal(text)
+		}
+	}
+	s.Options = append(s.Options, first)
+	p.selectOfferedDay(s, &d, "давайте на 20", now)
+	if d.Time != "" {
+		t.Fatal("ambiguous day")
+	}
+}
+
 func TestChoicePolicy(t *testing.T) {
+	for _, pattern := range []string{"^pick ([0-9]+)$", "missing_group"} {
+		src := maps.Clone(activeSpecBundle.Sources)
+		setSpecTestValue(t, src, routerSpecPath, pattern, "bot_dialog_policy", "choices", "select_day")
+		b, err := compileSpecBundle(specBundle{Sources: src})
+		if pattern == "missing_group" {
+			if err == nil || !strings.Contains(err.Error(), "choices.select_day") {
+				t.Fatal(err)
+			}
+		} else if err != nil || !b.dialogPolicy.Choices.selectDay.MatchString("pick 20") {
+			t.Fatal(err)
+		}
+	}
 	for _, value := range []string{"13:30", "25:30"} {
 		src := maps.Clone(activeSpecBundle.Sources)
 		setSpecTestValue(t, src, routerSpecPath, value, "bot_dialog_policy", "choices", "afternoon")

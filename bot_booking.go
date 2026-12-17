@@ -1972,6 +1972,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	} else if d.ChangeService || d.RequestedService!="" {
 		state.Participants=nil
 	}
+	activeSpecBundle.dialogPolicy.Choices.selectOfferedDay(previous, &d, message, now)
 	state.proposalChoice(&d)
 	// Date and branch can disambiguate a reply to an existing offer.
 	// Keep the full constraints for revalidation, narrow only the offered set.
