@@ -14,6 +14,22 @@ function panel(globals = {}) {
   return code => vm.runInContext(code, context);
 }
 
+test("queue only acknowledges the exact visible incoming message in a visible tab", () => {
+  const run = panel();
+  run(`
+    const pane = {getBoundingClientRect: () => ({top:100, bottom:400, height:300})};
+    let top = 250;
+    const list = {querySelector: selector => selector === 'article[data-local="9007199254740997"]:not(.outgoing)'
+      ? {getBoundingClientRect: () => ({top, bottom:top+45})} : null};
+    const visibleHead = () => visibleIncoming("9007199254740997", pane, list);
+  `);
+  assert.equal(run("visibleHead()"), true);
+  assert.equal(run('visibleIncoming("9007199254740998", pane, list)'), false);
+  assert.equal(run("top = 401; visibleHead()"), false);
+  assert.equal(run("top = 50; visibleHead()"), false);
+  assert.equal(run("top = 250; document.hidden = true; visibleHead()"), false);
+});
+
 test("history overlap and webhook copies share identity, equal text does not", () => {
   const run = panel();
   run(`

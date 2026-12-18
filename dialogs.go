@@ -24,6 +24,8 @@ type dialogKey struct {
 }
 
 type dialogSummary struct {
+	HeadID int64
+	Unread, Waiting bool
 	ManualPhone bool
 	Original string
 	Phone    string
@@ -99,6 +101,53 @@ func addChatPhone(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, a
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprint(w, "+", stored)
+	}
+}
+
+type chatQueue struct {
+	Filter string
+	Total, Unread, Waiting int
+}
+
+func updateChatQueue(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, account) {
+	return func(w http.ResponseWriter, r *http.Request, current tenant, user account) {
+		w.Header().Set("Cache-Control", "no-store")
+		if user.Role != "operator" && user.Role != "admin" {
+			panelError(w, "Нет доступа к чату", http.StatusForbidden)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 512)
+		if err := r.ParseForm(); err != nil {
+			panelError(w, "Не удалось прочитать действие с чатом", http.StatusBadRequest, err)
+			return
+		}
+		id, err := strconv.ParseInt(r.PostForm.Get("message"), 10, 64)
+		action := r.PostForm.Get("action")
+		if err != nil || id <= 0 || (action != "read" && action != "resolve") {
+			panelError(w, "Некорректное действие с чатом", http.StatusBadRequest)
+			return
+		}
+		// A delayed click can only acknowledge the exact incoming message on screen.
+		var saved int64
+		err = db.QueryRowContext(r.Context(), `UPDATE dialog_profiles p
+			SET read_message_id=$5, resolved_message_id=CASE WHEN $6 THEN $5 ELSE resolved_message_id END
+			WHERE p.tenant_id=$1 AND p.provider=$2 AND p.account_id=$3 AND p.conversation_id=$4
+			AND $5=(SELECT CASE WHEN NOT outgoing THEN id END FROM messages
+				WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4
+				ORDER BY sent_at DESC, id DESC LIMIT 1)
+			RETURNING read_message_id`, current.ID, r.PathValue("provider"), r.PathValue("account"),
+			r.PathValue("conversation"), id, action == "resolve").Scan(&saved)
+		if errors.Is(err, sql.ErrNoRows) {
+			// A normal race with a newer message needs a refresh, not an error log.
+			w.Header().Set("X-Chat-Changed", "1")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if err != nil {
+			panelError(w, "Не удалось обновить очередь чатов", http.StatusServiceUnavailable, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
@@ -468,7 +517,14 @@ func populateDialogList(w http.ResponseWriter, r *http.Request, db *sql.DB, curr
 		panelError(w, "Некорректный поисковый запрос", http.StatusBadRequest)
 		return false
 	}
-	dialogs, selected, cursor, more, err := searchDialogs(r.Context(), db, current.ID, key, through, limit, strings.TrimSpace(query))
+	page.Queue.Filter = r.URL.Query().Get("queue")
+	switch page.Queue.Filter {
+	case "", "unread", "waiting":
+	default:
+		panelError(w, "Неизвестный фильтр чатов", http.StatusBadRequest)
+		return false
+	}
+	dialogs, selected, cursor, more, err := queuedDialogs(r.Context(), db, current.ID, key, through, limit, strings.TrimSpace(query), &page.Queue)
 	if err != nil {
 		panelError(w, "Чаты недоступны", http.StatusServiceUnavailable, err)
 		return false
@@ -482,6 +538,10 @@ func loadDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialo
 }
 
 func searchDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialogKey, through int64, limit int, query string) ([]dialogSummary, *dialogSummary, int64, bool, error) {
+	return queuedDialogs(ctx, db, tenantID, selected, through, limit, query, &chatQueue{})
+}
+
+func queuedDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialogKey, through int64, limit int, query string, queue *chatQueue) ([]dialogSummary, *dialogSummary, int64, bool, error) {
 	digits := strings.NewReplacer("+", "", " ", "", "(", "", ")", "", "-", "").Replace(query)
 	if strings.Trim(digits, "0123456789") != "" {
 		digits = ""
@@ -495,34 +555,47 @@ func searchDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 			FROM messages WHERE tenant_id = $1
 			ORDER BY provider, account_id, conversation_id, sent_at DESC, id DESC
 		), latest AS (
-			SELECT h.*, COALESCE(n.name, '') AS client_name FROM heads h
-			LEFT JOIN dialog_profiles p ON p.tenant_id=$1 AND p.provider=h.provider AND p.account_id=h.account_id AND p.conversation_id=h.conversation_id
-			LEFT JOIN chat_client_names n ON p.provider='umnico' AND n.tenant_id=p.tenant_id AND n.account_id=p.account_id
-				AND n.customer_id=p.umnico_customer_id AND n.phone=p.umnico_phone AND n.phone=p.phone
-			WHERE strpos(lower(n.name),lower($8))>0 OR $8::text='' OR strpos(lower(p.display_name),lower($8))>0
+			SELECT h.*, COALESCE(n.name, '') AS client_name,
+				NOT h.outgoing AND h.sent_at >= t.queue_started_at AND p.read_message_id IS DISTINCT FROM h.id AS unread,
+				NOT h.outgoing AND h.sent_at >= t.queue_started_at AND p.resolved_message_id IS DISTINCT FROM h.id AS waiting,
+				(strpos(lower(n.name),lower($8))>0 OR $8::text='' OR strpos(lower(p.display_name),lower($8))>0
 				OR ($9::text<>'' AND strpos(COALESCE(NULLIF(p.phone,''),p.manual_phone),$9)>0)
 				OR EXISTS (SELECT 1 FROM messages m WHERE m.tenant_id=$1 AND m.provider=h.provider
 					AND m.account_id=h.account_id AND m.conversation_id=h.conversation_id
-					AND (strpos(lower(m.body),lower($8))>0 OR (NOT m.outgoing AND strpos(lower(m.sender),lower($8))>0)))
+					AND (strpos(lower(m.body),lower($8))>0 OR (NOT m.outgoing AND strpos(lower(m.sender),lower($8))>0)))) IS TRUE AS found
+			FROM heads h JOIN tenants t ON t.id=$1
+			LEFT JOIN dialog_profiles p ON p.tenant_id=$1 AND p.provider=h.provider AND p.account_id=h.account_id AND p.conversation_id=h.conversation_id
+			LEFT JOIN chat_client_names n ON p.provider='umnico' AND n.tenant_id=p.tenant_id AND n.account_id=p.account_id
+				AND n.customer_id=p.umnico_customer_id AND n.phone=p.umnico_phone AND n.phone=p.phone
+		), filtered AS (
+			SELECT latest.*, found AND ($10='' OR ($10='unread' AND unread) OR ($10='waiting' AND waiting)) AS matches
+			FROM latest
 		), ranked AS (
-			SELECT latest.*, row_number() OVER (ORDER BY sent_at DESC, id DESC) AS position FROM latest
+			SELECT filtered.*, row_number() OVER (ORDER BY matches DESC, sent_at DESC, id DESC) AS position,
+				count(*) FILTER (WHERE found) OVER () AS total,
+				count(*) FILTER (WHERE found AND unread) OVER () AS unread_count,
+				count(*) FILTER (WHERE found AND waiting) OVER () AS waiting_count
+			FROM filtered
 		), page AS (
-			SELECT greatest(count(*) + $3::bigint, (
+			SELECT greatest($7::bigint, count(*) + $3::bigint, (
 				SELECT position + $7::bigint - 1 FROM ranked
-				WHERE provider=$4 AND account_id=$5 AND conversation_id=$6
-			)) AS size FROM latest
-			WHERE (sent_at, id) >= (SELECT sent_at, id FROM messages WHERE tenant_id = $1 AND id = $2)
+				WHERE matches AND provider=$4 AND account_id=$5 AND conversation_id=$6
+			)) AS size FROM ranked
+			WHERE matches AND (sent_at, id) >= (SELECT sent_at, id FROM messages WHERE tenant_id = $1 AND id = $2)
 		)
 		SELECT d.provider, d.account_id, d.conversation_id, COALESCE((SELECT sender FROM messages m WHERE m.tenant_id = $1 AND m.provider=d.provider AND m.account_id=d.account_id AND m.conversation_id=d.conversation_id AND NOT m.outgoing ORDER BY sent_at DESC,id DESC LIMIT 1), ''), CASE WHEN d.outgoing THEN 'Ответ · ' || d.body ELSE d.body END, d.has_attachments,
 			d.sent_at, COALESCE(p.display_name, ''), COALESCE(p.avatar_url, ''), COALESCE(p.source_type, ''), d.id, d.position, page.size, d.client_name,
-			COALESCE(NULLIF(p.phone,''),p.manual_phone,''), COALESCE(p.phone='' AND p.manual_phone<>'',false), t.dialog_bot_enabled,t.dialog_hints,p.hints_override
+			COALESCE(NULLIF(p.phone,''),p.manual_phone,''), COALESCE(p.phone='' AND p.manual_phone<>'',false), t.dialog_bot_enabled,t.dialog_hints,p.hints_override,
+			d.unread, d.waiting, d.matches, d.total, d.unread_count, d.waiting_count
 		FROM ranked d JOIN tenants t ON t.id=$1
 		LEFT JOIN dialog_profiles p ON p.tenant_id = $1 AND p.provider = d.provider
 			AND p.account_id = d.account_id AND p.conversation_id = d.conversation_id
 		CROSS JOIN page
-		WHERE d.position <= page.size + 1
+		-- Always return counts and the open chat even when the filter becomes empty.
+		WHERE (d.matches AND d.position <= page.size + 1) OR d.position=1
+			OR (d.provider=$4 AND d.account_id=$5 AND d.conversation_id=$6)
 		ORDER BY d.position
-	`, tenantID, through, limit, selected.Provider, selected.AccountID, selected.ConversationID, dialogPageSize, query, digits)
+	`, tenantID, through, limit, selected.Provider, selected.AccountID, selected.ConversationID, dialogPageSize, query, digits, queue.Filter)
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
@@ -538,8 +611,10 @@ func searchDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 		var when time.Time
 		var sender, source, clientName string
 		var id, position, pageSize int64
+		var matches bool
 		if err := rows.Scan(&dialog.Provider, &dialog.AccountID, &dialog.ConversationID, &sender, &dialog.Text,
-			&dialog.HasAttachments, &when, &dialog.Name, &dialog.Avatar, &source, &id, &position, &pageSize, &clientName, &dialog.Phone, &dialog.ManualPhone, &dialog.Mode.Enabled, &dialog.Mode.DefaultHints, &dialog.Mode.Override); err != nil {
+			&dialog.HasAttachments, &when, &dialog.Name, &dialog.Avatar, &source, &id, &position, &pageSize, &clientName, &dialog.Phone, &dialog.ManualPhone, &dialog.Mode.Enabled, &dialog.Mode.DefaultHints, &dialog.Mode.Override,
+			&dialog.Unread, &dialog.Waiting, &matches, &queue.Total, &queue.Unread, &queue.Waiting); err != nil {
 			return nil, nil, 0, false, err
 		}
 		if dialog.Name == "" {
@@ -564,9 +639,13 @@ func searchDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 		dialog.Avatar = safeAvatarURL(dialog.Avatar)
 		dialog.Timestamp = when.UTC().Format(time.RFC3339)
 		dialog.Date, dialog.TimeHint = chatListTime(when, now)
+		dialog.HeadID = id
 		dialog.Selected = dialog.dialogKey == selected
 		if dialog.Selected {
 			active = &dialog
+		}
+		if !matches {
+			continue
 		}
 		if position <= pageSize {
 			dialogs = append(dialogs, dialog)

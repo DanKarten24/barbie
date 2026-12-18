@@ -209,6 +209,7 @@ function drawHistory() {
     const bubble = document.createElement("article");
     bubble.className = "chat-bubble" + (row.Outgoing ? " outgoing" : "");
     bubble.dataset.id = id;
+    if (row.Local) bubble.dataset.local = row.Local;
     bubble.setAttribute("aria-label", row.Outgoing ? "Исходящее" : "Входящее");
     if (anchor?.dataset.id === id) replacement = bubble;
     if (row.Sender) {
@@ -251,6 +252,7 @@ function drawHistory() {
   older.textContent = failed ? "История загружена частично. Повторить" : "Показать предыдущие сообщения";
   if (replacement && !atBottom) historyPane.scrollTop += replacement.getBoundingClientRect().top - top;
   else historyPane.scrollTop = historyPane.scrollHeight;
+  syncQueueAction();
 }
 
 async function advanceHistoryRound(pending, unavailable) {
@@ -425,6 +427,95 @@ searchBox?.addEventListener("input", () => {
 
 const dialogList = document.querySelector(".dialog-list");
 let dialogListMarkup = dialogList?.innerHTML;
+const queueTabs = document.querySelectorAll(".queue-tabs button");
+const resolveChat = document.querySelector("#resolve-chat");
+const queueError = document.querySelector(".queue-error");
+let queueFilter = dialogList?.dataset.filter || "";
+let reading = "", resolving = "";
+
+function requestListUpdate() {
+  searchPending = true;
+  void refreshDialogs();
+}
+
+for (const tab of queueTabs) tab.addEventListener("click", () => {
+  queueFilter = tab.dataset.queue;
+  requestListUpdate();
+});
+
+function applyQueue(next) {
+  const data = next.dataset;
+  Object.assign(dialogList.dataset, data);
+  for (const tab of queueTabs) {
+    tab.setAttribute("aria-pressed", String(tab.dataset.queue === data.filter));
+    tab.querySelector("b").textContent = data[tab.dataset.queue || "total"];
+  }
+  if (queueTabs.length) {
+    const url = new URL(location.href);
+    if (data.filter) url.searchParams.set("queue", data.filter);
+    else url.searchParams.delete("queue");
+    if (url.href !== location.href) history.replaceState(history.state, "", url);
+    const back = document.querySelector(".chat-back");
+    if (back) back.href = data.filter ? "/?queue=" + data.filter : "/";
+  }
+  if (resolveChat) resolveChat.parentElement.hidden = data.pending !== "true";
+}
+
+function visibleIncoming(id, pane, list) {
+  if (!id || document.hidden) return false;
+  const bubble = list.querySelector('article[data-local="' + id + '"]:not(.outgoing)');
+  if (!bubble) return false;
+  const box = bubble.getBoundingClientRect();
+  const view = pane.getBoundingClientRect();
+  return box.bottom > view.top && box.top < view.bottom && view.height > 0;
+}
+
+function syncQueueAction() {
+  if (!resolveChat) return;
+  const data = dialogList.dataset;
+  const seen = visibleIncoming(data.head, historyPane, historyList);
+  resolveChat.disabled = !!resolving || !seen;
+  if (seen && data.new === "true" && reading !== data.head && !resolving) {
+    reading = data.head;
+    void acknowledgeChat("read", data.head);
+  }
+}
+
+async function acknowledgeChat(action, message) {
+  try {
+    const response = await fetch(location.pathname + "/queue", {
+      method:"POST", body:new URLSearchParams({action, message}), keepalive:true
+    });
+    if (response.status !== 204 || response.redirected) throw new Error();
+    const changed = response.headers.get("X-Chat-Changed");
+    queueError.textContent = changed && action === "resolve" ? "Чат обновился. Проверьте последнее сообщение." : "";
+    if (dialogList.dataset.head === message && !changed) {
+      dialogList.dataset.new = "false";
+      if (action === "resolve") resolveChat.parentElement.hidden = true;
+    }
+    requestListUpdate();
+  } catch {
+    queueError.textContent = action === "resolve" ? "Не удалось закрыть вопрос. Попробуйте ещё раз." : "Не удалось отметить чат прочитанным.";
+    if (action === "read") reading = "";
+  } finally {
+    if (action === "resolve") {
+      resolving = "";
+      syncQueueAction();
+    }
+  }
+}
+if (resolveChat) {
+  resolveChat.addEventListener("click", () => {
+    resolving = dialogList.dataset.head;
+    resolveChat.disabled = true;
+    void acknowledgeChat("resolve", resolving);
+  });
+  historyPane.addEventListener("scroll", syncQueueAction, {passive:true});
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) requestListUpdate();
+  });
+  syncQueueAction();
+}
 
 function selectedDialogOffset(list) {
   const selected = list.querySelector('.dialog-link[aria-current="page"]');
@@ -475,12 +566,14 @@ dialogList?.addEventListener("click", event => {
 async function refreshDialogs(button) {
   if (document.hidden || (!button && busy && !searchPending) || refreshing) return;
   const query = searchBox?.value.trim() || "";
-  const changedQuery = displayedSearch !== query;
+  const filter = queueFilter;
+  const changedQuery = displayedSearch !== query || filter !== dialogList.dataset.filter;
   searchPending = false;
   if (button) button.disabled = true;
   refreshing = true;
   try {
     const params = new URLSearchParams({list: ""});
+    if (filter) params.set("queue", filter);
     if (!changedQuery && dialogList.dataset.through !== "0") params.set("through", dialogList.dataset.through);
     if (button && !changedQuery) params.set("older", "");
     const headers = query ? {"X-Dialog-Search": encodeURIComponent(query)} : {};
@@ -493,12 +586,12 @@ async function refreshDialogs(button) {
     }
     const template = document.createElement("template");
     template.innerHTML = await response.text();
-    if (query !== (searchBox?.value.trim() || "")) return;
+    if (query !== (searchBox?.value.trim() || "") || filter !== queueFilter) return;
     if (searchStatus) searchStatus.textContent = "";
     displayedSearch = query;
     const list = dialogList;
     const next = template.content.querySelector(".dialog-list");
-    if (next) list.dataset.through = next.dataset.through;
+    if (next) applyQueue(next);
     if (next && (changedQuery || dialogListMarkup !== next.innerHTML)) {
       dialogListMarkup = next.innerHTML;
       const scroll = list.scrollTop;
@@ -524,6 +617,7 @@ async function refreshDialogs(button) {
         if (!recent.Next) break;
       }
     }
+    syncQueueAction();
   } catch {
     if (searchStatus) searchStatus.textContent = "Не удалось обновить чаты. Повторяем…";
   }

@@ -197,6 +197,11 @@
     <section class="dialog-workspace operator-layout{{if .SelectedDialog}} has-selection{{end}}">
       <div class="inbox">
         <div class="inbox-tools"><h1>Чаты</h1>
+          <div class="queue-tabs" role="group" aria-label="Фильтр чатов">
+            <button type="button" data-queue="" aria-pressed="{{eq .Queue.Filter ""}}">Все <b>{{.Queue.Total}}</b></button>
+            <button type="button" data-queue="unread" aria-pressed="{{eq .Queue.Filter "unread"}}">Непрочитанные <b>{{.Queue.Unread}}</b></button>
+            <button type="button" data-queue="waiting" aria-pressed="{{eq .Queue.Filter "waiting"}}">Ждут ответа <b>{{.Queue.Waiting}}</b></button>
+          </div>
           <input type="search" id="dialog-search" aria-label="Поиск по имени, телефону или сообщению" placeholder="Имя, телефон или сообщение" maxlength="160" autocomplete="off">
           <small id="search-status" role="status"></small>
         </div>
@@ -205,8 +210,9 @@
       {{with .SelectedDialog}}
       <span class="copy-notice" role="status" aria-live="polite"></span>
       <section class="chat" aria-label="Переписка">
+        <div>
         <header class="chat-header">
-          <a class="chat-back" href="/" aria-label="К списку чатов">←</a>
+          <a class="chat-back" href="/{{if $.Queue.Filter}}?queue={{$.Queue.Filter}}{{end}}" aria-label="К списку чатов">←</a>
           {{template "avatar" .}}
           <div class="chat-contact"><h2 data-original="{{.Original}}">{{.Name}}</h2><small>{{if .Source.File}}<img class="channel-icon" src="/assets/icons/{{.Source.File}}.svg" alt="">{{end}}{{if .Source.Label}}{{.Source.Label}}{{else}}Umnico{{end}}<span id="header-phone">{{if .Phone}} · {{template "chat-phone" .Phone}}{{end}}</span></small></div>
           <form class="chat-mode" method="post" action="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}/mode">
@@ -228,6 +234,12 @@
             <div class="visit-body" aria-live="polite"></div>
           </dialog>
         </header>
+        <div class="queue-action" {{if not .Waiting}}hidden{{end}}>
+          <span>Ждёт ответа</span>
+          <button type="button" id="resolve-chat" disabled>Ответ не нужен</button>
+        </div>
+        <div class="queue-error" role="status"></div>
+        </div>
         <div class="chat-messages">
           <button type="button" class="older" hidden>Показать предыдущие сообщения</button>
           <div class="chat-history"{{if $.DialogReplay}} data-replay{{end}}>
@@ -372,9 +384,11 @@
 {{end}}
 
 {{define "dialog-list"}}
-<section class="dialog-list" data-through="{{.DialogThrough}}" aria-label="Список чатов">
+<section class="dialog-list" data-through="{{.DialogThrough}}" aria-label="Список чатов"
+  data-filter="{{.Queue.Filter}}" data-total="{{.Queue.Total}}" data-unread="{{.Queue.Unread}}" data-waiting="{{.Queue.Waiting}}"
+  {{with .SelectedDialog}}data-head="{{.HeadID}}" data-new="{{.Unread}}" data-pending="{{.Waiting}}"{{end}}>
   {{if .Sandbox}}<h1>Чаты</h1>{{end}}
-  {{if .Admin}}
+  {{if and .Admin (not .Queue.Filter)}}
   <a class="sandbox-entry" href="/sandbox"{{if .Sandbox}} aria-current="page"{{end}}>
     <span class="dialog-avatar" aria-hidden="true">🧪</span>
     <span class="dialog-preview">
@@ -383,7 +397,7 @@
   </a>
   {{end}}
   {{range .Dialogs}}
-  <a class="dialog-link" href="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}"{{if .Selected}} aria-current="page"{{end}}>
+  <a class="dialog-link" href="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}{{if $.Queue.Filter}}?queue={{$.Queue.Filter}}{{end}}"{{if .Selected}} aria-current="page"{{end}}>
     {{template "avatar" .}}
     <span class="dialog-preview">
       <strong class="dialog-name">{{.Name}}</strong>
@@ -392,14 +406,15 @@
         <span class="dialog-preview-text">{{if .Text}}{{.Text}}{{else if .HasAttachments}}Вложение{{end}}</span>
       </span>
     </span>
-    <span class="dialog-meta"><time class="dialog-date" datetime="{{.Timestamp}}" title="{{.TimeHint}}">{{.Date}}</time>
+    <span class="dialog-meta"><span class="queue-time">{{if .Unread}}<span class="queue-dot" role="img" aria-label="Не прочитано" title="Не прочитано"></span>{{end}}<time class="dialog-date" datetime="{{.Timestamp}}" title="{{.TimeHint}}">{{.Date}}</time></span>
+      {{if .Waiting}}<small class="queue-wait">Ждёт ответа</small>{{end}}
       {{if .Mode.Override.Valid}}
         {{if .Mode.Hints}}<small class="mode-hints">Полуавто</small>{{else}}<small>Оператор</small>{{end}}
       {{end}}
     </span>
   </a>
   {{else}}
-  <p class="dialog-empty">Чаты не найдены</p>
+  <p class="dialog-empty">{{if eq .Queue.Filter "unread"}}Нет непрочитанных чатов{{else if eq .Queue.Filter "waiting"}}Нет чатов в ожидании ответа{{else}}Чаты не найдены{{end}}</p>
   {{end}}
   {{if .MoreDialogs}}<button type="button" class="older load-older-dialogs">Загрузить старее</button>{{end}}
 </section>

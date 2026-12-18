@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDialogModePanel(t *testing.T) {
@@ -133,6 +135,90 @@ func testDialogControls(t *testing.T, db *sql.DB, id int64, key dialogKey) {
 		t.Fatal(err)
 	}
 	testAddChatPhone(t, db, id, other, key)
+	testChatQueue(t, db, id, other)
+}
+
+func testChatQueue(t *testing.T, db *sql.DB, other, org int64) {
+	t.Helper()
+	ctx := t.Context()
+	key := dialogKey{"umnico", "71", "72"}
+	start := time.Now().Add(time.Second)
+	add := func(n int, outgoing bool) {
+		t.Helper()
+		if err := saveIncomingMessage(ctx, db, org, key.Provider, incomingMessage{
+			AccountID: key.AccountID, ConversationID: key.ConversationID, ChannelID: "73",
+			MessageID: fmt.Sprint(n), SentAt: start.Add(time.Duration(n)*time.Second),
+			Text: "question", Outgoing: outgoing,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(filter string, unread, waiting, size int) int64 {
+		t.Helper()
+		q := chatQueue{Filter: filter}
+		rows, selected, _, more, err := queuedDialogs(ctx, db, org, key, 0, dialogPageSize, "question", &q)
+		if err != nil || selected == nil || more || len(rows) != size || q.Total != 1 || q.Unread != unread || q.Waiting != waiting {
+			t.Fatalf("queue %+v rows=%d selected=%v error=%v", q, len(rows), selected != nil, err)
+		}
+		return selected.HeadID
+	}
+	post := func(tenantID int64, role, action string, id int64, status int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/dialogs/umnico/71/72/queue", strings.NewReader(fmt.Sprintf("action=%s&message=%d", action, id)))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Pattern = "POST /dialogs/{provider}/{account}/{conversation}/queue"
+		r.SetPathValue("provider", key.Provider)
+		r.SetPathValue("account", key.AccountID)
+		r.SetPathValue("conversation", key.ConversationID)
+		w := httptest.NewRecorder()
+		watchTenant(db, tenantID, w, r, func(out http.ResponseWriter) {
+			updateChatQueue(db)(out, r, tenant{ID: tenantID}, account{Role: role})
+		})
+		if w.Code != status {
+			t.Fatalf("queue status %d, want %d", w.Code, status)
+		}
+	}
+	add(-3600, false)
+	check("waiting", 0, 0, 0)
+	add(1, false)
+	first := check("unread", 1, 1, 1)
+	for _, role := range []string{"admin", "operator"} {
+		req := httptest.NewRequest("GET", "/?list&queue=unread", nil)
+		w := httptest.NewRecorder()
+		showDialogs(db, credentialStore{})(w, req, tenant{ID: org}, account{Role: role})
+		html := w.Body.String()
+		if w.Code != 200 || !strings.Contains(html, `data-unread="1"`) || !strings.Contains(html, `class="queue-dot"`) ||
+			!strings.Contains(html, `/dialogs/umnico/71/72?queue=unread`) || strings.Contains(html, "sandbox-entry") {
+			t.Fatalf("shared unread list for %s: %s", role, html)
+		}
+	}
+	post(other, "admin", "resolve", first, 204)
+	post(org, "operator", "unknown", first, 400)
+	var logged bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM app_alerts WHERE tenant_id=$1 AND detail LIKE '%Некорректное действие с чатом%' AND NOT important)", org).Scan(&logged); err != nil || !logged {
+		t.Fatal("queue error missing from logs", err)
+	}
+	check("waiting", 1, 1, 1)
+	post(org, "operator", "read", first, 204)
+	check("unread", 0, 1, 0)
+	check("waiting", 0, 1, 1)
+	post(org, "admin", "resolve", first, 204)
+	add(1, false)
+	check("waiting", 0, 0, 0)
+	add(3, false)
+	add(2, true)
+	post(org, "operator", "resolve", first, 204)
+	check("waiting", 1, 1, 1)
+	add(4, true)
+	check("", 0, 0, 1)
+	add(5, false)
+	check("unread", 1, 1, 1)
+	if _, err := db.Exec("DELETE FROM messages WHERE tenant_id=$1", org); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DELETE FROM dialog_profiles WHERE tenant_id=$1", org); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestManualChatPhone(t *testing.T) {
