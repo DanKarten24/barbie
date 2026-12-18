@@ -30,10 +30,12 @@ func TestDatedProfileOffer(t *testing.T) {
 	c := &profileCatalogFixture{menu: []BookingService{
 		{ID: 1, Name: "Маникюр + гель-лак + укрепление гелем"},
 		{ID: 2, Name: "Маникюр без покрытия"},
+		{ID: 3, Name: "Маникюр классический"},
+		{ID: 4, Name: "Маникюр аппаратный"},
 	}}
-	for i := 0; i < 8; i++ {
+	for i, variant := range []int{1, 1, 2, 3, 0, 0, 0, 0} {
 		c.visits = append(c.visits, BookingAppointment{ID: int64(i+1), BranchID: 2, Attendance: 1,
-			StartAt: now.AddDate(0, 0, -i-1), Services: []BookingService{c.menu[i/4]}})
+			StartAt: now.AddDate(0, 0, -i-1), Services: []BookingService{c.menu[variant]}})
 	}
 	run := func(prev botState, date string) botTurn {
 		d := botDecision{Intent: "intent_booking_create", Date: date, RequestedService: "маникюр"}
@@ -55,16 +57,25 @@ func TestDatedProfileOffer(t *testing.T) {
 	}
 	first := run(botState{}, day)
 	check(first)
-	if first.ProfileReport == nil || first.ProfileReport.Prediction.ServiceConfidence != "medium" || first.ProfileReport.Prediction.ServiceVisits != 4 {
-		t.Fatal("expected medium confidence and four matching visits")
+	if first.ProfileReport == nil || first.ProfileReport.Prediction.ServiceVisits != 4 {
+		t.Fatal("expected four matching visits")
 	}
+	c.visits = []BookingAppointment{c.visits[4], c.visits[5], c.visits[0], c.visits[2], c.visits[3]}
+	check(run(botState{}, day))
+	c.visits = c.visits[:2]
+	c.visits[1].Services = []BookingService{c.menu[1]}
+	check(run(botState{}, day))
+	c.visits[1].BranchID = 1
+	check(run(botState{}, day))
+	c.visits[1].BranchID = 2
+	c.visits = append(c.visits, BookingAppointment{ID: 10, BranchID: 2, Attendance: 1, StartAt: now.AddDate(0, 0, -1), Services: c.menu[:1]})
 	pending := run(botState{}, "")
-	if pending.State.Step != "branch" || len(c.queries) != 1 {
+	if pending.State.Step != "branch" || len(c.queries) != 4 {
 		t.Fatal(pending.Reply)
 	}
 	check(run(pending.State, day))
 	src := maps.Clone(activeSpecBundle.Sources)
-	setSpecTestValue(t, src, routerSpecPath, 5, "bot_client_profile", "dated_service_min_visits")
+	setSpecTestValue(t, src, routerSpecPath, "weighted", "bot_client_profile", "dated_selection")
 	changed, err := compileSpecBundle(specBundle{Sources: src})
 	if err != nil {
 		t.Fatal(err)
@@ -72,12 +83,12 @@ func TestDatedProfileOffer(t *testing.T) {
 	old := activeSpecBundle
 	defer func() { activeSpecBundle = old }()
 	activeSpecBundle = changed
-	if turn := run(botState{}, day); turn.State.Step != "branch" || len(c.queries) != 2 {
+	if turn := run(botState{}, day); turn.State.Step != "branch" || len(c.queries) != 5 {
 		t.Fatal(turn.Reply)
 	}
-	for _, invalid := range []any{nil, 0, 101, 2.5, "3"} {
-		setSpecTestValue(t, src, routerSpecPath, invalid, "bot_client_profile", "dated_service_min_visits")
-		if _, err := compileSpecBundle(specBundle{Sources: src}); err == nil || !strings.Contains(err.Error(), "dated_service_min_visits") {
+	for _, invalid := range []any{nil, "unknown"} {
+		setSpecTestValue(t, src, routerSpecPath, invalid, "bot_client_profile", "dated_selection")
+		if _, err := compileSpecBundle(specBundle{Sources: src}); err == nil || !strings.Contains(err.Error(), "dated_selection") {
 			t.Fatal(invalid, err)
 		}
 	}
@@ -106,6 +117,7 @@ func TestClientProfileEndToEnd(t *testing.T) {
 	c.queries=c.queries[:1]
 	c.menu=append(c.menu,BookingService{ID:3,Name:"Мужская стрижка"})
 	c.visits=append(c.visits,BookingAppointment{ID:2,BranchID:2,Attendance:1,StartAt:now.AddDate(0,0,-10),Services:[]BookingService{c.menu[0],c.menu[2]}})
+	d.Date = ""
 	prompt:=run(false)
 	if prompt.ProfileReport!=nil || prompt.State.Step!="branch" || prompt.State.ProfileSuggestion==nil || !prompt.State.ProfileSuggestion.Awaiting ||
 		!strings.Contains(prompt.Reply,"Уход для волос + Женская стрижка") || len(c.queries)!=1 {
@@ -150,7 +162,7 @@ func TestClientProfileProposal(t *testing.T) {
 	for i:=1;i<=3;i++ {
 		visits=append(visits,BookingAppointment{ID:int64(i),BranchID:2,Attendance:1,StartAt:now.AddDate(0,0,-i),Services:c.menu})
 		var report *profileReport
-		suggestion, report = makeProfileSuggestion(buildClientProfile(visits,now),branches,map[int64][]BookingService{2:c.menu},"уход и стрижка","",0)
+		suggestion, report = makeProfileSuggestion(buildClientProfile(visits,now),branches,map[int64][]BookingService{2:c.menu},"уход и стрижка","",0,false)
 		if suggestion==nil || suggestion.Awaiting || report.Prediction.ServiceVisits!=i {
 			t.Fatal("wrong confidence",i,report)
 		}

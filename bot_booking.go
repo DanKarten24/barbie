@@ -1959,16 +1959,21 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	canSuggest := singleRecipient && currentFacts["OtherRecipient"].Value == "" && !d.UseLastVisit &&
 		!d.AnyBranch && !d.BranchUnclear && len(d.BranchIDs) <= 1 && profileTimeOnly(d.Alternatives) && profileTimeOnly(state.Alternatives) &&
 		len(secondary) == 0 && !priceOnly && !d.ChangeService && !d.Alternative && !d.DateNeedsClarification
-	if pending := previous.ProfileSuggestion; pending != nil {
+	pendingProfile := previous.ProfileSuggestion
+	if pendingProfile != nil && pendingProfile.Awaiting && d.Date != "" && !d.Confirm && canSuggest &&
+		pendingProfile.compatible(d, request) && activeSpecBundle.profile.DatedSelection == "most_visits_then_latest" {
+		pendingProfile, state.ProfileSuggestion = nil, nil
+		state.BranchFromVisit = false
+	}
+	if pending := pendingProfile; pending != nil {
 		profileChecked = true
 		state.ProfileSuggestion = nil
 		if canSuggest && pending.compatible(d, request) && (fixed == 0 || fixed == pending.BranchID) &&
 			(d.MasterLevel == "" || d.MasterLevel == previous.MasterLevel) &&
-			(!pending.Awaiting || previous.Step == "branch" && (d.Confirm || pending.canSearchDate(d))) {
+			(!pending.Awaiting || previous.Step == "branch" && d.Confirm) {
 			copy := *pending
 			if copy.Awaiting {
-				copy.GuessedBranch = copy.GuessedBranch && !d.Confirm
-				copy.Awaiting, d.Confirm = false, false
+				copy.Awaiting, copy.GuessedBranch, d.Confirm = false, false, false
 			}
 			state.ProfileSuggestion = &copy
 		} else {
@@ -1992,14 +1997,10 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				if master == "" && !d.AnyMaster {
 					master = state.RequestedMaster
 				}
-				suggestion, report, readErr := findProfileSuggestion(ctx, booking, reader, branches, phone, request, d.MasterLevel, master, fixed, now)
+				suggestion, report, readErr := findProfileSuggestion(ctx, booking, reader, branches, phone, request, d.MasterLevel, master, fixed, now, d.Date != "")
 				if readErr != nil {
 					addEvent("client-profile", "error", "Не удалось обновить профиль посещений · "+safeCause(readErr), started)
 				} else if report != nil {
-					if suggestion.canSearchDate(d) {
-						suggestion.Awaiting = false
-						report.Decision = "Проверить окна на указанную дату по истории посещений"
-					}
 					state.ProfileSuggestion = suggestion
 					addEvent("client-profile", "ok", report.Decision, started).Detail = report.Source
 					if detailed {

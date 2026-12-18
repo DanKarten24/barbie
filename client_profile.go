@@ -7,20 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
-
-type datedVisitCount int
-
-func (n *datedVisitCount) UnmarshalYAML(node *yaml.Node) error {
-	var value int
-	if node.ShortTag() != "!!int" || node.Decode(&value) != nil {
-		return fmt.Errorf("bot_client_profile.dated_service_min_visits requires an integer")
-	}
-	*n = datedVisitCount(value)
-	return nil
-}
 
 type profileFamily struct {
 	Request string `yaml:"request"`
@@ -42,7 +29,7 @@ type clientProfilePolicy struct {
 	HighMinVisits int `yaml:"high_min_visits"`
 	HighShare int `yaml:"high_share_percent"`
 	MediumShare int `yaml:"medium_share_percent"`
-	DatedServiceMinVisits datedVisitCount `yaml:"dated_service_min_visits"`
+	DatedSelection string `yaml:"dated_selection"`
 	Split string `yaml:"split"`
 	Families []profileFamily `yaml:"families"`
 	Directions map[string]string `yaml:"directions"`
@@ -64,10 +51,10 @@ func (p *clientProfilePolicy) compile(source string) error {
 		{"high_min_visits",p.HighMinVisits,1,100},
 		{"high_share_percent",p.HighShare,51,100},
 		{"medium_share_percent",p.MediumShare,1,p.HighShare-1},
-		{"dated_service_min_visits",int(p.DatedServiceMinVisits),1,100},
 	} {
 		if v.n < v.min || v.n > v.max { return invalid(v.key) }
 	}
+	if p.DatedSelection != "most_visits_then_latest" && p.DatedSelection != "weighted" { return invalid("dated_selection") }
 	if p.ReconcileDays*24 < p.RefreshHours { return invalid("reconcile_days") }
 	compile := func(raw string) *regexp.Regexp {
 		re, err := regexp.Compile(raw)
@@ -301,6 +288,7 @@ func (p clientProfilePolicy) matchVisit(v profileVisit, demands []profileDemand,
 }
 
 type profileScore struct {
+	last time.Time
 	branch int64
 	ids []int64
 	count int
@@ -318,6 +306,7 @@ func (v *profileVotes) add(key string, visit profileVisit, ids []int64) {
 	if v.votes == nil { v.votes = map[string]*profileScore{} }
 	if v.votes[key] == nil { v.votes[key] = &profileScore{branch:visit.branch,ids:ids} }
 	v.votes[key].count++
+	if visit.start.After(v.votes[key].last) { v.votes[key].last = visit.start }
 	v.votes[key].weight += visit.weight
 }
 
@@ -337,7 +326,26 @@ func (v profileVotes) best() (profileScore, string) {
 	return best,"medium"
 }
 
+func (v profileVotes) mostVisits() (profileScore, string) {
+	var best profileScore
+	var bestKey string
+	for key, s := range v.votes {
+		if s.count > best.count || s.count == best.count &&
+			(s.last.After(best.last) || s.last.Equal(best.last) && key < bestKey) {
+			best, bestKey = *s, key
+		}
+	}
+	if best.count == 0 {
+		return profileScore{}, "low"
+	}
+	return best, "high"
+}
+
 func (p clientProfile) predict(request string, menus map[int64][]BookingService, level string) profilePrediction {
+	return p.rank(request, menus, level, false)
+}
+
+func (p clientProfile) rank(request string, menus map[int64][]BookingService, level string, dated bool) profilePrediction {
 	cfg := activeSpecBundle.profile
 	result := profilePrediction{Visits:p.Visits,BranchConfidence:"low",ServiceConfidence:"low",Basis:"overall"}
 	repeat := cfg.repeat.MatchString(serviceKey(request))
@@ -382,10 +390,14 @@ func (p clientProfile) predict(request string, menus map[int64][]BookingService,
 	} else if direction.total > 0 {
 		votes,result.Basis = direction,"direction"
 	}
-	b, confidence := votes.best()
+	choose := profileVotes.best
+	if dated && cfg.DatedSelection == "most_visits_then_latest" && result.Basis == "service" {
+		choose = profileVotes.mostVisits
+	}
+	b, confidence := choose(votes)
 	result.BranchID, result.BranchVisits, result.BranchConfidence = b.branch,b.count,confidence
 	if choices := byBranch[b.branch]; choices != nil {
-		s, confidence := choices.best()
+		s, confidence := choose(*choices)
 		result.ServiceIDs, result.ServiceVisits, result.ServiceConfidence = s.ids,s.count,confidence
 	}
 	return result

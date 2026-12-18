@@ -13,12 +13,6 @@ type profileSuggestion struct {
 	Address, Request string
 	Services []serviceProposal
 	Awaiting, GuessedBranch bool
-	DatedServiceVisits int `json:",omitempty"`
-}
-
-func (s *profileSuggestion) canSearchDate(d botDecision) bool {
-	return s != nil && s.Awaiting && d.Date != "" && !d.DateNeedsClarification &&
-		s.DatedServiceVisits >= int(activeSpecBundle.profile.DatedServiceMinVisits)
 }
 
 type profileReport struct {
@@ -146,8 +140,8 @@ func profileRequest(d botDecision, state botState) (string, bool) {
 	return state.RequestedService, true
 }
 
-func makeProfileSuggestion(p clientProfile, branches []BookingBranch, menus map[int64][]BookingService, request, level string, fixed int64) (*profileSuggestion, *profileReport) {
-	pred := p.predict(request, menus, level)
+func makeProfileSuggestion(p clientProfile, branches []BookingBranch, menus map[int64][]BookingService, request, level string, fixed int64, dated bool) (*profileSuggestion, *profileReport) {
+	pred := p.rank(request, menus, level, dated)
 	report := &profileReport{Profile:p, Prediction:pred, Decision:"Обычный подбор"}
 	i := slices.IndexFunc(branches, func(b BookingBranch) bool { return b.ID == pred.BranchID })
 	if i < 0 || pred.BranchConfidence == "low" || fixed != 0 && pred.BranchID != fixed {
@@ -168,9 +162,6 @@ func makeProfileSuggestion(p clientProfile, branches []BookingBranch, menus map[
 		if len(s.Services) > 0 {
 			report.Services = s.title()
 			s.Awaiting = s.Awaiting || pred.ServiceConfidence == "medium" && serviceKey(s.title()) != serviceKey(request)
-			if pred.BranchConfidence == "high" && pred.ServiceConfidence == "medium" && pred.Basis == "service" {
-				s.DatedServiceVisits = pred.ServiceVisits
-			}
 		}
 	}
 	if s.Address == "" || !s.GuessedBranch && len(s.Services) == 0 {
@@ -186,7 +177,7 @@ func makeProfileSuggestion(p clientProfile, branches []BookingBranch, menus map[
 
 // Scope ranking to the client's requested branch, but keep the cached profile
 // complete across branches. A named specialist restricts eligible service IDs.
-func findProfileSuggestion(ctx context.Context, booking BookingCatalog, reader clientProfileReader, branches []BookingBranch, phone, request, level, master string, fixed int64, now time.Time) (*profileSuggestion, *profileReport, error) {
+func findProfileSuggestion(ctx context.Context, booking BookingCatalog, reader clientProfileReader, branches []BookingBranch, phone, request, level, master string, fixed int64, now time.Time, dated bool) (*profileSuggestion, *profileReport, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(activeSpecBundle.profile.TimeoutSeconds)*time.Second)
 	defer cancel()
 	visits, source, err := reader.loadClientVisits(ctx,branches,phone,now)
@@ -209,7 +200,7 @@ func findProfileSuggestion(ctx context.Context, booking BookingCatalog, reader c
 		if err != nil { return nil,nil,err }
 		menus[branch.ID] = filtered.Services
 	}
-	s, report := makeProfileSuggestion(p,branches,menus,request,level,fixed)
+	s, report := makeProfileSuggestion(p,branches,menus,request,level,fixed,dated)
 	report.Source = source
 	return s, report, nil
 }
