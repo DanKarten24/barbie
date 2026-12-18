@@ -139,6 +139,23 @@ func (s *botState) clearOffer() {
 	s.Options, s.Selected, s.OfferID, s.ConfirmedOfferID, s.OfferAt = nil, nil, "", "", time.Time{}
 }
 
+// Only options awaiting selection use the selection timeout. A chosen slot
+// is never evidence of availability, even immediately after selection.
+func (s botState) currentOffer(now time.Time) bool {
+	if s.OfferID == "" || now.Before(s.OfferAt) {
+		return false
+	}
+	if s.Selected != nil {
+		return s.Selected.StartAt.After(now)
+	}
+	return now.Sub(s.OfferAt) <= botOfferTTL()
+}
+
+func (s botState) pendingConfirmation(now time.Time) bool {
+	return s.Intent == "intent_booking_create" && s.Step == "confirmation" &&
+		s.Selected != nil && s.ConfirmedOfferID == "" && s.Handoff == nil && s.currentOffer(now)
+}
+
 func matchesSentOffer(sent dialogMessage, hash string) bool {
 	if !sent.Outgoing || hash == "" { return false }
 	if previewReplyHash(sent.Text) == hash { return true }
@@ -167,17 +184,21 @@ func previewBookingContext(stored []byte, version int64, messages []dialogMessag
 		saved = base
 		valid = saved.PreviewSource != "" && saved.Intent == "intent_booking_create" && saved.Handoff == nil && saved.ConfirmedOfferID == ""
 	}
+	// Verify an older direct reply without extending the model history.
+	pending := valid && saved.pendingConfirmation(end) && len(messages) >= 3 &&
+		matchesSentOffer(messages[len(messages)-2], saved.PreviewReplyHash)
 	history := make([]dialogPreviewLine, 0, len(messages)-1)
 	anchor := -1
 	for i, m := range messages[:len(messages)-1] {
 		sent, err := time.Parse(time.RFC3339Nano, m.Timestamp)
-		if err != nil || sent.Before(cutoff) || sent.After(end) {
+		if err != nil || sent.After(end) {
 			continue
 		}
-		if valid && !m.Outgoing && m.Local == saved.PreviewSource {
+		if valid && !m.Outgoing && m.Local == saved.PreviewSource &&
+			(!sent.Before(cutoff) || pending && i == len(messages)-3) {
 			anchor = i
 		}
-		if strings.TrimSpace(m.Text) == "" {
+		if sent.Before(cutoff) || strings.TrimSpace(m.Text) == "" {
 			continue
 		}
 		role := "client"

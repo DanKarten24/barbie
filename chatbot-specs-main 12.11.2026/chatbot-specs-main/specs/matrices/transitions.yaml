@@ -46,7 +46,7 @@ bot_prompts:
   recovery_ask_date: Уточните, пожалуйста, на какой день и время вам было бы удобно записаться?
 spec:
   matrix_id: transition_matrix_v2
-  draft_only_offer_ttl_minutes: 30
+  draft_only_selection_ttl_minutes: 30
   # Totals across one alternative search. A request is one slot query.
   draft_only_search_policy:
     # Только при отсутствии точного совпадения. Не меняем день, филиал, услугу и мастера.
@@ -427,7 +427,7 @@ spec:
     - rule_id: GR-004
       priority: P1
       rule: Односложные и эллиптические ответы сначала получают message_relation через active_intent, expected_answer_for, last_system_question и staleness policy
-      description: expected_answer_for действует не дольше 6 часов; для slot_selection, slot_confirmation и confirmation — не дольше 30 минут. Missing, stale или mismatched context дает message_relation = ambiguous и clarify.
+      description: expected_answer_for действует не дольше 6 часов; для выбора из списка действует draft_only_selection_ttl_minutes. Для подтверждения выбранного окна новой записи срок определяется началом визита. Требуются совпадение отправленного предложения и свежая проверка доступности. Missing, stale или mismatched context дает message_relation = ambiguous и clarify.
     - rule_id: GR-005
       priority: P1
       rule: Если клиент решает несколько задач, Router отделяет same-object supporting_tasks от независимых secondary_intents

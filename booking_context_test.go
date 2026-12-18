@@ -269,8 +269,9 @@ func TestOrdinalSelectionAndConsent(t *testing.T) {
 		pick := botRun(ctx,botFixture{},scriptedBotModel{decision:botDecision{NewBooking:true}},base,answer,botID(),now,false)
 		if pick.State.Selected==nil || !sameBotSlot(*pick.State.Selected,slots[i]) || !strings.Contains(pick.Reply,"+") { t.Fatal(pick.State.Step,pick.Reply) }
 		for _, yes := range []string{"+","подтверждаю"} {
+			late := now.Add(2 * time.Hour)
 			confirmed := restore(pick.State,pick.Reply,yes)
-			result := botRun(ctx,botFixture{},scriptedBotModel{decision:botDecision{Intent:state.Intent,Confirm:true}},confirmed,yes,botID(),now,false)
+			result := botRun(ctx,botFixture{},scriptedBotModel{decision:botDecision{Intent:state.Intent,Confirm:true}},confirmed,yes,botID(),late,false)
 			if result.State.Handoff==nil || !strings.Contains(result.PanelHandoffReason(),"Клиент согласен на запись") || len(result.Messages())!=0 { t.Fatal(result.State.Step,result.Reply) }
 		}
 	}
@@ -296,5 +297,74 @@ func TestOrdinalSchedule(t *testing.T) {
 				if err==nil || !strings.Contains(err.Error(),key) { t.Fatal(key,err) }
 			} else if err!=nil || !b.language.compiled[key].MatchString("ok") { t.Fatal(key,err) }
 		}
+	}
+}
+
+type delayedConfirmationCatalog struct {
+	botFixture
+	fresh bool
+	busy  bool
+}
+
+func (c *delayedConfirmationCatalog) SearchAvailableSlots(ctx context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
+	c.fresh = ctx.Value(freshAvailabilityKey{}) == true
+	slots, err := c.botFixture.SearchAvailableSlots(ctx, q)
+	if c.busy && len(slots) > 0 {
+		return slots[1:], err
+	}
+	return slots, err
+}
+
+func TestDelayedConfirmation(t *testing.T) {
+	ctx := context.WithValue(t.Context(), draftJobKey{}, &draftJob{})
+	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	slots, err := (botFixture{}).SearchAvailableSlots(ctx, BookingSlotQuery{BranchID: 1, ServiceID: 1, MasterID: 1, Date: "2026-12-10"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := botState{Version: 1, SpecsVersion: botSpecsVersion, Intent: "intent_booking_create", Step: "slot", OfferID: "sent", OfferAt: now, Options: slots}
+	pick := botRun(ctx, botFixture{}, scriptedBotModel{}, s, "1 вариант", botID(), now, false)
+	if pick.State.Selected == nil {
+		t.Fatal("expected a selected slot")
+	}
+	s = pick.State
+	s.PreviewSource, s.PreviewReplyHash = "1", previewReplyHash(pick.Reply)
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := now.Add(48 * time.Hour)
+	ts := now.Format(time.RFC3339Nano)
+	messages := []dialogMessage{{Local: "1", Timestamp: ts, Text: "1 вариант"}, {Outgoing: true, Timestamp: ts, Text: pick.Reply}, {Local: "3", Timestamp: late.Format(time.RFC3339Nano), Text: "+"}}
+	base, history := previewBookingContext(raw, s.Version, messages)
+	if !base.pendingConfirmation(late) || len(history) != 0 || base.currentOffer(slots[0].StartAt) {
+		t.Fatal("invalid confirmation lifetime or old messages exposed")
+	}
+	for _, busy := range []bool{false, true} {
+		c := &delayedConfirmationCatalog{busy: busy}
+		result := botRun(ctx, c, scriptedBotModel{}, base, "+", botID(), late, false)
+		if !c.fresh || (result.State.ConfirmedOfferID == s.OfferID) == busy ||
+			(!busy && (result.State.Handoff == nil || len(result.Messages()) > 0)) ||
+			(busy && (result.State.Handoff != nil || len(result.Messages()) == 0)) {
+			t.Fatalf("busy=%v fresh=%v state=%+v events=%+v", busy, c.fresh, result.State, result.Events)
+		}
+	}
+	messages[1].Text = "Другое предложение"
+	if changed, _ := previewBookingContext(raw, s.Version, messages); changed.OfferID != "" {
+		t.Fatal("edited offer accepted")
+	}
+}
+
+func TestSelectionTTLSpec(t *testing.T) {
+	sources := maps.Clone(activeSpecBundle.Sources)
+	const key = "draft_only_selection_ttl_minutes"
+	setSpecTestValue(t, sources, transitionSpecPath, 5, "spec", key)
+	b, err := compileSpecBundle(specBundle{Sources: sources})
+	if err != nil || b.offerTTLMinutes != 5 {
+		t.Fatal("selection lifetime ignored", err)
+	}
+	setSpecTestValue(t, sources, transitionSpecPath, 0, "spec", key)
+	if _, err := compileSpecBundle(specBundle{Sources: sources}); err == nil || !strings.Contains(err.Error(), key) {
+		t.Fatal("invalid selection lifetime accepted", err)
 	}
 }

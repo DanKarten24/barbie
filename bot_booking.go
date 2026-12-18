@@ -898,10 +898,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = slotOfferSpecPath + " · range_choose_time"
 		return turn
 	}
-	consent := previous.Intent == "intent_booking_create" && previous.Step == "confirmation" &&
-		previous.Selected != nil && previous.OfferID != "" && previous.ConfirmedOfferID == "" &&
-		previous.Handoff == nil && !now.Before(previous.OfferAt) && now.Sub(previous.OfferAt) <= botOfferTTL() &&
-		botPattern("booking_consent").MatchString(strings.TrimSpace(message))
+	consent := previous.pendingConfirmation(now) && botPattern("booking_consent").MatchString(strings.TrimSpace(message))
 	route := func(in botModelInput, instruction, component, stage string) (botDecision, error) {
 		if consent && (component == "router" || instruction == botBranchInstruction) {
 			addEvent(component, "ok", "booking_consent", time.Now()).Detail = routerSpecPath + " · bot_language.patterns.booking_consent"
@@ -2901,10 +2898,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		ask(activeSpecBundle.bookingSteps[action], action)
 	}
 	resetOffer := state.clearOffer
-	if state.OfferID != "" && (now.Before(state.OfferAt) || now.Sub(state.OfferAt) > botOfferTTL()) {
+	if state.OfferID != "" && !state.currentOffer(now) {
+		selected := state.Selected != nil
 		resetOffer()
 		event := addEvent("validation", "expired", "offer_timeout", time.Now())
-		if activeSpecBundle != nil {
+		if selected {
+			event.Detail = "Selected.StartAt"
+		} else if activeSpecBundle != nil {
 			event.Detail = draftOfferTTLRuleID + " = " + botOfferTTL().String()
 		}
 	}

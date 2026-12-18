@@ -431,6 +431,7 @@ runtime_contract:
         general_seconds: 21600
         sensitive_seconds: 1800
         sensitive_values: ["slot_selection", "slot_confirmation", "confirmation"]
+        # For a selected new booking slot, confirmation remains valid until visit start. Require unchanged details and a fresh availability check.
       clear_when:
         - "A direct_answer fully resolves the expected value."
         - "A replacement system question is issued."
@@ -914,7 +915,7 @@ test_cases:
     condition: "message_relation=partial_answer and the target remains unresolved"
     expected: "expected_answer_for remains active"
   - id: "state_expires_sensitive_expected_answer"
-    condition: "slot_confirmation or confirmation is older than 30 minutes"
+    condition: "selected booking slot has reached its start time"
     expected_error_code: "STATE_TTL_EXPIRED"
   - id: "state_requires_conversation_control_context_before_side_effect"
     condition: "outbound or write action is requested without conversation_control_context.mode_profile"

@@ -289,7 +289,7 @@ runtime_contract:
     default_mvp_value_seconds: 21600
     related_ttls:
       expected_answer_for: 21600
-      slot_and_confirmation: 1800
+      slot_and_confirmation: 1800  # Excludes selected new booking slots, which require a fresh check before visit start.
     validation_rules:
       - TTL is checked before activation, return_to_paused_intent and write-adjacent continuation.
       - Expired secondary tasks receive status=expired and are not silently deleted.

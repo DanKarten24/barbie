@@ -30,7 +30,7 @@ const draftIntentActionsRuleID = "transitions.spec.draft_only_intent_actions"
 
 const draftBookingStepsRuleID = "transitions.spec.draft_only_booking_steps"
 
-const draftOfferTTLRuleID = "transitions.spec.draft_only_offer_ttl_minutes"
+const draftOfferTTLRuleID = "transitions.spec.draft_only_selection_ttl_minutes"
 
 const routerOutboundContextRuleID = "router.runtime_contract.validation.non_bot_outbound_context_check"
 
@@ -333,7 +333,7 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 					TargetModuleID string `yaml:"target_module_id"`
 				} `yaml:"modules"`
 			} `yaml:"intent_catalog"`
-			OfferTTLMinutes int `yaml:"draft_only_offer_ttl_minutes"`
+			OfferTTLMinutes int `yaml:"draft_only_selection_ttl_minutes"`
 			SearchPolicy bookingSearchPolicy `yaml:"draft_only_search_policy"`
 			ReadLimits botReadLimits `yaml:"draft_only_read_limits"`
 			Steps map[string]string `yaml:"draft_only_booking_steps"`
