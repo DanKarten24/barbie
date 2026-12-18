@@ -91,7 +91,20 @@ function watchAvatars(container) {
 watchAvatars(document);
 
 const historyPane = document.querySelector(".chat-messages");
-if (historyPane) historyPane.scrollTop = historyPane.scrollHeight;
+const draftDock = document.querySelector("#chat-draft");
+let followChat = true;
+function nearChatEnd() {
+  return historyPane.scrollHeight - historyPane.scrollTop - historyPane.clientHeight < 40;
+}
+if (historyPane) {
+  historyPane.scrollTop = historyPane.scrollHeight;
+  historyPane.addEventListener("scroll", () => { followChat = nearChatEnd(); }, {passive:true});
+  const followResize = new ResizeObserver(() => {
+    if (followChat) historyPane.scrollTop = historyPane.scrollHeight;
+  });
+  followResize.observe(historyPane);
+  followResize.observe(draftDock);
+}
 
 async function readPage(params) {
   const response = await fetch(location.pathname + "?" + new URLSearchParams(params), {cache: "no-store"});
@@ -116,18 +129,13 @@ advanceLatestLocal([...historyList?.querySelectorAll("[data-local]") || []].map(
 
 let replayThrough = "";
 if (historyList?.hasAttribute("data-replay")) {
-  const dock = document.querySelector(".chat-preview-dock");
-  const frame = dock.querySelector("iframe");
-  const loading = dock.querySelector("#preview-loading");
   historyList.addEventListener("click", event => {
     const button = event.target.closest(".dialog-replay");
     if (!button) return;
     replayThrough = button.value;
     historyList.querySelector(".replay-selected")?.classList.remove("replay-selected");
     button.closest("article").classList.add("replay-selected");
-    dock.hidden = false;
-    loading.hidden = false;
-    frame.src = location.pathname + "?" + new URLSearchParams({preview: "1", through: replayThrough});
+    void fetchDraft(replayThrough, true);
   });
 }
 
@@ -253,7 +261,7 @@ async function advance(stream) {
 }
 
 function drawHistory() {
-  const atBottom = historyPane.scrollHeight - historyPane.scrollTop - historyPane.clientHeight < 40;
+  const atBottom = nearChatEnd();
   const anchor = [...historyList.querySelectorAll("article")].find(el =>
     el.getBoundingClientRect().bottom > historyPane.getBoundingClientRect().top);
   const top = anchor?.getBoundingClientRect().top;
@@ -360,8 +368,8 @@ async function loadHistory(more) {
 }
 
 if (historyPane) {
-  // A preview can import older messages or edits without advancing the visible tail.
-  document.querySelector(".chat-example")?.addEventListener("load", async () => {
+  // Draft generation can import older messages without advancing the tail.
+  draftDock.addEventListener("draftloaded", async () => {
     try {
       const current = await readPage({history:"local"});
       if (remember(current.Messages)) drawHistory();
@@ -606,7 +614,6 @@ function positionSelectedDialog(list, align) {
 }
 
 if (dialogList) {
-  // The preview iframe can delay pageshow until the bot has replied.
   positionSelectedDialog(dialogList, true);
   function selectDialog(link) {
     dialogList.querySelector('.dialog-link[aria-current="page"]')?.removeAttribute("aria-current");
@@ -716,27 +723,83 @@ function draftCountdown(seconds) {
 }
 
 
-// The manual composer owns per-chat storage and the undo window.
-
-const draftDock = document.querySelector(".chat-preview-dock");
-const draftFrame = draftDock?.querySelector("iframe");
-let draftTimer;
+let draftTimer, warningTimer, draftRequest;
 function refreshDraft() {
-  if (!draftFrame || replayThrough) return;
-  clearInterval(draftTimer);
-  document.querySelector("#preview-loading").hidden = false;
-  draftFrame.src = location.pathname + "?preview=1";
+  if (draftDock && !replayThrough) void fetchDraft("");
 }
 
-function wireDraft() {
-  const doc = draftFrame.contentDocument;
-  const root = doc?.querySelector(".live-draft");
-  if (!root || root.dataset.wired) return;
+function returnToLive() {
+  replayThrough = "";
+  historyList.querySelector(".replay-selected")?.classList.remove("replay-selected");
+  void fetchDraft("", true);
+}
+
+function mountDraft(root, forceScroll) {
+  const follow = forceScroll || nearChatEnd();
+  draftDock.replaceChildren(root);
+  if (root.matches(".live-draft")) wireDraft(root);
+  root.querySelector("[data-return]")?.addEventListener("click", returnToLive);
+  root.querySelector("[data-repeat]")?.addEventListener("click", () => fetchDraft(replayThrough, true));
+  root.querySelector("[data-debug]")?.addEventListener("click", event => {
+    const button = event.currentTarget;
+    const dialog = root.querySelector("[data-debug-content]").content.firstElementChild.cloneNode(true);
+    document.body.append(dialog);
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      if (button.isConnected) button.focus({preventScroll:true});
+    }, {once:true});
+    prepareBarbieTrace(dialog.querySelector("[data-trace]"));
+    dialog.showModal();
+  });
+  followChat = follow;
+  if (follow) historyPane.scrollTop = historyPane.scrollHeight;
+}
+
+async function fetchDraft(through, forceScroll = false) {
+  draftRequest?.abort();
+  const controller = draftRequest = new AbortController();
   clearInterval(draftTimer);
-  root.dataset.wired = "1";
+  clearTimeout(warningTimer);
+  const params = new URLSearchParams({preview:"1"});
+  if (through) params.set("through",through);
+  const loading = document.createElement("section");
+  loading.className = "draft-loading";
+  loading.innerHTML = '<span class="draft-spinner" aria-hidden="true"></span>' +
+    (through ? 'Проверяем ответ по истории… <button class="draft-return" data-return>К текущему ответу</button>' : 'Загружаем ответ…');
+  // Drop stale actions immediately. Avoid flashing a loader for fast reads.
+  const follow = forceScroll || nearChatEnd();
+  draftDock.replaceChildren();
+  if (follow) historyPane.scrollTop = historyPane.scrollHeight;
+  const delay = setTimeout(() => mountDraft(loading, forceScroll), 350);
+  try {
+    const response = await fetch(location.pathname + "?" + params, {
+      signal:controller.signal, cache:"no-store", redirect:"error"
+    });
+    if (!response.ok) throw new Error();
+    const template = document.createElement("template");
+    template.innerHTML = await response.text();
+    if (controller.signal.aborted) return;
+    const root = template.content.querySelector(through ? ".replay-result" : ".live-draft");
+    if (!root) throw new Error();
+    mountDraft(root, forceScroll && !loading.isConnected);
+    draftDock.dispatchEvent(new Event("draftloaded"));
+  } catch {
+    if (controller.signal.aborted) return;
+    const error = document.createElement("section");
+    error.className = "draft-loading";
+    error.innerHTML = 'Не удалось загрузить ответ. <button class="draft-return" data-repeat>Повторить</button>' +
+      (through ? ' <button class="draft-return" data-return>К текущему ответу</button>' : '');
+    mountDraft(error, false);
+  } finally {
+    clearTimeout(delay);
+  }
+}
+
+function wireDraft(root) {
+  if (root.hidden) return;
   const feedback = root.querySelector(".draft-feedback");
   const warning = root.querySelector(".draft-warn[hidden]");
-  if (warning) draftFrame.contentWindow.setTimeout(() => {warning.hidden = false;}, Number(warning.dataset.after)*1000);
+  if (warning) warningTimer = setTimeout(() => {warning.hidden = false;}, Number(warning.dataset.after)*1000);
   const timer = root.querySelector("[data-seconds]");
   if (timer) {
     const due = Date.now() + Number(timer.dataset.seconds)*1000;
@@ -754,13 +817,13 @@ function wireDraft() {
   }
   for (const button of root.querySelectorAll("[data-command]")) {
     button.addEventListener("click", async () => {
-      const buttons = root.querySelectorAll("button");
+      const buttons = root.querySelectorAll("button:enabled");
       for (const el of buttons) el.disabled = true;
       try {
         const response = await fetch(location.pathname + "/draft", {method:"POST",
           body:new URLSearchParams({action:button.dataset.command,message:root.dataset.message,token:root.dataset.token})});
         if (response.status !== 204 || response.redirected) throw new Error();
-        refreshDraft();
+        if (root.isConnected) refreshDraft();
         requestListUpdate();
       } catch {
         feedback.textContent = "Не удалось выполнить действие. Повторите ещё раз.";
@@ -774,9 +837,11 @@ function wireDraft() {
   }
 }
 
-if (draftFrame) {
-  draftFrame.addEventListener("load", wireDraft);
-  if (draftFrame.contentDocument?.readyState === "complete") wireDraft();
+if (draftDock) {
+  refreshDraft();
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) refreshDraft();
+  });
   setInterval(() => {
     if (!document.hidden && ["queued","running"].includes(dialogList.dataset.draft)) void refreshDialogs();
   }, 3000);

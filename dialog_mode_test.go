@@ -11,6 +11,40 @@ import (
 	"time"
 )
 
+func TestInlineDraft(t *testing.T) {
+	// A handoff can still expose Debug to an admin when manual mode disables replay.
+	for _, admin := range []bool{false, true} {
+		var b bytes.Buffer
+		page := panelPage{Admin: admin, SelectedDialog: &dialogSummary{Mode: dialogMode{Enabled: true}}}
+		if err := panelTemplates.ExecuteTemplate(&b, "panel.html", page); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(b.String(), "/assets/trace.js") != admin || strings.Contains(b.String(), "data-replay") {
+			t.Fatal("manual chat must support admin debug without enabling replay")
+		}
+	}
+	turn := botTurn{TraceID: "test", Replies: []replyPart{{"first", "Первая часть"}, {"second", "Вторая часть"}}}
+	for _, debug := range []bool{false, true} {
+		var b bytes.Buffer
+		view := draftView{dialogPreviewPage: dialogPreviewPage{Turn: turn, Debug: debug}, Status: "ready", Message: 1, Token: "token"}
+		if err := panelTemplates.ExecuteTemplate(&b, "live-draft", view); err != nil {
+			t.Fatal(err)
+		}
+		html := b.String()
+		if strings.Count(html, "chat-bubble bot-example") != 2 || strings.Count(html, "class=\"ai-send\"") != 1 ||
+			!strings.Contains(html, "draft-warn") || !strings.Contains(html, "data-command=\"retry\"") ||
+			strings.Contains(html, "data-debug-content") != debug || strings.Contains(html, "<script>") {
+			t.Fatal("incorrect live draft fragment")
+		}
+		b.Reset()
+		view.Through = 1
+		if err := panelTemplates.ExecuteTemplate(&b, "dialog-preview", view.dialogPreviewPage); err != nil ||
+			strings.Contains(b.String(), "ai-send") || !strings.Contains(b.String(), "data-return") {
+			t.Fatal("historical replay must be read only", err)
+		}
+	}
+}
+
 func TestDialogModePanel(t *testing.T) {
 	for _, test := range []struct {
 		mode dialogMode
@@ -29,6 +63,11 @@ func TestDialogModePanel(t *testing.T) {
 			t.Fatal(err)
 		}
 		html := b.String()
+		if strings.Contains(html, "<iframe") || strings.Contains(html, "chat-preview-dock") ||
+			strings.Count(html, `id="chat-draft"`) != 1 || strings.Index(html, `id="chat-draft"`) < strings.Index(html, `class="chat-history"`) ||
+			strings.Index(html, `id="chat-draft"`) > strings.Index(html, `class="manual-composer"`) {
+			t.Fatal("draft must follow the history above the manual composer")
+		}
 		if strings.Count(html, `class="copy-phone" data-phone=`) != 2 || !strings.Contains(html, "<h1>Чаты</h1>") || strings.Count(html, "/assets/icons/max.svg") != 3 {
 			t.Fatal("missing chat heading or phone controls")
 		}

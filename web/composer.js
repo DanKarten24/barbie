@@ -115,9 +115,11 @@
     let editor;
     const current = () => ai?.token === token && ai.message === message;
     syncAI = () => {
+      if (!root.isConnected) return;
       const match = current();
       const editing = match && ai.editing;
       const done = match && ai.accepted;
+      root.hidden = !!done;
       const busy = frozen || done;
       for (const b of root.querySelectorAll("[data-command], .ai-actions button")) b.disabled = busy;
       const revised = match && ai.text !== text;
@@ -139,8 +141,13 @@
         editor.setAttribute("aria-label","Текст ответа AI");
         editor.value = ai.text;
         actions.before(editor);
-        editor.rows = Math.min(9, Math.max(3, Math.ceil(editor.scrollHeight/21)));
+        const resize = () => {
+          editor.style.height = "auto";
+          editor.style.height = (editor.scrollHeight + 2) + "px";
+        };
+        resize();
         editor.oninput = () => {
+          resize();
           ai.text = editor.value;
           persist();syncAI();
         };
@@ -166,11 +173,7 @@
       ai = {token,message,text:before,before,editing:true};
       syncAI(); persist(); editor.focus();
     };
-    activeAI = () => {
-      if (!root.ownerDocument.defaultView) return null;
-      const frame = root.ownerDocument.defaultView.frameElement;
-      return current() && root.isConnected && (!frame || (frame.isConnected && frame.contentDocument === root.ownerDocument && frame.offsetWidth && getComputedStyle(frame).visibility !== "hidden")) ? submit : null;
-    };
+    activeAI = () => current() && root.isConnected && !root.hidden ? submit : null;
     submit.onclick = () => {
       if (frozen && progressButton === submit) return cancelSend();
       if (frozen || submit.hidden || submit.disabled || !pageActive || location.pathname !== path) return;
@@ -187,8 +190,7 @@
   function fit() {
     const min = file ? 152 : 104;
     const chat = box.closest(".chat");
-    const available = chat.clientHeight - chat.firstElementChild.offsetHeight -
-      chat.querySelector(".chat-preview-dock").offsetHeight - 80;
+    const available = chat.clientHeight - chat.firstElementChild.offsetHeight - 80;
     const max = Math.max(min, Math.min(innerHeight * .42, available));
     const actual = Math.round(Math.max(min,Math.min(max,height)));
     box.style.height = actual + "px";
@@ -218,7 +220,7 @@
     height = box.offsetHeight + (e.key==="ArrowUp" ? 16 : -16);
     fit(); saveHeight();
   });
-  new ResizeObserver(fit).observe(box.closest(".chat").querySelector(".chat-preview-dock"));
+  new ResizeObserver(fit).observe(box.closest(".chat"));
   window.addEventListener("resize",fit);
   function closeEmoji() {
     picker.hidden = true;

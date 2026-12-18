@@ -216,6 +216,7 @@
     </section>
     {{else}}
     <section class="dialog-workspace operator-layout{{if .SelectedDialog}} has-selection{{end}}" data-user="{{.Login}}">
+      {{if and .Admin .SelectedDialog}}<script defer src="/assets/trace.js"></script>{{template "trace-data-template"}}{{end}}
       <script defer src="/assets/composer.js"></script>
       <div class="inbox">
         <div class="inbox-tools"><h1>Чаты</h1>
@@ -285,57 +286,8 @@
             </article>
             {{end}}
           </div>
+          <div id="chat-draft"></div>
         </div>
-        <div class="chat-preview-dock"><div class="preview-resize" role="separator" aria-label="Высота панели бота" aria-orientation="horizontal" tabindex="0"></div><div id="preview-loading" class="preview-loading" role="status" aria-label="Загрузка ответа"><span aria-hidden="true"></span></div>
-        <iframe onload="document.getElementById('preview-loading').hidden = true" title="Пример ответа" src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1" class="chat-example"></iframe></div>
-        <script>
-          (() => {
-            const handle = document.querySelector(".preview-resize");
-            const dock = handle.parentElement;
-            const key = "barbie_preview_height";
-            const saved = document.cookie.match(/(?:^|;\s*)barbie_preview_height=(\d+)(?:;|$)/);
-            let preferred = saved ? Number(saved[1]) : 196;
-            let drag;
-            const apply = () => {
-              const max = Math.floor(window.innerHeight / 2);
-              const min = Math.min(96, max);
-              const height = Math.min(max, Math.max(min, preferred));
-              dock.style.height = height + "px";
-              handle.setAttribute("aria-valuemin", min);
-              handle.setAttribute("aria-valuemax", max);
-              handle.setAttribute("aria-valuenow", height);
-            };
-            const save = () => {
-              preferred = dock.clientHeight;
-              document.cookie = key + "=" + preferred + "; Path=/; Max-Age=31536000; SameSite=Lax" +
-                (location.protocol === "https:" ? "; Secure" : "");
-            };
-            handle.addEventListener("pointerdown", event => {
-              if (event.button !== 0 || drag) return;
-              handle.setPointerCapture(event.pointerId);
-              drag = { id: event.pointerId, y: event.clientY, height: dock.clientHeight };
-            });
-            handle.addEventListener("pointermove", event => {
-              if (drag?.id !== event.pointerId) return;
-              preferred = drag.height + drag.y - event.clientY;
-              apply();
-            });
-            handle.addEventListener("lostpointercapture", event => {
-              if (drag?.id !== event.pointerId) return;
-              drag = undefined;
-              save();
-            });
-            handle.addEventListener("keydown", event => {
-              if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-              event.preventDefault();
-              preferred = dock.clientHeight + (event.key === "ArrowUp" ? 16 : -16);
-              apply();
-              save();
-            });
-            window.addEventListener("resize", apply);
-            apply();
-          })();
-        </script>
         <div class="manual-composer" data-chat="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}" data-user="{{$.Login}}">
           <div id="manual-resize" class="preview-resize" role="separator" aria-label="Высота поля ответа" aria-orientation="horizontal" tabindex="0"></div>
           <div class="compose-file" hidden><img alt="Предпросмотр" hidden><span></span><button type="button" aria-label="Убрать вложение">×</button></div>
@@ -472,29 +424,30 @@
 </section>
 {{end}}
 
+{{define "draft-debug-icon"}}
+<button type="button" class="draft-tool" data-debug aria-label="Debug" title="Debug" aria-haspopup="dialog">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3l2 3m6-3-2 3M5 10h14m-7 0v10M3 7l3 3m15-3-3 3M2 14h4m12 0h4M3 21l4-4m14 4-4-4"/><rect x="6" y="6" width="12" height="15" rx="6"/></svg>
+</button>
+{{end}}
+{{define "draft-refresh-icon"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6M20 11a8 8 0 1 0-2 7"/></svg>{{end}}
+
 {{define "dialog-preview"}}
-<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/panel.css"><script defer src="/assets/trace.js"></script></head>
-<body class="preview-page">
-<section class="integration-form preview-panel">
+<section class="preview-panel replay-result">
   <div class="chat-example-mode">
-    {{with .Turn.ReplyActionLabel}}<strong>{{.}}</strong>{{end}}
-    {{if and .Debug .Turn.TraceID}}
-    <button id="open-preview-debug" class="preview-debug-button" type="button" aria-label="Debug" title="Debug" aria-haspopup="dialog"><span aria-hidden="true">☷</span></button>
-    {{end}}
-    <a class="preview-debug-button preview-refresh" href="?preview=1{{if .Through}}&amp;through={{.Through}}{{end}}" onclick="const status = window.parent.document.getElementById('preview-loading'); if (status) { if (!status.hidden) return false; status.hidden = false; }" aria-label="Сформировать ответ заново" title="Сформировать ответ заново"><span aria-hidden="true">↻</span></a>
-    {{if .Through}}<button type="button" class="preview-debug-button" onclick="window.parent.location.reload()">К текущему ответу</button>{{end}}
+    <strong>Проверка по истории</strong>
+    {{with .Turn.ReplyActionLabel}}<span>{{.}}</span>{{end}}
+    <div class="draft-tools">
+      <button type="button" class="draft-tool" data-repeat aria-label="Сформировать заново" title="Сформировать заново">{{template "draft-refresh-icon"}}</button>
+      {{if and .Debug .Turn.TraceID}}{{template "draft-debug-icon"}}{{end}}
+    </div>
   </div>
   {{template "draft-body" .}}
+  <button type="button" class="draft-return" data-return>К текущему ответу</button>
 </section>
-</body></html>
 {{end}}
 
 {{define "live-draft"}}
-<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/panel.css"><script defer src="/assets/trace.js"></script></head>
-<body class="preview-page">
-<section class="integration-form preview-panel live-draft" data-message="{{.Message}}" data-token="{{.Token}}">
+<section class="preview-panel live-draft" data-status="{{.Status}}" data-message="{{.Message}}" data-token="{{.Token}}"{{if or (eq .Status "answered") (eq .Status "manual") (eq .Status "disabled") (eq .Status "idle") (eq .Status "resolved") (eq .Status "no_text")}} hidden{{end}}>
   <div class="chat-example-mode">
     {{if eq .Status "answered"}}<strong>Ждём ответа клиента</strong>
     {{else if eq .Status "resolved"}}<strong>Вопрос закрыт</strong>
@@ -509,14 +462,15 @@
     {{else if not .Status}}<button data-command="start">Сформировать ответ</button>
     {{else}}
       <strong>{{if eq .Status "silent"}}Бот решил, что ответ не нужен{{else if eq .Status "failed"}}Не удалось подготовить ответ{{else if eq .Status "handoff"}}Передано оператору{{else if eq .Status "rejected"}}Черновик отклонён{{else}}<svg class="ai-star" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3Q11 12 19 13Q11 14 10 23Q9 14 1 13Q9 12 10 3M19 0Q20 5 24 6Q20 7 19 12Q18 7 14 6Q18 5 19 0"/></svg>Черновик от AI{{end}}</strong>
-      {{if and .Debug .Turn.TraceID}}<button id="open-preview-debug" class="preview-debug-button" aria-label="Debug">☷</button>{{end}}
-      {{if ne .Status "handoff"}}<button data-command="retry" title="Сформировать заново">{{if eq .Status "failed"}}Повторить{{else}}↻ Заново{{end}}</button>{{end}}
-
+      <div class="draft-tools">
+        {{if and .Turn.Messages (or (eq .Status "ready") (eq .Status "handoff"))}}
+          <span class="draft-warn" data-after="{{.WarnAfter}}" title="Ответ подготовлен ранее. Проверьте свободное время." aria-label="Проверьте свободное время" role="img"{{if not .Warn}} hidden{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+        {{end}}
+        {{if ne .Status "handoff"}}<button type="button" class="draft-tool" data-command="retry" title="Сформировать заново" aria-label="Сформировать заново">{{template "draft-refresh-icon"}}</button>{{end}}
+        {{if and .Debug .Turn.TraceID}}{{template "draft-debug-icon"}}{{end}}
+      </div>
     {{end}}
   </div>
-  {{if and .Turn.Messages (or (eq .Status "ready") (eq .Status "handoff"))}}
-    <small class="draft-warn" data-after="{{.WarnAfter}}"{{if not .Warn}} hidden{{end}}>Ответ подготовлен ранее. Проверьте свободное время перед отправкой.</small>
-  {{end}}
   {{if .Turn.TraceID}}{{template "draft-body" .}}{{end}}
   {{if and .Turn.Messages (not .Turn.NoReply) (not .Error) (or (eq .Status "ready") (eq .Status "handoff"))}}
   <div class="ai-actions">
@@ -527,7 +481,6 @@
   {{end}}
   <small role="status" class="draft-feedback"></small>
 </section>
-</body></html>
 {{end}}
 
 {{define "draft-body"}}
@@ -537,21 +490,6 @@
     {{with .Turn.PanelHandoffReason}}<p class="handoff-reason">{{.}}</p>{{end}}
   {{end}}
   {{if and .Debug .Turn.TraceID}}
-  {{template "preview-debug" .Turn}}
-  {{template "trace-data-template"}}
-  <script>
-    const debugButton = document.getElementById("open-preview-debug");
-    debugButton.addEventListener("click", () => {
-      const host = window.parent.document;
-      const dialog = host.importNode(document.getElementById("preview-debug"), true);
-      host.body.append(dialog);
-      dialog.addEventListener("close", () => {
-        dialog.remove();
-        debugButton.focus();
-      }, { once: true });
-      prepareBarbieTrace(dialog.querySelector("[data-trace]"));
-      dialog.showModal();
-    });
-  </script>
+  <template data-debug-content>{{template "preview-debug" .Turn}}</template>
   {{end}}
 {{end}}
