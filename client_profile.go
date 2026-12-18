@@ -17,6 +17,7 @@ type profileFamily struct {
 }
 
 type clientProfilePolicy struct {
+	RepeatBooking repeatBookingPolicy `yaml:"repeat_booking"`
 	TimeoutSeconds int `yaml:"timeout_seconds"`
 	RepeatRequest string `yaml:"repeat_request"`
 	ExcludedTitles string `yaml:"excluded_titles"`
@@ -65,6 +66,7 @@ func (p *clientProfilePolicy) compile(source string) error {
 	if p.split == nil { return invalid("split") }
 	p.repeat = compile("^(?:"+p.RepeatRequest+")$")
 	if p.repeat == nil { return invalid("repeat_request") }
+	if err := p.RepeatBooking.compile(compile); err != nil { return invalid("repeat_booking."+err.Error()) }
 	p.excluded = compile(p.ExcludedTitles)
 	if p.excluded == nil { return invalid("excluded_titles") }
 	p.combined = compile(p.CombinedTitle)

@@ -253,6 +253,9 @@ func (t botTurn) HandoffRule() string {
 // Keep generic routing diagnostics in Debug. The panel already shows the handoff status.
 func (t botTurn) PanelHandoffReason() string {
 	h := t.State.Handoff
+	if h != nil && (h.Reason == "intent_booking_reschedule" || h.Reason == "intent_booking_cancel" || h.Reason == "intent_appointment_check") {
+		return debugReasons[h.Reason]
+	}
 	if h == nil || h.Reason == "handoff" || h.Reason == "operator_required" && h.Summary != botPrompt("payment_report_summary") {
 		return ""
 	}

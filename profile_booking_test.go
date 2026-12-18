@@ -228,6 +228,71 @@ func (c *namedProfileCatalog) GetMasters(_ context.Context, _ int64, service int
 	return []BookingMaster{{ID:1,Name:"Алиса О.",Specialization:"Мастер маникюра",ServiceIDs:[]int64{12,13}}},nil
 }
 
+func TestRepeatBooking(t *testing.T) {
+	now := time.Date(2026, 12, 8, 7, 0, 0, 0, time.UTC)
+	ctx := withDialogIdentity(t.Context(), nil, credentialStore{}, 1, dialogKey{Provider: "umnico"}, "", "", true)
+	ctx.Value(dialogIdentityKey{}).(*dialogIdentity).lookup = func(context.Context) (string, string) { return "79990000001", "umnico" }
+	c := &namedProfileCatalog{}
+	c.menu = []BookingService{{ID: 12, Name: "Маникюр + гель-лак + укрепление гелем — Топ-мастер"}, {ID: 13, Name: "Маникюр + укрепление гелем — Топ-мастер"}, {ID: 14, Name: "Welcome-маникюр"}, {ID: 15, Name: "Педикюр"}}
+	for i, variant := range []int{3, 2, 0, 1} {
+		c.history = append(c.history, BookingAppointment{ID: int64(i+1), BranchID: 2, MasterID: 1, MasterName: "Алиса О.", Attendance: 1, StartAt: now.AddDate(0, 0, -i-1), Services: c.menu[variant:variant+1]})
+	}
+	d := botDecision{RequestedService: "маникюр", RequestedMaster: "тот же, что обычно", Date: "2026-12-14", Time: "14:00", UseLastVisit: true}
+	msg := "Как обычно, в том же салоне, где я всегда делаю маникюр, и у того же мастера."
+	run := func() botTurn {
+		model := alternativeFixtureModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}, d}
+		return botRun(ctx, c, model, botState{}, msg, botID(), now, false)
+	}
+	turn := run()
+	slot := turn.State.Selected
+	if slot == nil || slot.MasterID != 1 || slot.ServiceID != 12 || slot.BranchID != 2 || slot.StartAt.Hour() != 14 || turn.State.Step != "confirmation" {
+		t.Fatal(turn.State.Step, turn.Reply, turn.State.Options, turn.State.RequestedMaster)
+	}
+	model := alternativeFixtureModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}, botDecision{Time: "15:00"}}
+	next := botRun(ctx, c, model, turn.State, "а в 15?", botID(), now, false)
+	if slot := next.State.Selected; slot == nil || slot.StartAt.Hour() != 15 || slot.ServiceID != 12 || slot.MasterID != 1 {
+		t.Fatal(next.State.Step, next.Reply)
+	}
+	r := activeSpecBundle.profile.RepeatBooking.request(msg, d.RequestedService, d)
+	branches, _ := c.GetBranches(ctx)
+	choice, err := r.resolve(ctx, c, c, branches, "79990000001", 0, "", now)
+	if err != nil || choice == nil { t.Fatal(err) }
+	m := memoryResult{After: conversationFacts{"Schedule": {Value: "2026-12-14 14:00"}}}
+	if err := (memoryRequest{sandbox: []memoryLine{}}).rememberRepeat(ctx, m, *choice, now); err != nil ||
+		m.After["Branch"].BranchID != 2 || m.After["Master"].CatalogID != 1 || m.After["Service"].CatalogID != 12 ||
+		m.After["Master"].Value != "Алиса О." || m.After["Schedule"].Value != "2026-12-14 14:00" {
+		t.Fatal(err, m.After)
+	}
+	c.history[2].MasterID, c.history[3].MasterID = 7, 7
+	if missing := run(); missing.State.Step != "master" || len(missing.State.Options) > 0 { t.Fatal(missing.Reply) }
+	c.history = nil
+	if missing := run(); missing.State.Step != "master" { t.Fatal(missing.Reply) }
+	p := activeSpecBundle.profile.RepeatBooking
+	if p.request("не к тому же мастеру", "маникюр", d).active || p.request("как обычно", "маникюр", botDecision{AnyMaster:true}).master {
+		t.Fatal("explicit master change ignored")
+	}
+	if p.request("к тому же мастеру", "маникюр", botDecision{}).master == false ||
+		p.request("на мой обычный маникюр", "мой обычный маникюр", botDecision{}).service != "маникюр" {
+		t.Fatal("missing history reference")
+	}
+	rows := []repeatRow{{a:BookingAppointment{ID:1,MasterID:1,StartAt:now}}, {a:BookingAppointment{ID:2,MasterID:2,StartAt:now.Add(-time.Hour)}}, {a:BookingAppointment{ID:3,MasterID:2,StartAt:now.Add(-2*time.Hour)}}}
+	key := func(v repeatRow) int64 { return v.a.MasterID }
+	if repeatWinner(rows,key,false)!=2 || repeatWinner(rows,key,true)!=1 { t.Fatal("wrong visit ranking") }
+}
+
+func TestRepeatBookingPolicy(t *testing.T) {
+	for _, value := range []string{"^custom$", "", "("} {
+		src := maps.Clone(activeSpecBundle.Sources)
+		setSpecTestValue(t, src, routerSpecPath, value, "bot_client_profile", "repeat_booking", "master")
+		b, err := compileSpecBundle(specBundle{Sources: src})
+		if value == "^custom$" {
+			if err != nil || !b.profile.RepeatBooking.request("custom", "", botDecision{}).master { t.Fatal(err) }
+		} else if err == nil || !strings.Contains(err.Error(), "repeat_booking.master") { t.Fatal(value, err) }
+	}
+	turn := botTurn{State: botState{Handoff: &botHandoff{Reason: "intent_booking_reschedule", Summary: "Сценарий intent_booking_reschedule, шаг , филиал , услуга , дата"}}}
+	if turn.PanelHandoffReason() != "Перенос записи" { t.Fatal(turn.PanelHandoffReason()) }
+}
+
 func TestClientProfileReplayNamedManicure(t *testing.T) {
 	now:=time.Date(2026,12,8,7,0,0,0,time.UTC)
 	ctx:=withDialogIdentity(context.Background(),nil,credentialStore{},1,dialogKey{Provider:"umnico"},"","",true)

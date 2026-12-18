@@ -8,6 +8,10 @@
 
 Финальную просьбу подтвердить запись задаёт `bot_prompts.booking_confirmation` в [conversation_ux_layer.yaml](specs/core/conversation_ux_layer.yaml). Сохраняйте в ней `{details}`. Согласуйте подсказку со списком коротких ответов в `bot_language.patterns.booking_consent` в [router.yaml](specs/core/router.yaml). Выражение должно охватывать весь ответ. Дополнительные условия, например «да, но позже», требуют разбора сообщения.
 
+## Ссылки на прошлые визиты
+
+При уточнении «там же, у того же мастера» сохраняйте известные услугу и время. В `RequestedMaster` указывается имя, если оно названо. Ссылку на историю разбирает `bot_client_profile.repeat_booking` из `core/router.yaml`. Идентификаторы берутся из проверенного каталога. Параметр `service` должен содержать одну группу захвата для названия процедуры, остальные выражения этого блока не должны содержать групп захвата.
+
 ## Передача оператору
 
 Шаблоны `combined_service_check`, `staff_level_check`, `payment_report_summary` из `core/router.yaml` и `group_note`, `handoff_note` из `core/orchestrator.yaml` предназначены для оператора. В ответ клиенту попадают только готовые самостоятельные ответы для разрешённых причин из `reply_before_handoff`. При замене услуги сведения о визите и пожелании клиента передаются через `change_service_summary`.

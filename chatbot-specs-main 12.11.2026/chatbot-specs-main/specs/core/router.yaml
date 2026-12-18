@@ -291,7 +291,7 @@ bot_prompts:
     Do not choose tools, invent facts, or make claims about booking.
   branch: |-
     ProfileSuggestion is a tentative option for the current request. Never treat it as a new client preference. When Awaiting is true a clear acceptance of the whole proposal sets Confirm=true for a search only, with no change of service. A refusal sets BranchUnclear=true for an address refusal or ChangeService=true for a procedure refusal. Never silently accept a proposal from a follow-up question. Retain the original schedule. A client correction takes precedence.
-    Keep broad client wording including "как обычно" when an exact service was not specified. Preserve all services of a requested combination.
+    Keep the known service when the client adds "как обычно", "в том же салоне" or "к тому же мастеру". Never replace a known procedure with a reference to history. Preserve all services of a requested combination. A reference to a previous specialist is not a literal staff name. Leave RequestedMaster empty for the runtime to resolve it from visits unless a specific name is supplied. Preserve the active date and time.
     For a single master offered at a specific time, an explicit yes to that specialist sets Confirm=true only to recheck the proposed option and ask for final booking confirmation. A bare yes must not select from a list of multiple specialists.
     For MasterLevel return the exact code from MasterLevels, never the translated memory label. When Step is master and a verified list of specialists was offered, a name selects the person for that service and time. Keep branch, qualification, date and time unless explicitly changed. Do not treat choosing a person as final booking confirmation.
     {rule:staff_levels}
@@ -725,6 +725,16 @@ bot_client_profile:
   # На конкретную дату выбираем самый частый филиал и в нём самую частую услугу.
   # При равенстве выбираем последний визит среди лидеров. weighted учитывает давность и долю визитов.
   dated_selection: most_visits_then_latest
+  repeat_booking:
+    selection: most_visits_then_latest
+    usual: '(?:^|[ ,.!])(?:как обычно|как всегда|как я обычно делаю)(?:$|[ ,.!])'
+    latest: '(?:как (?:и )?в (?:прошлый|последний) раз|как на прошлом визите)'
+    master: '(?:(?:тот|та|того|тому|той|тем|ту|такой) же (?:сам[а-я]+ )?(?:мастер|специалист)|(?:мастер|специалист)[а-я]* (?:тот же|та же|как обычно|как всегда)|(?:мо[йяеу]|моему|моего|своему|своего|обычному|постоянному) (?:обычн[а-я]+ |постоянн[а-я]+ )?мастер|у которо[гй][а-я]* (?:я )?(?:обычно|всегда))'
+    refusal: '(?:не (?:как (?:обычно|всегда|в прошлый раз)|(?:к |у )?(?:тому|того|тот|той|та) же)|(?:друг(?:ой|ому|ого)|нов(?:ый|ому|ого)) мастер)'
+    master_reference: '^(?:тот же|та же|того же|тому же|той же|тот самый|та самая|как обычно|как всегда|прежн[а-я]+|прошл[а-я]+|обычн[а-я]+|постоянн[а-я]+|мо[йяеу]|моему|своему|из прошлого визита|с прошлого визита)(?:$|[ ,])'
+    service: '^(?:(?:мой|моя|мою|свой|свою) )?(?:(?:обычн|привычн)[а-я]+|тот же|ту же|то же) (.+)$'
+    excluded: '(?:welcome|велком|перв(?:ый|ого) визит|1-й визит)'
+    missing_master: "Подскажите, пожалуйста, как зовут вашего мастера?"
   split: '\s*(?:\+|,|;)\s*|\s+и\s+'
   # Only whole, unqualified requests may be specialised from prior visits.
   # Service names and directions apply to the current branch catalogue.

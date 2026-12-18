@@ -35,6 +35,7 @@
 !client_profile.go
 !client_profile_store.go
 !profile_booking.go
+!repeat_booking.go
 !dialog_profiles.go
 !booking.go
 !booking_cli.go

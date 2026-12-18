@@ -2084,10 +2084,67 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		handoff(deferredReason)
 		return turn
 	}
-	canSuggest := deferredReason == "" && singleRecipient && currentFacts["OtherRecipient"].Value == "" && !d.UseLastVisit &&
+	canSuggest := deferredReason == "" && singleRecipient && currentFacts["OtherRecipient"].Value == "" &&
 		!d.AnyBranch && !d.BranchUnclear && len(d.BranchIDs) <= 1 && profileTimeOnly(d.Alternatives) && profileTimeOnly(state.Alternatives) &&
 		len(secondary) == 0 && !priceOnly && !d.ChangeService && !d.Alternative && !d.DateNeedsClarification
 	pendingProfile := previous.ProfileSuggestion
+	repeatPolicy := activeSpecBundle.profile.RepeatBooking
+	repeat := repeatPolicy.request(message, request, d)
+	if repeat.active && repeat.service == "" && currentFacts["Service"].Value != "" {
+		repeat.service = repeatPolicy.request(message, currentFacts["Service"].Value, d).service
+	}
+	if repeat.active && canSuggest && !d.Confirm && !consent && !compound &&
+		*activeSpecBundle.dialogPolicy.VisitBranch && (!useMemory || memoryIndex >= 0) {
+		reader, ok := booking.(clientProfileReader)
+		identity, _ := ctx.Value(dialogIdentityKey{}).(*dialogIdentity)
+		if ok && identity != nil {
+			start := time.Now()
+			phone, _ := resolveBotPhone(ctx, false)
+			var choice *repeatChoice
+			if phone != "" {
+				var readErr error
+				choice, readErr = repeat.resolve(ctx, booking, reader, branches, phone, fixed, d.MasterLevel, now)
+				if readErr != nil {
+					addEvent("client-profile", "error", "Не удалось проверить повторную запись · "+safeCause(readErr), start)
+				}
+			}
+			if choice != nil {
+				profileChecked, pendingProfile = true, nil
+				c := choice
+				if state.Service.ID != 0 && (state.Service.ID != c.service.ID || state.Branch.ID != c.branch.ID) {
+					state.Service, state.Master, state.FlexibleBooking = BookingService{}, BookingMaster{}, nil
+					state.clearOffer()
+				}
+				if memoryIndex >= 0 {
+					if err := req.rememberRepeat(ctx, snapshot, *c, now); err != nil {
+						addEvent("conversation-memory", "error", "Не удалось сохранить параметры повторной записи · "+safeCause(err), start)
+					} else {
+						turn.Events[memoryIndex].Detail = fmt.Sprintf("Новых сообщений: %d · параметров: %d", snapshot.Processed, len(snapshot.After))
+						if detailed {
+							traceLog.payload(memoryIndex).Output = traceJSON(map[string]any{"ConversationMemory": snapshot.After})
+						}
+					}
+				}
+				if c.master.ID != 0 {
+					d.RequestedMaster, d.AnyMaster, d.MasterPreferred = c.master.Name, false, false
+				}
+				d.UseLastVisit = false
+				state.ProfileSuggestion = &profileSuggestion{BranchID: c.branch.ID, Address: bookingBranchAddress(c.branch),
+					Request: c.service.Name, Services: []serviceProposal{{c.branch.ID, c.service.ID, c.service.Name}}}
+				addEvent("client-profile", "ok", "Параметры повторной записи проверены", start).Detail = routerSpecPath + " · bot_client_profile.repeat_booking"
+			} else if repeat.master {
+				state.clearOffer()
+				state.RequestedService = request
+				mergePreferences(state, d)
+				if d.Date != "" {
+					state.Date = d.Date
+				}
+				draft.Action, turn.Reply = "ask_master", repeatPolicy.MissingMaster
+				return turn
+			}
+		}
+	}
+	canSuggest = canSuggest && !d.UseLastVisit && !profileChecked
 	if pendingProfile != nil && pendingProfile.Awaiting && d.Date != "" && !d.Confirm && canSuggest &&
 		pendingProfile.compatible(d, request) && activeSpecBundle.profile.DatedSelection == "most_visits_then_latest" {
 		pendingProfile, state.ProfileSuggestion = nil, nil
@@ -2315,6 +2372,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		d.MasterLevel, d.LevelRequired = previous.MasterLevel, previous.LevelRequired
 	}
 	mergePreferences(state, d)
+	if previous.Step == "confirmation" && previous.Selected != nil && previous.ProfileSuggestion != nil &&
+		d.Time != "" && d.Time != previous.Selected.StartAt.Format("15:04") && !d.Confirm {
+		// A new requested time is a fresh search within the verified profile.
+		state.clearOffer()
+	}
 	wording, offerNearest := activeSpecBundle.baseServices.normalize(d.RequestedService)
 	d.RequestedService = wording
 	if offerNearest && (d.BranchID != 0 || state.Branch.ID != 0 || len(branches) == 1) &&
