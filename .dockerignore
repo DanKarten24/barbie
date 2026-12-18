@@ -25,6 +25,7 @@
 !webhook.go
 !umnico_webhook.go
 !dialogs.go
+!dialog_mode.go
 !sync_history.go
 !memory_history.go
 !dialog_context.go

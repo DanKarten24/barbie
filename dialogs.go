@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,8 @@ type dialogKey struct {
 }
 
 type dialogSummary struct {
+	Phone    string
+	Mode     dialogMode
 	TimeHint string
 	dialogKey
 	Name, Initials, Avatar, Date, Timestamp, Text string
@@ -62,6 +65,16 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			return
 		}
 		if key.ConversationID != "" && r.URL.Query().Has("preview") {
+			var mode dialogMode
+			if err := dbMode(r.Context(), db, current.ID, key, &mode); err != nil {
+				panelError(w, "Режим диалога недоступен", http.StatusServiceUnavailable, err)
+				return
+			}
+			if !mode.Hints() {
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			showDialogPreview(w, r, db, credentials, current, user, key)
 			return
 		}
@@ -69,6 +82,9 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			return
 		}
 		if r.URL.Query().Has("list") {
+			if page.SelectedDialog != nil {
+				w.Header().Set("X-Dialog-Mode", page.SelectedDialog.Mode.State())
+			}
 			renderPanel(w, "dialog-list", http.StatusOK, page)
 			return
 		}
@@ -84,7 +100,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 				return
 			}
 			labelDialogSenders(page.Messages, current.Name)
-			if user.Role == "admin" {
+			if user.Role == "admin" && page.SelectedDialog.Mode.Hints() {
 				page.DialogReplay, err = botDebugEnabled(r.Context(), db, current.ID)
 				if err != nil {
 					panelError(w, "Настройки Debug недоступны", http.StatusServiceUnavailable, err)
@@ -92,7 +108,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 				}
 			}
 		}
-		page.ShowDialogPreview = canPreviewDialog(page.Messages)
+		page.ShowDialogPreview = page.SelectedDialog.Mode.Hints() && canPreviewDialog(page.Messages)
 		renderPanel(w, "panel.html", http.StatusOK, page)
 	}
 }
@@ -189,7 +205,12 @@ func populateDialogList(w http.ResponseWriter, r *http.Request, db *sql.DB, curr
 			limit = 0
 		}
 	}
-	dialogs, selected, cursor, more, err := loadDialogs(r.Context(), db, current.ID, key, through, limit)
+	query, err := url.PathUnescape(r.Header.Get("X-Dialog-Search"))
+	if err != nil || len(query) > 1024 || strings.ContainsRune(query, 0) {
+		panelError(w, "Некорректный поисковый запрос", http.StatusBadRequest)
+		return false
+	}
+	dialogs, selected, cursor, more, err := searchDialogs(r.Context(), db, current.ID, key, through, limit, strings.TrimSpace(query))
 	if err != nil {
 		panelError(w, "Диалоги недоступны", http.StatusServiceUnavailable, err)
 		return false
@@ -199,12 +220,30 @@ func populateDialogList(w http.ResponseWriter, r *http.Request, db *sql.DB, curr
 }
 
 func loadDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialogKey, through int64, limit int) ([]dialogSummary, *dialogSummary, int64, bool, error) {
+	return searchDialogs(ctx, db, tenantID, selected, through, limit, "")
+}
+
+func searchDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialogKey, through int64, limit int, query string) ([]dialogSummary, *dialogSummary, int64, bool, error) {
+	digits := strings.NewReplacer("+", "", " ", "", "(", "", ")", "", "-", "").Replace(query)
+	if strings.Trim(digits, "0123456789") != "" {
+		digits = ""
+	} else if normalized := bookingPhone(digits); normalized != "" {
+		digits = normalized
+	}
 	rows, err := db.QueryContext(ctx, `
-		WITH latest AS (
+		WITH heads AS (
 			SELECT DISTINCT ON (provider, account_id, conversation_id)
 				provider, account_id, conversation_id, outgoing, body, has_attachments, sent_at, id
 			FROM messages WHERE tenant_id = $1
 			ORDER BY provider, account_id, conversation_id, sent_at DESC, id DESC
+		), latest AS (
+			SELECT h.* FROM heads h
+			LEFT JOIN dialog_profiles p ON p.tenant_id=$1 AND p.provider=h.provider AND p.account_id=h.account_id AND p.conversation_id=h.conversation_id
+			WHERE $8::text='' OR strpos(lower(p.display_name),lower($8))>0
+				OR ($9::text<>'' AND strpos(p.phone,$9)>0)
+				OR EXISTS (SELECT 1 FROM messages m WHERE m.tenant_id=$1 AND m.provider=h.provider
+					AND m.account_id=h.account_id AND m.conversation_id=h.conversation_id
+					AND (strpos(lower(m.body),lower($8))>0 OR (NOT m.outgoing AND strpos(lower(m.sender),lower($8))>0)))
 		), ranked AS (
 			SELECT latest.*, row_number() OVER (ORDER BY sent_at DESC, id DESC) AS position FROM latest
 		), page AS (
@@ -215,14 +254,15 @@ func loadDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialo
 			WHERE (sent_at, id) >= (SELECT sent_at, id FROM messages WHERE tenant_id = $1 AND id = $2)
 		)
 		SELECT d.provider, d.account_id, d.conversation_id, COALESCE((SELECT sender FROM messages m WHERE m.tenant_id = $1 AND m.provider=d.provider AND m.account_id=d.account_id AND m.conversation_id=d.conversation_id AND NOT m.outgoing ORDER BY sent_at DESC,id DESC LIMIT 1), ''), CASE WHEN d.outgoing THEN 'Ответ · ' || d.body ELSE d.body END, d.has_attachments,
-			d.sent_at, COALESCE(p.display_name, ''), COALESCE(p.avatar_url, ''), COALESCE(p.source_type, ''), d.id, d.position, page.size
-		FROM ranked d
+			d.sent_at, COALESCE(p.display_name, ''), COALESCE(p.avatar_url, ''), COALESCE(p.source_type, ''), d.id, d.position, page.size,
+			COALESCE(p.phone,''), t.dialog_bot_enabled,t.dialog_hints,p.hints_override
+		FROM ranked d JOIN tenants t ON t.id=$1
 		LEFT JOIN dialog_profiles p ON p.tenant_id = $1 AND p.provider = d.provider
 			AND p.account_id = d.account_id AND p.conversation_id = d.conversation_id
 		CROSS JOIN page
 		WHERE d.position <= page.size + 1
 		ORDER BY d.position
-	`, tenantID, through, limit, selected.Provider, selected.AccountID, selected.ConversationID, dialogPageSize)
+	`, tenantID, through, limit, selected.Provider, selected.AccountID, selected.ConversationID, dialogPageSize, query, digits)
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
@@ -238,7 +278,7 @@ func loadDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialo
 		var sender, source string
 		var id, position, pageSize int64
 		if err := rows.Scan(&dialog.Provider, &dialog.AccountID, &dialog.ConversationID, &sender, &dialog.Text,
-			&dialog.HasAttachments, &when, &dialog.Name, &dialog.Avatar, &source, &id, &position, &pageSize); err != nil {
+			&dialog.HasAttachments, &when, &dialog.Name, &dialog.Avatar, &source, &id, &position, &pageSize, &dialog.Phone, &dialog.Mode.Enabled, &dialog.Mode.DefaultHints, &dialog.Mode.Override); err != nil {
 			return nil, nil, 0, false, err
 		}
 		if dialog.Name == "" {
@@ -246,6 +286,11 @@ func loadDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dialo
 		}
 		if dialog.Name == "" {
 			dialog.Name = "Клиент"
+		}
+		if phone := bookingPhone(dialog.Phone); phone != "" {
+			dialog.Phone = "+" + phone
+		} else {
+			dialog.Phone = ""
 		}
 		dialog.Initials = dialogInitials(dialog.Name)
 		dialog.Source = channelBadge(source)

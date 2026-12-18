@@ -80,3 +80,7 @@ go test -run 'TestCapabilitiesDocument|TestSpecDocumentationExamples' -count=1
 ## Несколько вопросов в одном запросе
 
 TestClientQuestions сравнивает один текст и серию реплик с минутным интервалом, проверяет ветки Debug и передачу оператору без частичного ответа. TestClientQuestionBoundary проверяет ограничение истории, вложения и отсутствие повторов.
+
+## Режимы диалогов и поиск
+
+Проверка TestDialogModePanel покрывает общий режим, ручное переопределение, подсказки и выключатель. Для TestUmnicoWebhookAndHistoryPostgres задайте BARBIE_TEST_POSTGRES на изолированный тестовый PostgreSQL. Тест проверяет миграции, поиск по имени, номеру и сообщению, доступ оператора, разделение организаций, запись ошибки без Debug и отказ в прямом предпросмотре при выключенном боте. Проверки JavaScript запускаются командой node panel.test.cjs.

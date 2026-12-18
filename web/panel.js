@@ -321,6 +321,36 @@ function advanceLatestLocal(rows) {
   }
 }
 
+const chatMode = document.querySelector("#chat-mode");
+chatMode?.addEventListener("change", () => chatMode.form.requestSubmit());
+document.querySelector("#client-visits")?.addEventListener("click", () => document.querySelector("#visit-open").click());
+document.querySelector(".copy-phone")?.addEventListener("click", async event => {
+  const button = event.currentTarget;
+  try {
+    await navigator.clipboard.writeText(button.dataset.phone);
+    button.textContent = "Скопировано";
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(button.previousElementSibling);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    button.textContent = "Скопируйте вручную";
+  }
+  setTimeout(() => { button.textContent = "Копировать"; }, 2300);
+});
+
+const searchBox = document.querySelector("#dialog-search");
+const searchStatus = document.querySelector("#search-status");
+let searchTimer, searchPending = false, displayedSearch = "";
+searchBox?.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchStatus.textContent = "Поиск…";
+  searchTimer = setTimeout(() => {
+    searchPending = true;
+    refreshDialogs();
+  }, 300);
+});
+
 const dialogList = document.querySelector(".dialog-list");
 let dialogListMarkup = dialogList?.innerHTML;
 
@@ -371,29 +401,42 @@ dialogList?.addEventListener("click", event => {
 });
 
 async function refreshDialogs(button) {
-  if (document.hidden || (!button && busy) || refreshing) return;
+  if (document.hidden || (!button && busy && !searchPending) || refreshing) return;
+  const query = searchBox?.value.trim() || "";
+  const changedQuery = displayedSearch !== query;
+  searchPending = false;
   if (button) button.disabled = true;
   refreshing = true;
   try {
     const params = new URLSearchParams({list: ""});
-    if (dialogList.dataset.through !== "0") params.set("through", dialogList.dataset.through);
-    if (button) params.set("older", "");
-    const response = await fetch(location.pathname + "?" + params, {cache:"no-store"});
-    if (!response.ok || response.redirected) return;
+    if (!changedQuery && dialogList.dataset.through !== "0") params.set("through", dialogList.dataset.through);
+    if (button && !changedQuery) params.set("older", "");
+    const headers = query ? {"X-Dialog-Search": encodeURIComponent(query)} : {};
+    const response = await fetch(location.pathname + "?" + params, {cache:"no-store", headers});
+    if (!response.ok || response.redirected) throw new Error("list unavailable");
+    const mode = response.headers.get("X-Dialog-Mode");
+    if (mode && chatMode && mode !== chatMode.dataset.state) {
+      location.reload();
+      return;
+    }
     const template = document.createElement("template");
     template.innerHTML = await response.text();
+    if (query !== (searchBox?.value.trim() || "")) return;
+    if (searchStatus) searchStatus.textContent = "";
+    displayedSearch = query;
     const list = dialogList;
     const next = template.content.querySelector(".dialog-list");
     if (next) list.dataset.through = next.dataset.through;
-    if (next && dialogListMarkup !== next.innerHTML) {
+    if (next && (changedQuery || dialogListMarkup !== next.innerHTML)) {
       dialogListMarkup = next.innerHTML;
       const scroll = list.scrollTop;
       const offset = selectedDialogOffset(list);
       const aligned = offset !== null && Math.abs(offset) < 2;
       list.replaceChildren(...next.childNodes);
       watchAvatars(list);
-      positionSelectedDialog(list, aligned);
-      if (!aligned) list.scrollTop = scroll;
+      positionSelectedDialog(list, !changedQuery && aligned);
+      if (changedQuery) list.style.removeProperty("--dialog-tail");
+      if (changedQuery || !aligned) list.scrollTop = changedQuery ? 0 : scroll;
     }
     if (!button && historyPane && latestLocal) {
       for (let batch = 0; batch < 4; batch++) {
@@ -409,10 +452,13 @@ async function refreshDialogs(button) {
         if (!recent.Next) break;
       }
     }
-  } catch { /* Retry on the next refresh. */ }
+  } catch {
+    if (searchStatus) searchStatus.textContent = "Не удалось обновить диалоги. Повторяем…";
+  }
   finally {
     if (button) button.disabled = false;
     refreshing = false;
+    if (searchPending) void refreshDialogs();
     if (historyRetryQueued) {
       historyRetryQueued = false;
       void loadHistory(true);
@@ -421,8 +467,8 @@ async function refreshDialogs(button) {
 }
 if (dialogList) setInterval(refreshDialogs, 10000);
 
-const visitModal = document.getElementById("visit-modal");
-document.getElementById("visit-open")?.addEventListener("click", async () => {
+const visitModal = document.querySelector("#visit-modal");
+document.querySelector("#visit-open")?.addEventListener("click", async () => {
   const box = visitModal.querySelector(".visit-body");
   const controller = new AbortController();
   visitModal.addEventListener("close", () => controller.abort(), {once:true});

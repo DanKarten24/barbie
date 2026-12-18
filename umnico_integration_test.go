@@ -99,6 +99,7 @@ func TestUmnicoWebhookAndHistoryPostgres(t *testing.T) {
 		t.Fatalf("initial history = %+v, %v", latest, err)
 	}
 
+	testDialogControls(t, db, tenantID, dialog)
 	restarted := newMux()
 	statuses := make(chan int, 25)
 	for i := range 23 {
@@ -149,7 +150,12 @@ func TestUmnicoWebhookAndHistoryPostgres(t *testing.T) {
 	}
 
 	list, selected, cursor, more, err := loadDialogs(ctx, db, tenantID, dialog, 0, dialogPageSize)
-	if err != nil || len(list) != 50 || selected == nil || !selected.Selected || cursor == 0 || !more {
+	// A direct link loads through the selected dialog so it can be scrolled into view.
+	if err != nil || len(list) != 115 || selected == nil || !selected.Selected || !list[114].Selected || more {
+		t.Fatalf("deep link has %d dialogs, more %t, %v", len(list), more, err)
+	}
+	list, _, cursor, more, err = loadDialogs(ctx, db, tenantID, dialogKey{}, 0, dialogPageSize)
+	if err != nil || len(list) != 50 || cursor == 0 || !more {
 		t.Fatalf("first page has %d dialogs, cursor %d, more %t, %v", len(list), cursor, more, err)
 	}
 	firstDialog := list[0].dialogKey
@@ -159,11 +165,11 @@ func TestUmnicoWebhookAndHistoryPostgres(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	list, _, cursor, more, err = loadDialogs(ctx, db, tenantID, dialog, cursor, 0)
+	list, _, cursor, more, err = loadDialogs(ctx, db, tenantID, dialogKey{}, cursor, 0)
 	if err != nil || len(list) != 51 || list[1].dialogKey != firstDialog || !more {
 		t.Fatalf("refresh has %d dialogs, more %t, %v", len(list), more, err)
 	}
-	list, _, cursor, more, err = loadDialogs(ctx, db, tenantID, dialog, cursor, dialogPageSize)
+	list, _, cursor, more, err = loadDialogs(ctx, db, tenantID, dialogKey{}, cursor, dialogPageSize)
 	if err != nil || len(list) != 101 || !more {
 		t.Fatalf("second page has %d dialogs, more %t, %v", len(list), more, err)
 	}
@@ -196,8 +202,8 @@ func TestUmnicoWebhookAndHistoryPostgres(t *testing.T) {
 				t.Fatalf("history endpoint: %+v, %v", page, err)
 			}
 		case "?list":
-			if body := response.Body.String(); strings.Count(body, "class=\"dialog-link\"") != 50 || strings.Contains(body, "chat-history") || !strings.Contains(body, "Загрузить старее") {
-				t.Fatal("dialog list response did not contain the first 50 links and the load more button")
+			if body := response.Body.String(); strings.Count(body, "class=\"dialog-link\"") != 116 || strings.Contains(body, "chat-history") || strings.Contains(body, "Загрузить старее") {
+				t.Fatal("dialog list response did not include the selected conversation at the end")
 			}
 		default:
 			if body := response.Body.String(); !strings.Contains(body, "<small>"+view.contains+"</small>") {
