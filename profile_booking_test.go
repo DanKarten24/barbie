@@ -23,6 +23,66 @@ func (c *profileCatalogFixture) loadClientVisits(_ context.Context, _ []BookingB
 	return c.visits,"cache",c.err
 }
 
+func TestDatedProfileOffer(t *testing.T) {
+	now := time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)
+	ctx := withDialogIdentity(context.Background(), nil, credentialStore{}, 1, dialogKey{Provider: "umnico"}, "", "", false)
+	ctx.Value(dialogIdentityKey{}).(*dialogIdentity).lookup = func(context.Context) (string, string) { return "79990000001", "confirmed" }
+	c := &profileCatalogFixture{menu: []BookingService{
+		{ID: 1, Name: "Маникюр + гель-лак + укрепление гелем"},
+		{ID: 2, Name: "Маникюр без покрытия"},
+	}}
+	for i := 0; i < 8; i++ {
+		c.visits = append(c.visits, BookingAppointment{ID: int64(i+1), BranchID: 2, Attendance: 1,
+			StartAt: now.AddDate(0, 0, -i-1), Services: []BookingService{c.menu[i/4]}})
+	}
+	run := func(prev botState, date string) botTurn {
+		d := botDecision{Intent: "intent_booking_create", Date: date, RequestedService: "маникюр"}
+		return botRun(ctx, c, scriptedBotModel{decision: d}, prev, "Маникюр "+date, botID(), now, true)
+	}
+	const day = "2026-12-24"
+	check := func(turn botTurn) {
+		t.Helper()
+		if turn.State.Step != "slot" || len(turn.State.Options) != 2 || turn.State.Selected != nil ||
+			!strings.Contains(turn.Reply, c.menu[0].Name) || !strings.Contains(turn.Reply, "Арбат") {
+			t.Fatalf("unexpected offer %s %s %+v", turn.State.Step, turn.Reply, turn.State.Options)
+		}
+		for _, slot := range turn.State.Options {
+			if slot.BranchID != 2 || slot.ServiceID != 1 || slot.StartAt.Format(time.DateOnly) != day ||
+				!strings.Contains(turn.Reply, slot.StartAt.Format("15:04")) {
+				t.Fatal(slot, turn.Reply)
+			}
+		}
+	}
+	first := run(botState{}, day)
+	check(first)
+	if first.ProfileReport == nil || first.ProfileReport.Prediction.ServiceConfidence != "medium" || first.ProfileReport.Prediction.ServiceVisits != 4 {
+		t.Fatal("expected medium confidence and four matching visits")
+	}
+	pending := run(botState{}, "")
+	if pending.State.Step != "branch" || len(c.queries) != 1 {
+		t.Fatal(pending.Reply)
+	}
+	check(run(pending.State, day))
+	src := maps.Clone(activeSpecBundle.Sources)
+	setSpecTestValue(t, src, routerSpecPath, 5, "bot_client_profile", "dated_service_min_visits")
+	changed, err := compileSpecBundle(specBundle{Sources: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := activeSpecBundle
+	defer func() { activeSpecBundle = old }()
+	activeSpecBundle = changed
+	if turn := run(botState{}, day); turn.State.Step != "branch" || len(c.queries) != 2 {
+		t.Fatal(turn.Reply)
+	}
+	for _, invalid := range []any{nil, 0, 101, 2.5, "3"} {
+		setSpecTestValue(t, src, routerSpecPath, invalid, "bot_client_profile", "dated_service_min_visits")
+		if _, err := compileSpecBundle(specBundle{Sources: src}); err == nil || !strings.Contains(err.Error(), "dated_service_min_visits") {
+			t.Fatal(invalid, err)
+		}
+	}
+}
+
 func TestClientProfileEndToEnd(t *testing.T) {
 	now := time.Date(2026,12,15,7,0,0,0,time.UTC)
 	ctx := withDialogIdentity(context.Background(),nil,credentialStore{},1,dialogKey{Provider:"umnico"},"","",false)

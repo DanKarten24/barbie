@@ -13,6 +13,12 @@ type profileSuggestion struct {
 	Address, Request string
 	Services []serviceProposal
 	Awaiting, GuessedBranch bool
+	DatedServiceVisits int `json:",omitempty"`
+}
+
+func (s *profileSuggestion) canSearchDate(d botDecision) bool {
+	return s != nil && s.Awaiting && d.Date != "" && !d.DateNeedsClarification &&
+		s.DatedServiceVisits >= int(activeSpecBundle.profile.DatedServiceMinVisits)
 }
 
 type profileReport struct {
@@ -162,6 +168,9 @@ func makeProfileSuggestion(p clientProfile, branches []BookingBranch, menus map[
 		if len(s.Services) > 0 {
 			report.Services = s.title()
 			s.Awaiting = s.Awaiting || pred.ServiceConfidence == "medium" && serviceKey(s.title()) != serviceKey(request)
+			if pred.BranchConfidence == "high" && pred.ServiceConfidence == "medium" && pred.Basis == "service" {
+				s.DatedServiceVisits = pred.ServiceVisits
+			}
 		}
 	}
 	if s.Address == "" || !s.GuessedBranch && len(s.Services) == 0 {

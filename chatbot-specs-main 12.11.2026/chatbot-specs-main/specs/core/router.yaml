@@ -708,6 +708,8 @@ bot_client_profile:
   high_min_visits: 1
   high_share_percent: 70
   medium_share_percent: 50
+  # При высокой уверенности в филиале и средней в услуге сразу показать окна на названную дату.
+  dated_service_min_visits: 3
   split: '\s*(?:\+|,|;)\s*|\s+и\s+'
   # Only whole, unqualified requests may be specialised from prior visits.
   # Service names and directions apply to the current branch catalogue.

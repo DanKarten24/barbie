@@ -7,7 +7,20 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
+
+type datedVisitCount int
+
+func (n *datedVisitCount) UnmarshalYAML(node *yaml.Node) error {
+	var value int
+	if node.ShortTag() != "!!int" || node.Decode(&value) != nil {
+		return fmt.Errorf("bot_client_profile.dated_service_min_visits requires an integer")
+	}
+	*n = datedVisitCount(value)
+	return nil
+}
 
 type profileFamily struct {
 	Request string `yaml:"request"`
@@ -29,6 +42,7 @@ type clientProfilePolicy struct {
 	HighMinVisits int `yaml:"high_min_visits"`
 	HighShare int `yaml:"high_share_percent"`
 	MediumShare int `yaml:"medium_share_percent"`
+	DatedServiceMinVisits datedVisitCount `yaml:"dated_service_min_visits"`
 	Split string `yaml:"split"`
 	Families []profileFamily `yaml:"families"`
 	Directions map[string]string `yaml:"directions"`
@@ -50,6 +64,7 @@ func (p *clientProfilePolicy) compile(source string) error {
 		{"high_min_visits",p.HighMinVisits,1,100},
 		{"high_share_percent",p.HighShare,51,100},
 		{"medium_share_percent",p.MediumShare,1,p.HighShare-1},
+		{"dated_service_min_visits",int(p.DatedServiceMinVisits),1,100},
 	} {
 		if v.n < v.min || v.n > v.max { return invalid(v.key) }
 	}

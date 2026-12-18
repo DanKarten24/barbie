@@ -1964,10 +1964,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		state.ProfileSuggestion = nil
 		if canSuggest && pending.compatible(d, request) && (fixed == 0 || fixed == pending.BranchID) &&
 			(d.MasterLevel == "" || d.MasterLevel == previous.MasterLevel) &&
-			(!pending.Awaiting || previous.Step == "branch" && d.Confirm) {
+			(!pending.Awaiting || previous.Step == "branch" && (d.Confirm || pending.canSearchDate(d))) {
 			copy := *pending
 			if copy.Awaiting {
-				copy.Awaiting, copy.GuessedBranch, d.Confirm = false, false, false
+				copy.GuessedBranch = copy.GuessedBranch && !d.Confirm
+				copy.Awaiting, d.Confirm = false, false
 			}
 			state.ProfileSuggestion = &copy
 		} else {
@@ -1995,6 +1996,10 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				if readErr != nil {
 					addEvent("client-profile", "error", "Не удалось обновить профиль посещений · "+safeCause(readErr), started)
 				} else if report != nil {
+					if suggestion.canSearchDate(d) {
+						suggestion.Awaiting = false
+						report.Decision = "Проверить окна на указанную дату по истории посещений"
+					}
 					state.ProfileSuggestion = suggestion
 					addEvent("client-profile", "ok", report.Decision, started).Detail = report.Source
 					if detailed {
