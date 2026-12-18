@@ -536,7 +536,7 @@ function applyQueue(next) {
   }
   if (resolveChat) {
     const active = ["queued","running"].includes(data.draft);
-    resolveChat.parentElement.hidden = data.pending !== "true" && !active;
+    resolveChat.parentElement.hidden = ["handoff","taken"].includes(data.draft) || (data.pending !== "true" && !active);
     resolveChat.parentElement.querySelector("span").textContent = active ? "В работе у бота" : "Ждёт ответа";
   }
 }

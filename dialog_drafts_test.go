@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -150,7 +151,18 @@ func testLiveDrafts(t *testing.T, db *sql.DB, org int64, key dialogKey, add func
 		t.Fatal("handoff changed inherited mode", mode.State(), err)
 	}
 	add(12, false)
-	status("queued")
+	head := status("")
+	post("finish", recovered.Message, recovered.Token)
+	post("start", head, "")
+	checkPanel("Принять чат", false)
+	post("take", head, recovered.Token)
+	checkPanel("У оператора", false)
+	post("finish", head, "wrong")
+	checkPanel("У оператора", false)
+	post("finish", head, recovered.Token)
+	checkPanel("Вопрос закрыт", false)
+	post("start", head, "")
+	status("")
 	exec("UPDATE dialog_profiles SET hints_override=true WHERE tenant_id=$1")
 	add(13, false)
 	j = claim()
@@ -162,6 +174,15 @@ func testLiveDrafts(t *testing.T, db *sql.DB, org int64, key dialogKey, add func
 		t.Fatal("handoff changed explicit mode", mode.State(), err)
 	}
 	add(14, true)
+	checkPanel("Принять чат", false)
+	head = status("")
+	post("take", head, j.Token)
+	q = chatQueue{Filter: "waiting"}
+	rows, _, _, _, err = queuedDialogs(ctx, db, org, key, 0, 50, "", &q)
+	if err != nil || q.Waiting != 1 || q.Bot != 0 || len(rows) != 1 || rows[0].DraftStatus != "taken" {
+		t.Fatal("handoff disappeared after operator reply", q, err)
+	}
+	post("finish", head, j.Token)
 	checkPanel("Ждём ответа клиента", false)
 	add(15, false)
 	status("queued")
@@ -184,6 +205,55 @@ func testLiveDrafts(t *testing.T, db *sql.DB, org int64, key dialogKey, add func
 	status("")
 	checkPanel("Вопрос закрыт", false)
 	testRequestSummary(t, db, org, key, j.Message)
+	testRecoverSentState(t, db, org, draftConversationID(key))
+}
+
+func TestDeliveredQuestionFormatting(t *testing.T) {
+	const question = "Стрижка · филиал 2 · 09:00\nПодтвердите выбор"
+	for _, text := range []string{" Стрижка\u00a0· филиал 2 · 09:00 \r\n\r\nПодтвердите\tвыбор ", "Стрижка · филиал 2 · 09:00 Подтвердите выбор"} {
+		if !matchesSentOffer(dialogMessage{Outgoing: true, Text: text}, previewReplyHash(question)) {
+			t.Fatal("formatting broke offer")
+		}
+	}
+	for _, change := range []string{"10:00", "09:30", "0 9:00", "09:00 отмена"} {
+		if matchesSentOffer(dialogMessage{Outgoing: true, Text: strings.ReplaceAll(question, "09:00", change)}, previewReplyHash(question)) {
+			t.Fatal("edited offer accepted")
+		}
+	}
+}
+
+func testRecoverSentState(t *testing.T, db *sql.DB, org int64, id string) {
+	t.Helper()
+	now := time.Now().UTC()
+	const question = "Услуга · филиал 2 · 09:00\nПодтвердите выбор"
+	s := botState{Version: 5, SpecsVersion: botSpecsVersion, Intent: "intent_booking_create", Step: "confirmation",
+		PreviewSource: "client", PreviewReplyHash: legacyReplyHash(question), OfferID: "original", OfferAt: now,
+		Selected: &BookingSlot{MasterID: 1, StartAt: now.Add(time.Hour)}}
+	raw, err := json.Marshal(botTurn{State: s, Reply: question})
+	if err != nil { t.Fatal(err) }
+	if _, err := db.Exec(`INSERT INTO pilot_turns(tenant_id,login,conversation_id,version,request_id,turn,created_at)
+		VALUES($1,'',$2,5,'original',$3,$4),($1,'',$2,6,'retry','{}',$4)`, org, id, raw, now); err != nil {
+		t.Fatal(err)
+	}
+	ts := now.Format(time.RFC3339Nano)
+	m := []dialogMessage{{Local:"client", Timestamp:ts}, {Outgoing:true, Text:"Услуга · филиал 2 · 09:00 \r\n\nПодтвердите выбор", Timestamp:ts}, {Local:"plus",Text:"+",Timestamp:ts}}
+	recoverOffer := func(tenant int64, chat string, want bool) {
+		t.Helper()
+		data, err := recoverSentState(t.Context(), db, tenant, "", chat, 6, m)
+		if err != nil || (data != nil) != want { t.Fatal("incorrect recovery", err, want) }
+		if want {
+			base, _ := previewBookingContext(data, 6, m)
+			if base.Version != 6 || base.OfferID != "original" || !base.pendingConfirmation(now) {
+				t.Fatal("lost selected slot during retry")
+			}
+		}
+	}
+	recoverOffer(org, id, true)
+	recoverOffer(org+1, id, false)
+	recoverOffer(org, id+"-other", false)
+	m[1].Text = strings.ReplaceAll(m[1].Text, "09:00", "11:00")
+	recoverOffer(org, id, false)
+	if _, err := db.Exec("DELETE FROM pilot_turns WHERE tenant_id=$1 AND login='' AND conversation_id=$2 AND version IN (5,6)", org, id); err != nil { t.Fatal(err) }
 }
 
 func testRequestSummary(t *testing.T, db *sql.DB, org int64, key dialogKey, last int64) {

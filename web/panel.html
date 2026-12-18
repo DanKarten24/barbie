@@ -257,7 +257,7 @@
             <div class="visit-body" aria-live="polite"></div>
           </dialog>
         </header>
-        <div class="queue-action" {{if not (or .Waiting (eq .DraftStatus "queued") (eq .DraftStatus "running"))}}hidden{{end}}>
+        <div class="queue-action" {{if or (eq .DraftStatus "handoff") (eq .DraftStatus "taken") (not (or .Waiting (eq .DraftStatus "queued") (eq .DraftStatus "running")))}}hidden{{end}}>
           <span>{{if .Waiting}}Ждёт ответа{{else}}В работе у бота{{end}}</span>
           <button type="button" id="resolve-chat" disabled>Ответ не нужен</button>
         </div>
@@ -411,7 +411,7 @@
       {{if eq .DraftStatus "silent"}}<small>Ответ не нужен</small>
       {{else if eq .DraftStatus "running"}}<small>Бот отвечает</small>
       {{else if eq .DraftStatus "queued"}}<small>В очереди</small>
-      {{else if .Waiting}}<small class="queue-wait">{{if eq .DraftStatus "ready"}}Проверить ответ{{else if eq .DraftStatus "handoff"}}Передан оператору{{else if eq .DraftStatus "failed"}}Ошибка бота{{else}}Ждёт ответа{{end}}</small>{{end}}
+      {{else if .Waiting}}<small class="queue-wait">{{if eq .DraftStatus "ready"}}Проверить ответ{{else if eq .DraftStatus "handoff"}}Передан оператору{{else if eq .DraftStatus "taken"}}У оператора{{else if eq .DraftStatus "failed"}}Ошибка бота{{else}}Ждёт ответа{{end}}</small>{{end}}
       {{if .Mode.Override.Valid}}
         {{if .Mode.Hints}}<small class="mode-hints">Полуавто</small>{{else}}<small>Оператор</small>{{end}}
       {{end}}
@@ -461,19 +461,26 @@
     {{else if eq .Status "running"}}<span class="draft-spinner" aria-hidden="true"></span><span role="status">Бот формирует ответ…</span>
     {{else if not .Status}}<button data-command="start">Сформировать ответ</button>
     {{else}}
-      <strong>{{if eq .Status "silent"}}Бот решил, что ответ не нужен{{else if eq .Status "failed"}}Не удалось подготовить ответ{{else if eq .Status "handoff"}}Передано оператору{{else if eq .Status "rejected"}}Черновик отклонён{{else}}<svg class="ai-star" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3Q11 12 19 13Q11 14 10 23Q9 14 1 13Q9 12 10 3M19 0Q20 5 24 6Q20 7 19 12Q18 7 14 6Q18 5 19 0"/></svg>Черновик от AI{{end}}</strong>
+      <strong>{{if eq .Status "silent"}}Бот решил, что ответ не нужен{{else if eq .Status "failed"}}Не удалось подготовить ответ{{else if eq .Status "taken"}}У оператора{{else if eq .Status "handoff"}}Передано оператору{{else if eq .Status "rejected"}}Черновик отклонён{{else}}<svg class="ai-star" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3Q11 12 19 13Q11 14 10 23Q9 14 1 13Q9 12 10 3M19 0Q20 5 24 6Q20 7 19 12Q18 7 14 6Q18 5 19 0"/></svg>Черновик от AI{{end}}</strong>
       <div class="draft-tools">
-        {{if ne .Status "handoff"}}<button type="button" class="draft-tool" data-command="retry" title="Сформировать заново" aria-label="Сформировать заново">{{template "draft-refresh-icon"}}</button>{{end}}
+        {{if not .Handoff}}<button type="button" class="draft-tool" data-command="retry" title="Сформировать заново" aria-label="Сформировать заново">{{template "draft-refresh-icon"}}</button>{{end}}
         {{if and .Debug .Turn.TraceID}}{{template "draft-debug-icon"}}{{end}}
       </div>
     {{end}}
   </div>
   {{if .Turn.TraceID}}{{template "draft-body" .}}{{end}}
-  {{if and .Turn.Messages (not .Turn.NoReply) (not .Error) (or (eq .Status "ready") (eq .Status "handoff"))}}
+  {{if and .Turn.Messages (not .Turn.NoReply) (not .Error) (or (eq .Status "ready") .Handoff)}}
   <div class="ai-actions">
     <button type="button" class="ai-send"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></svg>Отправить</button>
     <button type="button" class="ai-edit"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 16 13-13 4 4-13 13-5 1zM14 6l4 4"/></svg>Редактировать</button>
     {{if eq .Status "ready"}}<button type="button" data-command="reject"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg>Отклонить</button>{{end}}
+  </div>
+  {{end}}
+  {{if .Handoff}}
+  <div class="handoff-actions">
+    {{if not .Taken}}<button type="button" data-command="take">Принять чат</button>{{end}}
+    <button type="button" data-command="finish" title="Закрыть обращение. Следующее сообщение будет обработано по настройкам чата">Завершить</button>
+    <span>Бот на паузе</span>
   </div>
   {{end}}
   <small role="status" class="draft-feedback"></small>
@@ -484,7 +491,8 @@
   {{with .Turn.HistoryContext}}{{if not .Complete}}<p role="status">История загружена частично. Проверьте переписку перед использованием ответа.</p>{{end}}{{end}}
   {{if .Error}}<p>{{.Error}}</p>{{else if not .Turn.NoReply}}
     {{range .Turn.Messages}}<article class="chat-bubble bot-example"><p>{{.Text}}</p></article>{{end}}
-    {{with .Turn.PanelHandoffReason}}<p class="handoff-reason">{{.}}</p>{{end}}
+  {{end}}
+  {{if not .Error}}{{with .Turn.PanelHandoffReason}}<p class="handoff-reason">{{.}}</p>{{end}}
   {{end}}
   {{if and .Debug .Turn.TraceID}}
   <template data-debug-content>{{template "preview-debug" .Turn}}</template>

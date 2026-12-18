@@ -27,7 +27,7 @@ func scheduleIncomingDraft(ctx context.Context, tx *sql.Tx, org int64, key dialo
 	limits := activeSpecBundle.modelLimits
 	_, err := tx.ExecContext(ctx, `
 		UPDATE dialog_profiles p SET draft_message=m.id, draft_token='', draft_trace='', draft_attempts=0,
-			draft_status=CASE WHEN NOT m.outgoing AND btrim(m.body)<>'' AND t.dialog_bot_enabled
+			draft_status=CASE WHEN p.handoff_trace='' AND NOT m.outgoing AND btrim(m.body)<>'' AND t.dialog_bot_enabled
 				AND coalesce(p.hints_override,t.dialog_hints) AND m.sent_at>=t.draft_started_at
 				AND m.sent_at>=now()-make_interval(hours=>$7) AND m.sent_at<=now()+interval '5 minutes'
 				AND p.resolved_message_id IS DISTINCT FROM m.id THEN 'queued' ELSE '' END,
@@ -56,6 +56,29 @@ func requestDraft(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, a
 		}
 		message, err := strconv.ParseInt(r.PostForm.Get("message"), 10, 64)
 		action := r.PostForm.Get("action")
+		if err == nil && message > 0 && (action == "take" || action == "finish") {
+			var saved int64
+			err = db.QueryRowContext(r.Context(), `UPDATE dialog_profiles p SET
+				handoff_taken=($7='take'),handoff_trace=CASE WHEN $7='take' THEN handoff_trace ELSE '' END,
+				resolved_message_id=CASE WHEN $7='finish' THEN $5 ELSE resolved_message_id END,
+				draft_status=CASE WHEN $7='finish' THEN '' ELSE draft_status END,
+				draft_token=CASE WHEN $7='finish' THEN '' ELSE draft_token END,
+				draft_trace=CASE WHEN $7='finish' THEN '' ELSE draft_trace END
+				WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4
+				AND handoff_trace<>'' AND handoff_trace=$6
+				AND $5=(SELECT id FROM messages WHERE tenant_id=$1 AND provider=$2 AND account_id=$3
+					AND conversation_id=$4 ORDER BY sent_at DESC,id DESC LIMIT 1)
+				RETURNING tenant_id`, org.ID, r.PathValue("provider"), r.PathValue("account"),
+				r.PathValue("conversation"), message, r.PostForm.Get("token"), action).Scan(&saved)
+			if errors.Is(err, sql.ErrNoRows) {
+				w.Header().Set("X-Chat-Changed", "1")
+			} else if err != nil {
+				panelError(w, "Не удалось изменить состояние передачи оператору", 503, err)
+				return
+			}
+			w.WriteHeader(204)
+			return
+		}
 		if err != nil || message <= 0 || (action != "start" && action != "retry" && action != "reject") {
 			panelError(w, "Некорректное действие с черновиком", 400)
 			return
@@ -68,7 +91,7 @@ func requestDraft(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, a
 			FROM tenants t WHERE t.id=p.tenant_id AND t.dialog_bot_enabled AND coalesce(p.hints_override,t.dialog_hints)
 			AND p.tenant_id=$1 AND p.provider=$2 AND p.account_id=$3 AND p.conversation_id=$4
 			AND p.resolved_message_id IS DISTINCT FROM $5
-			AND $5=(SELECT CASE WHEN NOT outgoing AND btrim(body)<>'' THEN id END FROM messages
+			AND p.handoff_trace='' AND $5=(SELECT CASE WHEN NOT outgoing AND btrim(body)<>'' THEN id END FROM messages
 				WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4 ORDER BY sent_at DESC,id DESC LIMIT 1)
 			AND (($6='start' AND (p.draft_message IS DISTINCT FROM $5 OR p.draft_status IN ('','queued')))
 				OR (p.draft_message=$5 AND p.draft_token=$7 AND
@@ -91,7 +114,7 @@ func claimDraft(ctx context.Context, db *sql.DB) (*draftJob, error) {
 		WITH candidate AS (
 			SELECT p.tenant_id,p.provider,p.account_id,p.conversation_id
 			FROM dialog_profiles p
-			WHERE draft_status IN ('queued','running') AND draft_due<=now()
+			WHERE handoff_trace='' AND draft_status IN ('queued','running') AND draft_due<=now()
 			AND (draft_lease IS NULL OR draft_lease<now())
 			ORDER BY draft_due,draft_message LIMIT 1 FOR UPDATE OF p SKIP LOCKED
 		)
@@ -139,11 +162,12 @@ func (j *draftJob) publish(ctx context.Context, tx *sql.Tx, turn botTurn) error 
 		return err
 	}
 	var saved int64
-	// A handoff belongs to this message. Only an explicit mode command changes the chat preference.
-	err := tx.QueryRowContext(ctx, `UPDATE dialog_profiles p SET draft_status=$7,draft_trace=$6,draft_lease=NULL
+	// A handoff survives later messages without changing the configured mode.
+	err := tx.QueryRowContext(ctx, `UPDATE dialog_profiles p SET draft_status=$7,draft_trace=$6,draft_lease=NULL,
+		handoff_trace=CASE WHEN $7='handoff' THEN $6 ELSE '' END
 		FROM tenants t WHERE t.id=p.tenant_id AND t.dialog_bot_enabled AND coalesce(p.hints_override,t.dialog_hints)
 			AND p.tenant_id=$1 AND p.provider=$2 AND p.account_id=$3 AND p.conversation_id=$4
-			AND p.draft_message=$5 AND p.draft_token=$6 AND p.draft_status='running'
+			AND p.handoff_trace='' AND p.draft_message=$5 AND p.draft_token=$6 AND p.draft_status='running'
 			AND p.resolved_message_id IS DISTINCT FROM $5
 			AND $5=(SELECT CASE WHEN NOT outgoing THEN id END FROM messages WHERE tenant_id=$1 AND provider=$2
 				AND account_id=$3 AND conversation_id=$4 ORDER BY sent_at DESC,id DESC LIMIT 1)
@@ -236,6 +260,7 @@ func (j *draftJob) run(parent context.Context, db *sql.DB, credentials credentia
 }
 
 type draftView struct {
+	Handoff, Taken, StaleReply bool
 	dialogPreviewPage
 	Message       int64
 	Status, Token string
@@ -249,9 +274,12 @@ func readDraft(w http.ResponseWriter, r *http.Request, db *sql.DB, org tenant, u
 	var view draftView
 	var raw, payloads []byte
 	var inactive string
-	err := db.QueryRowContext(r.Context(), `SELECT m.id,p.draft_status,p.draft_token,
+	err := db.QueryRowContext(r.Context(), `SELECT m.id,p.draft_status,coalesce(nullif(p.handoff_trace,''),p.draft_token),
+		p.handoff_trace<>'',p.handoff_taken,p.handoff_trace<>'' AND
+		    (p.draft_trace<>p.handoff_trace OR p.draft_message IS DISTINCT FROM m.id OR m.outgoing OR NOT t.dialog_bot_enabled),
 		greatest(0,ceil(extract(epoch from (p.draft_due-clock_timestamp())))::int),
-		CASE WHEN NOT t.dialog_bot_enabled THEN 'disabled'
+		CASE WHEN p.handoff_trace<>'' THEN ''
+		     WHEN NOT t.dialog_bot_enabled THEN 'disabled'
 		     WHEN m.outgoing THEN 'answered'
 		     WHEN p.resolved_message_id=m.id THEN 'resolved'
 		     WHEN btrim(m.body)='' THEN 'no_text'
@@ -264,13 +292,19 @@ func readDraft(w http.ResponseWriter, r *http.Request, db *sql.DB, org tenant, u
 	FROM dialog_profiles p JOIN tenants t ON t.id=p.tenant_id
 	JOIN LATERAL (SELECT id,outgoing,body FROM messages WHERE tenant_id=$1 AND provider=$2
 		AND account_id=$3 AND conversation_id=$4 ORDER BY sent_at DESC,id DESC LIMIT 1) m ON true
-	LEFT JOIN pilot_turns b ON b.tenant_id=p.tenant_id AND b.login=$7 AND b.conversation_id=$8 AND b.request_id=p.draft_trace
-	LEFT JOIN bot_debug_traces d ON d.tenant_id=p.tenant_id AND d.trace_id=p.draft_trace AND d.expires_at>now()
+	LEFT JOIN pilot_turns b ON b.tenant_id=p.tenant_id AND b.login=$7 AND b.conversation_id=$8 AND b.request_id=coalesce(nullif(p.handoff_trace,''),p.draft_trace)
+	LEFT JOIN bot_debug_traces d ON d.tenant_id=p.tenant_id AND d.trace_id=b.request_id AND d.expires_at>now()
 	WHERE p.tenant_id=$1 AND p.provider=$2 AND p.account_id=$3 AND p.conversation_id=$4`,
 		org.ID, key.Provider, key.AccountID, key.ConversationID, activeSpecBundle.modelLimits.DraftWarnMinutes, user.Role == "admin", draftLogin, draftConversationID(key)).
-		Scan(&view.Message, &view.Status, &view.Token, &view.Seconds, &inactive, &raw, &view.Warn, &view.WarnAfter, &payloads)
+		Scan(&view.Message, &view.Status, &view.Token, &view.Handoff, &view.Taken, &view.StaleReply, &view.Seconds, &inactive, &raw, &view.Warn, &view.WarnAfter, &payloads)
 	if errors.Is(err, sql.ErrNoRows) {
 		inactive, err = "idle", nil
+	}
+	if view.Handoff {
+		view.Status = "handoff"
+		if view.Taken {
+			view.Status = "taken"
+		}
 	}
 	if err == nil && inactive != "" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -279,6 +313,9 @@ func readDraft(w http.ResponseWriter, r *http.Request, db *sql.DB, org tenant, u
 	}
 	if err == nil && len(raw) > 0 {
 		err = json.Unmarshal(raw, &view.Turn)
+		if view.StaleReply {
+			view.Turn.Replies, view.Turn.Reply = nil, ""
+		}
 	}
 	if err == nil && user.Role == "admin" && view.Turn.TraceID != "" {
 		view.Debug, err = botDebugEnabled(r.Context(), db, org.ID)

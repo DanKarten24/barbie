@@ -136,7 +136,7 @@ func updateChatQueue(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant
 		err = db.QueryRowContext(r.Context(), `UPDATE dialog_profiles p
 			SET read_message_id=$5, resolved_message_id=CASE WHEN $6 THEN $5 ELSE resolved_message_id END
 			WHERE p.tenant_id=$1 AND p.provider=$2 AND p.account_id=$3 AND p.conversation_id=$4
-			AND $5=(SELECT CASE WHEN NOT outgoing THEN id END FROM messages
+			AND (NOT $6 OR p.handoff_trace='') AND $5=(SELECT CASE WHEN NOT outgoing THEN id END FROM messages
 				WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4
 				ORDER BY sent_at DESC, id DESC LIMIT 1)
 			RETURNING read_message_id`, current.ID, r.PathValue("provider"), r.PathValue("account"),
@@ -635,11 +635,11 @@ func queuedDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 			ORDER BY provider, account_id, conversation_id, sent_at DESC, id DESC
 		), latest AS (
 			SELECT h.*, COALESCE(n.name, '') AS client_name,
-				job.status,coalesce(p.draft_token,'') AS token,
+				job.status,coalesce(nullif(p.handoff_trace,''),p.draft_token,'') AS token,
 				NOT h.outgoing AND h.sent_at >= t.queue_started_at AND p.read_message_id IS DISTINCT FROM h.id AND job.status <> 'silent' AS unread,
-				NOT h.outgoing AND (h.sent_at >= t.queue_started_at OR job.status<>'') AND p.resolved_message_id IS DISTINCT FROM h.id AND job.status NOT IN ('queued','running','silent') AS waiting,
+				job.status IN ('handoff','taken') OR NOT h.outgoing AND (h.sent_at >= t.queue_started_at OR job.status<>'') AND p.resolved_message_id IS DISTINCT FROM h.id AND job.status NOT IN ('queued','running','silent') AS waiting,
 				job.status IN ('queued','running','silent') AS bot,
-				NOT h.outgoing AND btrim(h.body)<>'' AND p.resolved_message_id IS DISTINCT FROM h.id AND t.dialog_bot_enabled AND (coalesce(p.hints_override,t.dialog_hints) OR job.status='handoff') AS can_draft,
+				job.status IN ('handoff','taken') OR NOT h.outgoing AND btrim(h.body)<>'' AND p.resolved_message_id IS DISTINCT FROM h.id AND t.dialog_bot_enabled AND (coalesce(p.hints_override,t.dialog_hints) OR job.status='handoff') AS can_draft,
 				(strpos(lower(n.name),lower($8))>0 OR $8::text='' OR strpos(lower(p.display_name),lower($8))>0
 				OR ($9::text<>'' AND strpos(COALESCE(NULLIF(p.phone,''),p.manual_phone),$9)>0)
 				OR EXISTS (SELECT 1 FROM messages m WHERE m.tenant_id=$1 AND m.provider=h.provider
@@ -647,7 +647,7 @@ func queuedDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 					AND (strpos(lower(m.body),lower($8))>0 OR (NOT m.outgoing AND strpos(lower(m.sender),lower($8))>0)))) IS TRUE AS found
 			FROM heads h JOIN tenants t ON t.id=$1
 			LEFT JOIN dialog_profiles p ON p.tenant_id=$1 AND p.provider=h.provider AND p.account_id=h.account_id AND p.conversation_id=h.conversation_id
-			CROSS JOIN LATERAL (SELECT CASE WHEN p.draft_message=h.id AND t.dialog_bot_enabled THEN p.draft_status ELSE '' END AS status) job
+			CROSS JOIN LATERAL (SELECT CASE WHEN p.handoff_taken THEN 'taken' WHEN p.handoff_trace<>'' THEN 'handoff' WHEN p.draft_message=h.id AND t.dialog_bot_enabled THEN p.draft_status ELSE '' END AS status) job
 			LEFT JOIN chat_client_names n ON p.provider='umnico' AND n.tenant_id=p.tenant_id AND n.account_id=p.account_id
 				AND n.customer_id=p.umnico_customer_id AND n.phone=p.umnico_phone AND n.phone=p.phone
 		), filtered AS (
@@ -1130,6 +1130,17 @@ func generateDialogPreview(ctx context.Context, db *sql.DB, credentials credenti
 	var history []dialogPreviewLine
 	if through == 0 {
 		state, history = previewBookingContext(stored, version, messages)
+		if state.PreviewReplyHash == "" {
+			recovered, lookupErr := recoverSentState(ctx, db, current.ID, user.Login, id, version, messages)
+			if lookupErr != nil {
+				page.Error = "Не удалось проверить отправленное предложение."
+				return
+			}
+			if recovered != nil {
+				stored = recovered
+				state, history = previewBookingContext(stored, version, messages)
+			}
+		}
 	} else {
 		history = dialogReplayHistory(messages[max(0, len(messages)-1-activeSpecBundle.modelLimits.RecentMessages):len(messages)-1])
 	}
@@ -1253,7 +1264,13 @@ func dialogReplayHistory(messages []dialogMessage) []dialogPreviewLine {
 	return history
 }
 
+// Compare the same words, in the same order. Providers may reflow lines
+// or change whitespace between reply blocks. Never join separate tokens.
 func previewReplyHash(reply string) string {
+	return legacyReplyHash(strings.Join(strings.Fields(reply), " "))
+}
+
+func legacyReplyHash(reply string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimSpace(reply))))
 }
 
@@ -1265,7 +1282,7 @@ func previewCancellationContinuation(stored []byte, messages []dialogMessage) (b
 	}
 	source, question, answer := messages[len(messages)-3], messages[len(messages)-2], messages[len(messages)-1]
 	if source.Outgoing || !question.Outgoing || answer.Outgoing ||
-		source.Local != state.CancelQuestionSource || previewReplyHash(question.Text) != state.CancelQuestionHash {
+		source.Local != state.CancelQuestionSource || !matchesSentOffer(question, state.CancelQuestionHash) {
 		return botState{}, ""
 	}
 	return state, singleBotPhone(source.Text)

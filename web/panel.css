@@ -318,7 +318,7 @@ nav .settings { margin-top: auto; }
 #chat-draft .live-draft:has(.ai-actions), #chat-draft .replay-result {
   width:min(100%,520px); padding:10px 13px 12px; background:#f6f5ff; border-color:#dcdaf4; color:#202841;
 }
-#chat-draft [data-status="handoff"] { border-color:#f1d8b7; background:#fffaf2; }
+#chat-draft [data-status="taken"], #chat-draft [data-status="handoff"] { border-color:#f1d8b7; background:#fffaf2; }
 #chat-draft [data-status="failed"] { border-color:#efc7c7; color:#983543; }
 .chat-example-mode, .draft-loading, .draft-tools, .chat-example-mode strong {
   display:flex; align-items:center; gap:6px; flex-wrap:wrap;
@@ -336,6 +336,11 @@ nav .settings { margin-top: auto; }
 .draft-return { padding:4px 0; border:0; background:none; color:#3656ae; font-size:13px; }
 .draft-return:hover { text-decoration:underline; }
 #chat-draft .bot-example { margin:7px 0; padding:0; border:0; background:transparent; min-width:0; max-width:100%; font-size:14px; line-height:1.5; }
+#chat-draft .handoff-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; }
+.handoff-actions button { padding:5px 10px; font-size:12px; font-weight:500; border-radius:7px; color:#46526a; background:white; border:1px solid #d5dae4; }
+.handoff-actions [data-command="take"] { background:var(--primary,#4259bb); color:white; border-color:transparent; }
+.handoff-actions button:hover { filter:brightness(.95); }
+.handoff-actions span { color:#846440; font-size:12px; margin-left:auto; }
 #chat-draft .ai-actions { margin:11px 0 0; }
 #chat-draft .draft-feedback:not(:empty) { display:block; margin-top:6px; color:#983543; }
 .preview-panel .handoff-reason { margin: 4px 0 0; color: #485775; font-size: 13px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; }

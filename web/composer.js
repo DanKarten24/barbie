@@ -119,12 +119,15 @@
       const match = current();
       const editing = match && ai.editing;
       const done = match && ai.accepted;
-      root.hidden = !!done;
+      const handoff = root.querySelector(".handoff-actions");
+      root.hidden = !!done && !handoff;
+      actions.hidden = !!done;
       const busy = frozen || done;
       for (const b of root.querySelectorAll("[data-command], .ai-actions button")) b.disabled = busy;
+      if (handoff) for (const b of handoff.querySelectorAll("button")) b.disabled = frozen || !!editing;
       const revised = match && ai.text !== text;
       blocks.forEach((block,index) => {
-        block.hidden = !!editing || (revised && index > 0);
+        block.hidden = !!done || !!editing || (revised && index > 0);
         block.querySelector("p").textContent = revised && index === 0 ? ai.text : original[index];
       });
       submit.hidden = !!editing;

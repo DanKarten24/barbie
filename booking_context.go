@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -156,14 +157,78 @@ func (s botState) pendingConfirmation(now time.Time) bool {
 		s.Selected != nil && s.ConfirmedOfferID == "" && s.Handoff == nil && s.currentOffer(now)
 }
 
+// A regenerated draft for the latest input may have replaced the state that
+// produced the delivered question. Only consider that direct exchange, in
+// this conversation, published before the outbound message (second precision).
+func recoverSentState(ctx context.Context, db *sql.DB, org int64, login, conversation string, version int64, messages []dialogMessage) ([]byte, error) {
+	n := len(messages)
+	if n < 3 || version == 0 {
+		return nil, nil
+	}
+	source, sent, last := messages[n-3], messages[n-2], messages[n-1]
+	if source.Outgoing || source.Local == "" || !sent.Outgoing || last.Outgoing || strings.TrimSpace(sent.Text) == "" {
+		return nil, nil
+	}
+	at, err := time.Parse(time.RFC3339Nano, sent.Timestamp)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT turn->'State',turn->>'Reply' FROM pilot_turns
+		WHERE tenant_id=$1 AND login=$2 AND conversation_id=$3 AND version<=$4
+		AND ((turn->'State'->>'PreviewSource'=$5 AND turn->'State'->>'PreviewReplyHash'<>'')
+		  OR (turn->'State'->>'CancelQuestionSource'=$5 AND turn->'State'->>'CancelQuestionHash'<>''))
+		AND created_at < date_trunc('second',$6::timestamptz)+interval '1 second'
+		ORDER BY version DESC`, org, login, conversation, version, source.Local, at)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	hash := previewReplyHash(sent.Text)
+	for rows.Next() {
+		var raw []byte
+		var text string
+		if err := rows.Scan(&raw, &text); err != nil {
+			return nil, err
+		}
+		if previewReplyHash(text) != hash {
+			continue
+		}
+		var s botState
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return nil, err
+		}
+		if s.SpecsVersion != botSpecsVersion || s.Handoff != nil || s.ConfirmedOfferID != "" {
+			return nil, nil
+		}
+		// Check legacy fingerprints against the original text before upgrading.
+		original := dialogMessage{Outgoing: true, Text: text}
+		switch {
+		case s.Intent == "intent_booking_create" && s.PreviewSource == source.Local && matchesSentOffer(original, s.PreviewReplyHash):
+			s.PreviewReplyHash = hash
+		case s.Intent == "intent_booking_cancel" && s.CancelQuestionSource == source.Local && matchesSentOffer(original, s.CancelQuestionHash):
+			s.CancelQuestionHash = hash
+		default:
+			continue
+		}
+		s.Version, s.PreviewBase = version, nil
+		return json.Marshal(s)
+	}
+	return nil, rows.Err()
+}
+
 func matchesSentOffer(sent dialogMessage, hash string) bool {
-	if !sent.Outgoing || hash == "" { return false }
-	if previewReplyHash(sent.Text) == hash { return true }
+	if !sent.Outgoing || hash == "" {
+		return false
+	}
+	if previewReplyHash(sent.Text) == hash || legacyReplyHash(sent.Text) == hash {
+		return true
+	}
+	// Older drafts retained line breaks and omitted trailing spaces.
 	lines := strings.Split(sent.Text, "\n")
 	for i := range lines {
 		lines[i] = strings.TrimRight(lines[i], " \t\r\u00a0")
 	}
-	return previewReplyHash(strings.Join(lines, "\n")) == hash
+	return legacyReplyHash(strings.Join(lines, "\n")) == hash
 }
 
 func previewBookingContext(stored []byte, version int64, messages []dialogMessage) (botState, []dialogPreviewLine) {

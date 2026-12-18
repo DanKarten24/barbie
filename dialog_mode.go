@@ -75,7 +75,7 @@ func saveDialogMode(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant,
 			var result sql.Result
 			result, err = db.ExecContext(r.Context(), `UPDATE dialog_profiles p SET hints_override=$5,
 				draft_status=CASE WHEN NOT coalesce(p.hints_override,t.dialog_hints) AND coalesce($5,t.dialog_hints)
-					AND p.draft_status='' AND p.draft_expires>now() AND p.resolved_message_id IS DISTINCT FROM p.draft_message
+					AND p.handoff_trace='' AND p.draft_status='' AND p.draft_expires>now() AND p.resolved_message_id IS DISTINCT FROM p.draft_message
 					AND p.draft_message=(SELECT CASE WHEN NOT outgoing AND btrim(body)<>'' AND sent_at>=t.draft_started_at THEN id END
 						FROM messages WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4
 						ORDER BY sent_at DESC,id DESC LIMIT 1) THEN 'queued' ELSE draft_status END
