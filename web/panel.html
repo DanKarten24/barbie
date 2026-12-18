@@ -305,7 +305,6 @@
               <div class="phone-empty">Не указан <button type="button" class="phone-outline" id="add-phone">Добавить</button></div>
               <form hidden method="post" action="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}/phone">
                 <input type="tel" name="phone" required maxlength="40" autocomplete="off" placeholder="+7 900 000-00-00" aria-label="Телефон для этого чата">
-                <small>Только для этого чата в Barbie</small>
                 <div><button class="phone-outline" type="submit">Сохранить</button><button type="button" class="phone-cancel">Отмена</button></div>
                 <small role="alert"></small>
               </form>
