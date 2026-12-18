@@ -91,9 +91,10 @@ func (item *manualItem) enqueue(ctx context.Context, db *sql.DB) error {
 	err := db.QueryRowContext(ctx, `INSERT INTO manual_outbox(tenant_id,request_id,login,account_id,conversation_id,head_id,channel_id,customer_id,body,filename,media_type,media,sender_id,draft_token)
  SELECT p.tenant_id,$2,$3,p.account_id,p.conversation_id,m.id,m.channel_id,p.umnico_customer_id,$7,$8,$9,$10,w.sender_id,$11
  FROM dialog_profiles p JOIN messaging_webhooks w USING (tenant_id,provider,account_id)
- JOIN LATERAL (SELECT id,channel_id FROM messages WHERE tenant_id=$1 AND provider='umnico' AND account_id=$4 AND conversation_id=$5 ORDER BY sent_at DESC,id DESC LIMIT 1) m ON true
+ JOIN messages m USING (tenant_id,provider,account_id,conversation_id)
+ JOIN LATERAL (SELECT id,channel_id FROM messages WHERE tenant_id=$1 AND provider='umnico' AND account_id=$4 AND conversation_id=$5 ORDER BY sent_at DESC,id DESC LIMIT 1) latest ON latest.channel_id=m.channel_id
  WHERE p.tenant_id=$1 AND p.provider='umnico' AND p.account_id=$4 AND p.conversation_id=$5 AND m.id=$6
- AND ($11='' OR (p.draft_token=$11 AND p.draft_message=$6 AND p.draft_status IN ('ready','handoff')))
+ AND ($11='' OR latest.id<>$6 OR (p.draft_token=$11 AND p.draft_message=$6 AND p.draft_status IN ('ready','handoff')))
  AND NOT EXISTS (SELECT 1 FROM manual_outbox WHERE tenant_id=$1 AND head_id=$6 AND status IN ('accepted','unknown') AND body=$7 AND filename=$8 AND created_at>now()-interval '2 minutes')
  ON CONFLICT DO NOTHING RETURNING request_id`, item.Tenant, item.ID, item.Login, item.Account, item.Lead, item.Head, item.Body, item.Filename, item.MIME, item.Media, item.Draft).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -178,12 +179,12 @@ func (item *manualItem) valid(ctx context.Context, db *sql.DB) (bool, error) {
 	var ok bool
 	err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM dialog_profiles p JOIN messaging_webhooks w USING(tenant_id,provider,account_id)
  JOIN memberships m ON m.tenant_id=p.tenant_id JOIN users u ON u.id=m.user_id
+ JOIN LATERAL (SELECT id,channel_id FROM messages WHERE tenant_id=$1 AND provider='umnico' AND account_id=$2 AND conversation_id=$3 ORDER BY sent_at DESC,id DESC LIMIT 1) latest ON latest.channel_id=$10
  WHERE p.tenant_id=$1 AND p.provider='umnico' AND p.account_id=$2 AND p.conversation_id=$3 AND p.umnico_customer_id=$4
- AND w.sender_id=$8 AND ($9='' OR (p.draft_token=$9 AND p.draft_message=$6 AND p.draft_status IN ('ready','handoff')))
+ AND w.sender_id=$8 AND ($9='' OR latest.id<>$6 OR (p.draft_token=$9 AND p.draft_message=$6 AND p.draft_status IN ('ready','handoff')))
  AND m.role IN ('operator','admin') AND u.email=$5
- AND $6=(SELECT id FROM messages WHERE tenant_id=$1 AND provider='umnico' AND account_id=$2 AND conversation_id=$3 ORDER BY sent_at DESC,id DESC LIMIT 1)
  AND EXISTS(SELECT 1 FROM manual_outbox WHERE tenant_id=$1 AND request_id=$7 AND status='sending' AND due_at>now()-interval '2 minutes'))`,
-		item.Tenant, item.Account, item.Lead, item.Customer, item.Login, item.Head, item.ID, item.Sender, item.Draft).Scan(&ok)
+		item.Tenant, item.Account, item.Lead, item.Customer, item.Login, item.Head, item.ID, item.Sender, item.Draft, item.Source).Scan(&ok)
 	return ok, err
 }
 

@@ -91,8 +91,16 @@ func testManualOutbox(t *testing.T, db *sql.DB, org int64) {
 	}
 	exec("UPDATE manual_outbox SET due_at=now()-interval '1 second'")
 	take(false)
+	incoming := func(messageID string) {
+		t.Helper()
+		if err := saveIncomingMessage(ctx, db, org, "umnico", incomingMessage{ConversationID: "815", ChannelID: "95", MessageID: messageID, AccountID: "12", Text: "follow-up"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	incoming("before-click")
 	id = botID()
 	call("send", id, login, org, 200)
+	incoming("during-delay")
 	exec("UPDATE manual_outbox SET due_at=now()-interval '1 second'")
 	if call("cancel", id, login, org, 200).Status != "pending" {
 		t.Fatal("late cancellation")
@@ -151,6 +159,9 @@ func testManualOutbox(t *testing.T, db *sql.DB, org int64) {
 		t.Fatal(state, err)
 	}
 	exec("UPDATE manual_outbox SET status='accepted' WHERE request_id=$1", id)
+	if err := db.QueryRow("SELECT max(id) FROM messages WHERE tenant_id=$1 AND conversation_id='815'", org).Scan(&head); err != nil {
+		t.Fatal(err)
+	}
 	id = botID()
 	exec("UPDATE manual_outbox SET created_at=now()-interval '5 minutes'")
 	call("send", id, login, org, 200)
@@ -169,7 +180,12 @@ func testManualOutbox(t *testing.T, db *sql.DB, org int64) {
 	if state, _ := deliverManual(ctx, db, item, api); state != "changed" {
 		t.Fatal("withdrawn draft")
 	}
-	item.Draft = ""
+	incoming("after-draft")
+	item.Source = "other"
+	if state, _ := deliverManual(ctx, db, item, api); state != "changed" {
+		t.Fatal("channel changed")
+	}
+	item.Source = "95"
 	if state, err := deliverManual(ctx, db, item, api); err == nil || state != "unknown" || sends.Load() != 2 {
 		t.Fatal("empty result was retried or treated as success", state, err)
 	}

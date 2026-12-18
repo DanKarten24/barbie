@@ -65,7 +65,7 @@
   const heightKey = "barbie_manual_height";
   const list = document.querySelector(".dialog-list");
   let height = 120, drag, file, preview, ticket = "", frozen = false;
-  let revision = "", interval, poll, request = 0, pageActive = true, undoing = false, deadline = 0;
+  let interval, poll, request = 0, pageActive = true, undoing = false, deadline = 0;
   const head = () => list.dataset.head;
   let ai, syncAI = () => {};
   window.bindAIReply = root => {
@@ -138,7 +138,7 @@
     };
     submit.onclick = () => {
       if (frozen || submit.hidden || submit.disabled || !pageActive || location.pathname !== path) return;
-      if (message !== head() || !token || !root.isConnected) {
+      if (!token || !root.isConnected) {
         hint.textContent = "";
         refreshDraft();return;
       }
@@ -198,14 +198,13 @@
   }
   function persist() {
     try {
-      if (ticket || input.value || ai) sessionStorage.setItem(key,JSON.stringify({ticket, text:input.value, revision, ai,
+      if (ticket || input.value || ai) sessionStorage.setItem(key,JSON.stringify({ticket, text:input.value, ai,
         until:ticket ? deadline : 0, name:document.querySelector(".chat-contact h2")?.textContent}));
       else sessionStorage.removeItem(key);
       return true;
     } catch {hint.textContent = "Не удалось сохранить черновик в этой вкладке";return false;}
   }
   function edited() {
-    if (!revision || (!input.value && !file)) revision = head();
     hint.textContent = "";
     persist(); controls();
   }
@@ -303,14 +302,13 @@
     if (ai?.sending) {
       ai.sending = false;
       ai.accepted = state.Status === "accepted";
-      ai.editing = !ai.accepted;
+      ai.editing = false;
       if (state.Body) ai.text = state.Body;
-      if (ai.editing) ai.before = ai.text;
+      delete ai.before;
       hint.textContent = ai.accepted ? "" : failureText(state);
       controls();persist();requestListUpdate();
       return;
     }
-    revision = head();
     if (state.Status === "accepted") {
       input.value = "";showFile(null);
       hint.textContent = "";
@@ -356,10 +354,7 @@
   }
   send.onclick = () => {
     if (frozen || send.disabled || !pageActive || location.pathname!==path) return;
-    if (revision!==head()) {
-      revision=head();persist();hint.textContent="Есть новые сообщения. Проверьте чат и нажмите ещё раз.";return;
-    }
-    queue(input.value,revision);
+    queue(input.value,head());
   };
   function queue(text, message, token) {
     if (token) ai.sending = true;
@@ -386,7 +381,6 @@
     let data;
     try {data=JSON.parse(sessionStorage.getItem(key));} catch {}
     input.value=data?.text || "";
-    revision=data?.revision || head();
     ticket=data?.ticket || "";
     ai=data?.ai;
     frozen=!!ticket;undo.hidden=true;
