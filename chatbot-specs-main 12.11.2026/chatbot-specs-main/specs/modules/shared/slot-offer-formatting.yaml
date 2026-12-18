@@ -93,6 +93,7 @@ runtime_contract:
   max_offer_options: 2
   bot_flexible_ranking: diverse
   bot_time_spread:
+    single_offer_span_minutes: 120
     afternoon_hour: 13
     evening_hour: 17
     preferred_gap_minutes: 180

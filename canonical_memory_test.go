@@ -92,7 +92,7 @@ func TestBookingBranchFocusOnDateChange(t *testing.T) {
 			}
 			turn := botRun(ctx, branchFocusCatalog{}, scriptedBotModel{decision: d}, botState{}, tc.message, botID(), now, false)
 			s := turn.State
-			if s.Branch.ID != tc.want || (s.Step == "branch") != (tc.want == 0) || s.Date != d.Date || s.Selected != nil {
+			if s.Branch.ID != tc.want || (s.Step == "branch") != (tc.want == 0) || s.Date != d.Date || (s.Selected != nil) != (tc.want != 0) {
 				t.Fatalf("branch=%d step=%s date=%s", s.Branch.ID, s.Step, s.Date)
 			}
 		})

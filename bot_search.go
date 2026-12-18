@@ -309,6 +309,13 @@ func (n nearbySearch) closest(policy bookingSearchPolicy) ([]BookingSlot, bool) 
 			break
 		}
 	}
+	if activeSpecBundle.timeSpread.compactOffer(result) {
+		for _, other := range n.slots {
+			if other.slot.StartAt.Equal(result[0].StartAt) { continue }
+			result = activeSpecBundle.timeSpread.spreadOptions(result, []BookingSlot{other.slot})
+			if !activeSpecBundle.timeSpread.compactOffer(result) { break }
+		}
+	}
 	return result, false
 }
 
@@ -508,6 +515,13 @@ func (f botFlexibleInput) searchAlternatives(candidates []botFlexibleBranch, sta
 		matches=choiceMatches(matches,state,f.Decision.browse,candidates)
 	}
 	selected := rankAlternativeMatches(matches, policy.Strategy, botSlotOfferLimit())
+	if activeSpecBundle.timeSpread.compactOffer(selected) {
+		for _, other := range matches {
+			if other.Priority != matches[0].Priority || other.Score != matches[0].Score { continue }
+			selected = activeSpecBundle.timeSpread.spreadOptions(selected, []BookingSlot{other.Slot})
+			if !activeSpecBundle.timeSpread.compactOffer(selected) { break }
+		}
+	}
 	event = f.Event("alternative-plan", "ok", "alternative_offer_ranked", started)
 	event.Why = "Отобрать подходящие окна без повторов"
 	event.Detail = fmt.Sprintf("Стратегия %s · проверок %d · отобрано %d", policy.Strategy, reads, len(selected))

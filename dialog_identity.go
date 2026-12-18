@@ -81,6 +81,29 @@ func recentDialogPhone(lines []memoryLine) (memoryFact, bool) {
 	return candidate, false
 }
 
+// Keep the number in the current request. Only availability goes to Conversation UX.
+func bookingContactSource(ctx context.Context, state *botState) string {
+	id, _ := ctx.Value(dialogIdentityKey{}).(*dialogIdentity)
+	if id == nil || id.key.Provider != "umnico" || id.conflict || id.ambiguous || len(state.Participants) > 1 {
+		return ""
+	}
+	facts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
+	if facts["OtherRecipient"].Value != "" {
+		return ""
+	}
+	phone, source := id.phone, id.source
+	if source == "" {
+		phone, source = resolveBotPhone(ctx, false)
+	}
+	if phone == "" || bookingPhone(phone) != phone {
+		return ""
+	}
+	if source == "umnico" || source == "confirmed" || explicitDialogPhone(source) {
+		return source
+	}
+	return ""
+}
+
 func explicitDialogPhone(source string) bool {
 	return source == "message" || source == "dialog_history"
 }

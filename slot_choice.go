@@ -36,10 +36,74 @@ func normalizeAvailability(in botModelInput, d *botDecision) {
 }
 
 type slotTimeSpread struct {
+	SingleOfferSpanMinutes int `yaml:"single_offer_span_minutes"`
 	PreferDistinctMasters bool `yaml:"prefer_distinct_masters"`
 	AfternoonHour       int `yaml:"afternoon_hour"`
 	EveningHour         int `yaml:"evening_hour"`
 	PreferredGapMinutes int `yaml:"preferred_gap_minutes"`
+}
+
+// Keep the first ranked option only when the entire set describes one short window.
+func (p slotTimeSpread) compactOffer(slots []BookingSlot) bool {
+	if len(slots) < 2 || slots[0].MasterID <= 0 {
+		return false
+	}
+	first := slots[0]
+	low, high := first.StartAt, first.StartAt
+	for _, s := range slots[1:] {
+		if s.MasterID != first.MasterID || s.ServiceID != first.ServiceID || s.BranchID != first.BranchID ||
+			s.StartAt.Format(time.DateOnly) != first.StartAt.Format(time.DateOnly) {
+			return false
+		}
+		if s.StartAt.Before(low) { low = s.StartAt }
+		if s.StartAt.After(high) { high = s.StartAt }
+	}
+	return high.Sub(low) <= time.Duration(p.SingleOfferSpanMinutes)*time.Minute
+}
+
+// Look beyond the display limit before reducing a pair to one option.
+func (p slotTimeSpread) spreadOptions(selected, all []BookingSlot) []BookingSlot {
+	if !p.compactOffer(selected) {
+		return selected
+	}
+	for _, other := range all {
+		if !p.compactOffer([]BookingSlot{selected[0], other}) {
+			selected = slices.Clone(selected)
+			selected[len(selected)-1] = other
+			break
+		}
+	}
+	return selected
+}
+
+func (p slotTimeSpread) compactConfirmation(s *botState, candidates []botFlexibleBranch, ranked bool) string {
+	if s.OfferOtherStaff || s.OfferTier != "" || !p.compactOffer(s.Options) {
+		return ""
+	}
+	slot := s.Options[0]
+	for _, other := range s.Options[1:] {
+		if !ranked && other.StartAt.Before(slot.StartAt) {
+			slot = other
+		}
+	}
+	c, m := slotStaff(slot, candidates)
+	if m.ID == 0 || c.Service.ID == 0 {
+		return ""
+	}
+	s.Branch, s.Service, s.Master = c.Branch, c.Service, m
+	s.Date, s.DateFrom, s.DateTo = slot.StartAt.Format(time.DateOnly), "", ""
+	s.BranchChoices, s.FlexibleBooking, s.Alternatives, s.Nearest = nil, nil, nil, false
+	s.Options, s.Selected = []BookingSlot{slot}, &slot
+	label, _ := masterChoiceLabel(c, m, m.Name)
+	service := s.Service
+	if short := activeSpecBundle.baseServices.ProposalLabels[service.Name]; short != "" {
+		service.Name = short
+	}
+	details := visitDetails(s.Branch, slot.StartAt, label, []BookingService{service})
+	if s.Service.PriceMin != nil && s.Service.PriceMax != nil {
+		details += "\n" + proposalCost(s.Service)
+	}
+	return renderBotPrompt("booking_confirmation", "{details}", details)
 }
 
 func (p slotTimeSpread) period(t time.Time) int {

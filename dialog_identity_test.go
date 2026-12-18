@@ -10,6 +10,60 @@ import (
 	"time"
 )
 
+type knownPhoneModel struct {
+	scriptedBotModel
+	known bool
+}
+
+func (m *knownPhoneModel) Draft(_ context.Context, in botDraftInput) (string, botUsage, error) {
+	m.known = in.BookingPhoneKnown
+	return "Напишите, пожалуйста, ваш номер телефона для записи 🤍", botUsage{}, nil
+}
+
+func TestKnownBookingContact(t *testing.T) {
+	now := time.Date(2026,12,7,9,0,0,0,time.UTC)
+	ctx := withDialogIdentity(t.Context(),nil,credentialStore{},1,dialogKey{Provider:"umnico"},"","",false)
+	ctx = context.WithValue(ctx,draftJobKey{},&draftJob{})
+	id := ctx.Value(dialogIdentityKey{}).(*dialogIdentity)
+	id.lookup = func(context.Context)(string,string){return "79990000001","umnico"}
+	d := botDecision{Intent:"intent_booking_create",BranchID:1,ServiceID:1,Date:"2026-12-08"}
+	first := botRun(ctx,botFixture{},scriptedBotModel{decision:d},botState{},"Запись",botID(),now,false)
+	if first.BookingContactSource!="umnico" || first.State.Selected==nil || len(first.State.Options)!=1 || strings.Contains(first.Reply,"19:00") {
+		t.Fatal(first.State.Step,first.Reply)
+	}
+	yes := botRun(ctx,botFixture{},scriptedBotModel{decision:botDecision{Intent:d.Intent,Confirm:true}},first.State,"+",botID(),now,false)
+	raw,_ := json.Marshal(yes)
+	if yes.State.Handoff==nil || !strings.Contains(yes.PanelHandoffReason(),"Umnico") || len(yes.Messages())!=0 ||
+		yes.State.ConfirmedOfferID=="" || strings.Contains(string(raw),"79990000001") { t.Fatal(yes.State.Step,yes.Reply) }
+	model := &knownPhoneModel{scriptedBotModel:scriptedBotModel{decision:botDecision{Intent:d.Intent,BranchID:1,ServiceID:1}}}
+	bad := botRun(ctx,botFixture{},model,botState{},"Запись",botID(),now,false)
+	found := false
+	for _,e:=range bad.Events { if e.Result=="error" && strings.Contains(e.Detail,"known_phone_requested"){found=true} }
+	if !model.known || !found || strings.Contains(bad.DraftText(),"телефон") { t.Fatal(model.known,bad.State.Step,bad.Reply) }
+	id.conflict=true
+	if bookingContactSource(ctx,&botState{})!="" { t.Fatal("conflicting contact reused") }
+	id.conflict=false
+	other:=context.WithValue(ctx,memoryFactsKey{},conversationFacts{"OtherRecipient":{Value:"да"}})
+	if bookingContactSource(other,&botState{})!="" { t.Fatal("another recipient") }
+}
+
+func TestStandardStaffNotRepeat(t *testing.T) {
+	now:=time.Date(2026,12,18,8,0,0,0,time.UTC)
+	ctx:=withDialogIdentity(t.Context(),nil,credentialStore{},1,dialogKey{Provider:"umnico"},"","",false)
+	ctx.Value(dialogIdentityKey{}).(*dialogIdentity).lookup=func(context.Context)(string,string){return "",""}
+	c:=&preferenceCatalog{primary:true}
+	d:=botDecision{Intent:"intent_booking_create",RequestedService:"стрижка чёлки-шторки, слегка укоротить",MasterLevel:"standard",ServiceID:1,Date:"2026-12-29",Time:"16:30"}
+	message:="Можно тогда записать просто к обычному мастеру"
+	if activeSpecBundle.profile.RepeatBooking.request(message,d.RequestedService,d).master {t.Fatal("treated level as history")}
+	if !activeSpecBundle.profile.RepeatBooking.request("к моему обычному мастеру",d.RequestedService,d).master {t.Fatal("lost personal reference")}
+	prev:=botState{Intent:d.Intent,RequestedService:d.RequestedService}
+	prev.RequestedMaster="Елена"
+	turn:=botRun(ctx,c,scriptedBotModel{decision:d},prev,message,botID(),now,false)
+	if len(c.queries)==0 || len(turn.State.Options)==0 || turn.State.RequestedMaster!="" || strings.Contains(turn.Reply,"как зовут") {
+		t.Fatal(turn.State.Step,turn.Reply,c.queries)
+	}
+}
+
 func TestProfileIdentityExcludesUnsafeContext(t *testing.T) {
 	const phone = "79990000001"
 	d := &dialogIdentity{tenant: 1, db: new(sql.DB), key: dialogKey{"umnico", "1", "2"}, phone: phone, source: "message"}
@@ -186,7 +240,7 @@ func TestHistoryPhoneSettings(t *testing.T) {
 	if _, err := compileSpecBundle(specBundle{Sources:src}); err == nil || !strings.Contains(err.Error(),"phone_history_minutes") {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"phone_followup","phone_correction","phone_other_person","phone_new_request"} {
+	for _, key := range []string{"phone_followup","phone_correction","phone_other_person","phone_new_request","booking_phone_request","standard_staff_request"} {
 		bad := maps.Clone(activeSpecBundle.Sources)
 		setSpecTestValue(t,bad,routerSpecPath,"(","bot_language","patterns",key)
 		if _, err := compileSpecBundle(specBundle{Sources:bad}); err == nil || !strings.Contains(err.Error(),key) {

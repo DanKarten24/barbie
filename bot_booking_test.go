@@ -76,6 +76,7 @@ func (m scriptedBotModel) Extract(_ context.Context, instruction string, in botM
 }
 
 func TestBotBookingPriceAndDateCorrection(t *testing.T) {
+	useSeparateSlotOffers(t)
 	location, err := time.LoadLocation("Europe/Moscow")
 	if err != nil {
 		t.Fatal(err)
@@ -187,6 +188,7 @@ func (invalidOfferModel) Draft(context.Context, botDraftInput) (string, botUsage
 }
 
 func TestBotReplacesUnverifiedTimeWithCatalogOffer(t *testing.T) {
+	useSeparateSlotOffers(t)
 	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	model := invalidOfferModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchID: 1, ServiceID: 1, Date: "2026-12-08"}}}
 	turn := botRun(context.Background(), botFixture{}, model, botState{}, "Запись", botID(), now, true)
@@ -196,6 +198,7 @@ func TestBotReplacesUnverifiedTimeWithCatalogOffer(t *testing.T) {
 }
 
 func TestBotUsesVerifiedOfferWhenDraftUnavailable(t *testing.T) {
+	useSeparateSlotOffers(t)
 	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	model := scriptedBotModel{
 		decision:  botDecision{Intent: "intent_booking_create", BranchID: 1, ServiceID: 1, Date: "2026-12-08"},
@@ -544,7 +547,7 @@ func TestBotUsesContextDateWithoutChangingNewBookingParameters(t *testing.T) {
 	turn := botRun(ctx, botFixture{}, model, botState{},
 		"Можно на 14ое число на Арбате на маникюр?", botID(), now, true)
 	if turn.State.Handoff != nil || turn.State.Date != "2026-12-14" || turn.State.Branch.ID != 2 ||
-		turn.State.Service.ID != 1 || turn.ReplyActionLabel() != "Предложить свободное время" {
+		turn.State.Service.ID != 1 || turn.State.Step != "confirmation" || turn.State.Selected == nil {
 		t.Fatalf("unexpected contextual booking: %+v", turn)
 	}
 	for _, event := range turn.Events {

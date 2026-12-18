@@ -48,6 +48,10 @@ bot_prompts:
   booking_confirmation: |-
     {details}
     Для подтверждения записи напишите +
+  booking_contact_ready: "Клиент подтвердил окно. Для оформления используйте телефон из карточки Umnico."
+  booking_contact_confirmed: "Клиент подтвердил окно. Для оформления используйте подтверждённый телефон клиента."
+  booking_contact_explicit: "Клиент подтвердил окно. Для оформления используйте номер, который клиент указал в переписке."
+  booking_contact_check: "Клиент подтвердил окно. Проверьте контакт для записи."
   close_booking_search: |-
     Хорошо, будем ждать вас в другой раз 🤍
   ask_previous_branch: |-
@@ -65,6 +69,7 @@ bot_prompts:
   clarify_visit_services: |-
     Подскажите, что из обсуждённого хотите сделать за один визит?
   ux: |-
+    BookingPhoneKnown=true means the booking contact has already been resolved. Never ask for a phone number, contact details or phone confirmation in that case. Do not display or invent a number. For a new booking, a reply like "17" after 17:00 and 17:20 selects 17:00. Follow the supplied Action. Never claim a booking was created.
     For a multi-question Message render only Action from its structured facts. Other topics are assembled separately. Never add answers or follow-up questions for those other topics.
     When the catalog and schedule cannot be verified for ask_master, ask about preferences without naming unverified staff, prices or availability. Verified master choices are rendered separately.
     Omit opening greetings. The application adds a greeting once per calendar day in the organization's time zone after rendering any reply.

@@ -24,12 +24,53 @@ func (c openSlotCatalog) SearchAvailableSlots(ctx context.Context, q BookingSlot
 	return slots, err
 }
 
+// Exercise the multi-option workflow with fixtures whose times are 30 minutes apart.
+func useSeparateSlotOffers(t *testing.T) {
+	t.Helper()
+	original := activeSpecBundle
+	copy := *original
+	copy.timeSpread.SingleOfferSpanMinutes = 15
+	activeSpecBundle = &copy
+	t.Cleanup(func() { activeSpecBundle = original })
+}
+
+func TestCompactSlotWindow(t *testing.T) {
+	p := activeSpecBundle.timeSpread
+	a := BookingSlot{BranchID: 1, MasterID: 1, ServiceID: 1, StartAt: time.Date(2026, 12, 26, 17, 0, 0, 0, time.UTC)}
+	b := a
+	b.StartAt = a.StartAt.Add(2*time.Hour)
+	if !p.compactOffer([]BookingSlot{a,b}) { t.Fatal("two hours inclusive") }
+	b.StartAt = b.StartAt.Add(time.Minute)
+	if p.compactOffer([]BookingSlot{a,b}) { t.Fatal("lost late time") }
+	b.StartAt, b.MasterID = a.StartAt.Add(20*time.Minute), 2
+	if p.compactOffer([]BookingSlot{a,b}) { t.Fatal("lost second specialist") }
+	b.MasterID = 1
+	late := a
+	late.StartAt = a.StartAt.Add(3*time.Hour)
+	if got := p.spreadOptions([]BookingSlot{a,b}, []BookingSlot{a,b,late}); !got[1].StartAt.Equal(late.StartAt) {
+		t.Fatal("later start lost behind display limit",got)
+	}
+	sources := make(map[string]string)
+	for k,v := range activeSpecBundle.Sources { sources[k] = v }
+	for _, span := range []int{15,0,1440} {
+		setSpecTestValue(t,sources,slotOfferSpecPath,span,"runtime_contract","bot_time_spread","single_offer_span_minutes")
+		bundle,err := compileSpecBundle(specBundle{Sources:sources})
+		if span == 15 {
+			if err != nil || bundle.timeSpread.compactOffer([]BookingSlot{a,b}) { t.Fatal(err) }
+		} else if err == nil || !strings.Contains(err.Error(),"single_offer_span_minutes") { t.Fatal(span,err) }
+	}
+}
+
 func TestOpenSlotChoice(t *testing.T) {
 	now := time.Date(2026, 12, 14, 19, 0, 0, 0, time.UTC)
 	for _, sparse := range []bool{false, true} {
 		catalog := openSlotCatalog{onePerDay: sparse}
 		model := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchIDs: []int64{1}, ServiceID: 1, DateNeedsClarification: true}}
 		offer := botRun(context.Background(), catalog, model, botState{}, "Скажите пожалуйста какие мастера у вас есть и их свободные окошки", botID(), now, true)
+		if !sparse {
+			if len(offer.State.Options) != 1 || offer.State.Selected == nil || !strings.Contains(offer.Reply, "18:30") { t.Fatal(offer.Reply) }
+			continue
+		}
 		if len(offer.State.Options) != 2 || strings.Contains(offer.Reply, "Barbie") || !strings.Contains(offer.Reply, "Гоголя 33 · 15 декабря · 18:30") || strings.Contains(offer.Reply, "16 декабря") != sparse {
 			t.Fatalf("sparse=%v reply=%q step=%s options=%v", sparse, offer.Reply, offer.State.Step, offer.State.Options)
 		}

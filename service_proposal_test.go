@@ -30,6 +30,7 @@ func TestProposalKeepsMasterLevel(t *testing.T) {
 }
 
 func TestServiceProposalConversation(t *testing.T) {
+	useSeparateSlotOffers(t)
 	const combo = "Коррекция бровей пинцетом/воском + окрашивание хной/краской"
 	const shape = "Коррекция формы: пинцет, воск"
 	price := 1490.0
@@ -85,6 +86,7 @@ func TestServiceProposalConversation(t *testing.T) {
 }
 
 func TestProposalManicure(t *testing.T) {
+	useSeparateSlotOffers(t)
 	c := &categoryCatalog{}
 	c.menu = []BookingService{{ID: 11, Name: "Маникюр без покрытия"}, {ID: 13, Name: "Маникюр + гель-лак"}}
 	c.counts = map[int64]int{11: 4, 13: 21}

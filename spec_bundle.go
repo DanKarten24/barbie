@@ -286,7 +286,9 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if err := yaml.Unmarshal([]byte(bundle.Sources[slotOfferSpecPath]), &offer); err != nil {
 		return nil, errors.New("invalid slot offer spec")
 	}
-	if spread := offer.RuntimeContract.TimeSpread; spread != nil {
+	if spread := offer.RuntimeContract.TimeSpread; spread == nil || spread.SingleOfferSpanMinutes < 1 || spread.SingleOfferSpanMinutes >= 24*60 {
+		return nil, errors.New("invalid slot-offer-formatting.runtime_contract.bot_time_spread.single_offer_span_minutes")
+	} else {
 		if spread.AfternoonHour < 1 || spread.EveningHour <= spread.AfternoonHour || spread.EveningHour > 23 ||
 			spread.PreferredGapMinutes < 1 || spread.PreferredGapMinutes >= 24*60 {
 			return nil, errors.New("invalid slot-offer-formatting.runtime_contract.bot_time_spread")
@@ -654,6 +656,7 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		{slotOfferSpecPath, []string{"flexible_offer_heading", "flexible_clarify_heading", "flexible_offer_question", "flexible_single_question", "flexible_empty_range", "unavailable_day", "nearby_single", "unavailable_times", "unavailable_generic", "nearby_heading", "named_master_service", "named_master_empty", "tier_missing", "tier_unresolved", "tier_after", "tier_alternative", "staff_alternative", "tier_price", "no_matching_slots", "other_date_question"}},
 		{uxSpecPath, []string{"service_branch_addresses", "service_single_address", "service_missing_in_branch", "service_missing_in_network"}},
 		{routerSpecPath, []string{"payment_report_summary"}},
+		{uxSpecPath, []string{"booking_contact_ready", "booking_contact_confirmed", "booking_contact_explicit", "booking_contact_check"}},
 		{slotOfferSpecPath, []string{"tier_single", "tier_cost", "tier_other_branch"}},
 		{slotOfferSpecPath, []string{"range_gap","range_span","range_scope","range_master","range_row","range_choose_time","range_earlier","range_cost","range_other_staff"}},
 		{slotOfferSpecPath, []string{"choice_slot","choice_partial","choice_browse","choice_empty"}},

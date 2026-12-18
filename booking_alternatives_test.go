@@ -44,6 +44,7 @@ func (b *nearbyCatalog) SearchAvailableSlots(ctx context.Context, q BookingSlotQ
 }
 
 func TestNearbyTimesStayInScopeAndRequireRecheck(t *testing.T) {
+	useSeparateSlotOffers(t)
 	b := &nearbyCatalog{}
 	now := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
 	run := func(s botState, d botDecision) botTurn {
@@ -128,7 +129,7 @@ func TestNearbySingleTime(t *testing.T) {
 	}
 	model.decision.Time = "19:11"
 	far := botRun(context.Background(), botFixture{}, model, botState{}, "Можно на 19:11?", botID(), now, true)
-	if len(far.State.Options) != 2 || far.State.Step != "slot" || far.State.Selected != nil || !strings.Contains(far.Reply, "18:30") {
+	if len(far.State.Options) != 1 || far.State.Step != "confirmation" || far.State.Selected == nil || !strings.Contains(far.Reply, "19:00") {
 		t.Fatal(far.Reply)
 	}
 }

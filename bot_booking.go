@@ -171,6 +171,7 @@ type botModel interface {
 }
 
 type botDraftInput struct {
+	BookingPhoneKnown bool `json:",omitempty"`
 	bookingPreferences
 	Message                 string
 	Action                  string
@@ -230,6 +231,7 @@ type botTurn struct {
 	HistoryContext *dialogContextReport `json:",omitempty"`
 	ReferenceAt time.Time `json:",omitzero"`
 	AppointmentLookup *appointmentLookupSummary `json:"-"`
+	BookingContactSource string `json:",omitempty"`
 	JudgeCount int `json:",omitempty"`
 	TraceID     string
 	Message     string
@@ -568,7 +570,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		reply, usage, err := model.Draft(draftCtx, draft)
 		turn.Usage.add(usage)
 		reply = strings.TrimSpace(reply)
-		if code := draftValidationFailure(reply, draft.Times, err); code != "" {
+		code := draftValidationFailure(reply, draft.Times, err)
+		if code == "" && draft.BookingPhoneKnown && botPattern("booking_phone_request").MatchString(reply) {
+			code = "known_phone_requested"
+		}
+		if code != "" {
 			event := addEvent("conversation-ux", "error", "draft_invalid_or_unavailable", start)
 			event.Detail = draft.Action + " · " + code
 			if draft.Action == "offer_slots" && ctx.Err() == nil && len(state.Options) > 0 && state.OfferID == trace {
@@ -675,6 +681,26 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = slotOfferSpecPath + " · range_row"
 				if detailed { traceLog.data(state.Options, rangeReply) }
 				turn.verified = verifiedOffer{}
+			}
+		}
+		if state.Intent == "intent_booking_create" && state.Handoff == nil && draft.Action != "no_reply" {
+			source := bookingContactSource(ctx, state)
+			draft.BookingPhoneKnown = source != ""
+			if state.Selected != nil && state.OfferID != "" {
+				turn.BookingContactSource = source
+			}
+			if _, live := ctx.Value(draftJobKey{}).(*draftJob); live && draft.Action == "confirmed_in_test_only" && state.Selected != nil {
+				key := "booking_contact_check"
+				switch source {
+				case "umnico":
+					key = "booking_contact_ready"
+				case "confirmed":
+					key = "booking_contact_confirmed"
+				case "message", "dialog_history":
+					key = "booking_contact_explicit"
+				}
+				handoff("booking_contact")
+				state.Handoff.Summary = botPrompt(key) + " " + visitDetails(state.Branch, state.Selected.StartAt, state.Master.Name, []BookingService{state.Service})
 			}
 		}
 		decision := addEvent("orchestrator", state.Mode, draft.Action, started)
@@ -2090,6 +2116,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	pendingProfile := previous.ProfileSuggestion
 	repeatPolicy := activeSpecBundle.profile.RepeatBooking
 	repeat := repeatPolicy.request(message, request, d)
+	standardStaff := botPattern("standard_staff_request").MatchString(message) && !repeat.master &&
+		d.MasterLevel != "" && d.RequestedMaster == "" && !d.UseLastVisit
+	if standardStaff {
+		state.RequestedMaster, state.Master, state.MasterPreferred = "", BookingMaster{}, false
+	}
 	if repeat.active && repeat.service == "" && currentFacts["Service"].Value != "" {
 		repeat.service = repeatPolicy.request(message, currentFacts["Service"].Value, d).service
 	}
@@ -2358,6 +2389,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 					addEvent("visit-history-read", "ok", "no_last_visit", started)
 				}
 			}
+		}
+	}
+	if standardStaff && !d.BranchUnclear && !d.AnyBranch && d.BranchID == 0 && len(d.BranchIDs) == 0 &&
+		state.Branch.ID == 0 && len(state.BranchChoices) == 0 && len(state.Alternatives) == 0 &&
+		(d.Date != "" || state.Date != "") && request != "" && facts["Branch"].Value == "" {
+		for _, branch := range branches {
+			d.BranchIDs = append(d.BranchIDs, branch.ID)
 		}
 	}
 	if len(d.BranchIDs) == 1 {
@@ -3140,7 +3178,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 	}
 	state.Options = selectFlexibleOfferSlots(slots, botSlotOfferLimit(), activeSpecBundle.flexibleRanking)
+	state.Options = activeSpecBundle.timeSpread.spreadOptions(state.Options, slots)
 	state.Selected, state.OfferID, state.ConfirmedOfferID, state.OfferAt = nil, trace, "", now
+	if compact := activeSpecBundle.timeSpread.compactConfirmation(state, []botFlexibleBranch{{Branch: state.Branch, Service: state.Service, Masters: masters}}, false); compact != "" {
+		turn.Reply = compact
+		ask("confirmation", "ask_confirmation")
+		return turn
+	}
 	times := []string{}
 	for _, slot := range state.Options {
 		clock := slot.StartAt.Format("15:04")
@@ -4142,6 +4186,7 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 	ranking := activeSpecBundle.flexibleRanking
 	if !planned {
 		state.Options = selectFlexibleOfferSlots(slots, botSlotOfferLimit(), ranking)
+		state.Options = activeSpecBundle.timeSpread.spreadOptions(state.Options, slots)
 		if openDates(*state) {
 			state.Options=append(activeSpecBundle.openRange.selectDates(slots),early...)
 		}
@@ -4156,6 +4201,13 @@ func (f *botFlexibleInput) run(turn *botTurn, draft *botDraftInput) {
 		event.Detail = "transitions.spec.draft_only_search_policy.strategy = " + activeSpecBundle.searchPolicy.Strategy
 	}
 	state.OfferID, state.OfferAt = f.Trace, f.Now
+	if len(early) == 0 && !openDates(*state) {
+		if compact := activeSpecBundle.timeSpread.compactConfirmation(state, candidates, planned); compact != "" {
+			turn.Reply = compact
+			ask("confirmation", "ask_confirmation")
+			return
+		}
+	}
 	ask("slot", "offer_slots")
 	turn.Reply = f.optionsText(botPrompt("flexible_offer_heading"), state.Options, candidates)
 	if hasChoices(state.Alternatives,""){turn.Reply=f.choiceText(state.Options,candidates,searchState)}
@@ -4191,6 +4243,9 @@ func botSlotOfferLimit() int {
 
 func (f botFlexibleInput) offerNearby(turn *botTurn, draft *botDraftInput, times []string, closeEnough bool, candidates []botFlexibleBranch) {
 	s := &turn.State
+	if activeSpecBundle.timeSpread.compactOffer(s.Options) {
+		s.Options, closeEnough = s.Options[:1], true
+	}
 	if closeEnough && len(s.Options) == 1 {
 		slot := s.Options[0]
 		c, m := slotStaff(slot, candidates)

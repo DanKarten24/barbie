@@ -101,7 +101,7 @@ func TestProposeOnlyMatchingBranch(t *testing.T) {
 	}
 	for _, yes := range []botDecision{{BranchIDs: []int64{2}}, {Confirm: true}} {
 		next := run(one.State, yes, "да")
-		if next.State.ProposedBranchID != 0 || next.State.Branch.ID != 2 || next.State.Date != request.Date || len(next.State.Options) == 0 || next.State.Selected != nil {
+		if next.State.ProposedBranchID != 0 || next.State.Branch.ID != 2 || next.State.Date != request.Date || len(next.State.Options) != 1 || next.State.Selected == nil {
 			t.Fatal(next.State.Step, next.State.Branch.ID, next.State.Date, next.Reply)
 		}
 	}

@@ -44,7 +44,7 @@ func TestDatedProfileOffer(t *testing.T) {
 	const day = "2026-12-24"
 	check := func(turn botTurn) {
 		t.Helper()
-		if turn.State.Step != "slot" || len(turn.State.Options) != 2 || turn.State.Selected != nil ||
+		if turn.State.Step != "confirmation" || len(turn.State.Options) != 1 || turn.State.Selected == nil ||
 			!strings.Contains(turn.Reply, c.menu[0].Name) || !strings.Contains(turn.Reply, "Арбат") {
 			t.Fatalf("unexpected offer %s %s %+v", turn.State.Step, turn.Reply, turn.State.Options)
 		}
@@ -183,12 +183,11 @@ func TestClientProfileProposal(t *testing.T) {
 	if len(c.queries)!=1 || !slices.Equal(c.queries[0],[]int64{1,2}) || len(turn.State.Options)==0 || !strings.Contains(turn.Reply,"Уход для волос + Женская стрижка") || !strings.Contains(turn.Reply,"2400") {
 		t.Fatal("combined offer",turn.State.Step,turn.Reply,c.queries)
 	}
-	d.Confirm, d.Date, d.Time=false,"","18:30"
-	selected:=botRun(context.Background(),c,scriptedBotModel{decision:d},turn.State,"18:30",botID(),now,true)
+	selected:=turn
 	if selected.State.Selected==nil || !strings.Contains(selected.Reply,"Уход для волос + Женская стрижка") {
 		t.Fatal("combined selection",selected.State.Step,selected.Reply)
 	}
-	d.Confirm,d.Time=true,""
+	d.Confirm,d.Time,d.Date=true,"",""
 	confirmed:=botRun(context.Background(),c,scriptedBotModel{decision:d},selected.State,"да",botID(),now,true)
 	if confirmed.State.Step!="confirmed_draft" || len(c.queries)<2 {
 		t.Fatal("combined confirmation",confirmed.State.Step,confirmed.Reply,c.queries)

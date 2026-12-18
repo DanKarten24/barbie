@@ -268,7 +268,7 @@ func (t botTurn) HandoffReason() string {
 		return ""
 	}
 	reason := debugReasons[h.Reason]
-	if h.Summary != "" && (h.Reason == "compound_booking" || h.Reason == "staff_unverified" ||
+	if h.Summary != "" && (h.Reason == "compound_booking" || h.Reason == "staff_unverified" || h.Reason == "booking_contact" ||
 		h.Reason == "payment_report" || h.Summary == botPrompt("payment_report_summary") ||
 		h.Reason == "intent_appointment_check" || h.Reason == "intent_booking_cancel" || h.Reason == "intent_booking_reschedule") {
 		return h.Summary

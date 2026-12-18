@@ -56,7 +56,7 @@ func TestLashCornerBranchReply(t *testing.T) {
 		ctx := context.WithValue(context.Background(), memoryFactsKey{}, facts)
 		m := alternativeFixtureModel{scriptedBotModel{decision: botDecision{Intent: "intent_booking_create"}}, botDecision{BranchIDs: []int64{2}, ResumeBooking: true}}
 		turn := botRun(ctx, lashCatalog{}, m, botState{}, "Гоголя 33", botID(), now, true)
-		if len(turn.State.Options) < 2 || !strings.Contains(turn.Reply, "Анна") {
+		if len(turn.State.Options) != 1 || turn.State.Selected == nil || !strings.Contains(turn.Reply, "Анна") {
 			t.Fatalf("%s: %q, step %s, options %v", raw, turn.Reply, turn.State.Step, turn.State.Options)
 		}
 		for _, option := range turn.State.Options {
