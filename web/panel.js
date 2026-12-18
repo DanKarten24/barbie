@@ -653,7 +653,7 @@ function draftCountdown(seconds) {
   return seconds > 0 ? "Бот начнёт обработку через " + seconds + " " + word + "." : "В очереди на обработку";
 }
 
-const manualText = document.querySelector("#manual-text");
+
 // The manual composer owns per-chat storage and the undo window.
 
 const draftDock = document.querySelector(".chat-preview-dock");
@@ -706,30 +706,9 @@ function wireDraft() {
       }
     });
   }
-  for (const block of root.querySelectorAll("article.bot-example")) {
-    const text = block.querySelector("p").textContent;
-    for (const label of ["Копировать","Редактировать"]) {
-      const button = doc.createElement("button");
-      button.textContent = label;
-      block.append(button);
-      button.addEventListener("click", async () => {
-        if (label === "Копировать") {
-          try {
-            await navigator.clipboard.writeText(text);
-            button.textContent = "Скопировано";
-            setTimeout(() => {button.textContent = label;}, 1500);
-          } catch { feedback.textContent = "Выделите текст и скопируйте вручную"; }
-        } else {
-          if (manualText.disabled || manualText.readOnly) {
-            feedback.textContent = "Дождитесь отправки или отмените её";
-            return;
-          }
-          manualText.value += (manualText.value ? "\n\n" : "") + text;
-          manualText.dispatchEvent(new Event("input"));
-          manualText.focus();
-        }
-      });
-    }
+  if (root.querySelector(".ai-actions")) {
+    if (window.bindAIReply) window.bindAIReply(root);
+    else window.addEventListener("composer-ready", () => window.bindAIReply(root), {once:true});
   }
 }
 

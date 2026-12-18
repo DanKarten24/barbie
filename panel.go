@@ -46,6 +46,7 @@ type panelPage struct {
 	Error             string
 	Saved             bool
 	Integrations      []integrationForm
+	Sender            senderSettings
 	CheckedProvider   string
 	ConnectionMessage string
 	ConnectionOK      bool
@@ -131,6 +132,7 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	mux.Handle("POST /profile/timezone", requireAccount(db, domain, true, false, saveViewerTimezone(db)))
 	mux.Handle("POST /settings/debug", requireAccount(db, domain, true, true, saveBotDebugSetting(db)))
 	mux.Handle("POST /settings/llm", requireAccount(db, domain, true, true, credentials.saveLLMSettings))
+	mux.Handle("POST /settings/umnico-sender", requireAccount(db, domain, true, true, credentials.saveSender))
 	mux.Handle("POST /settings/{provider}", requireAccount(db, domain, true, true, credentials.saveSettings))
 	mux.Handle("POST /settings/{provider}/test", requireAccount(db, domain, true, true,
 		credentials.testConnection(umnicoFactory(credentials), providerHTTPClient())))

@@ -559,7 +559,15 @@ nav .settings { margin-top: auto; }
 .live-draft button:not(.preview-debug-button) { background:#f4f7fc; color:#34549a; border:1px solid #dde4ef; font-size:12px; line-height:1.35; padding:4px 8px; border-radius:7px; }
 .live-draft button:not(.preview-debug-button):hover { background:#eaf1ff; }
 .live-draft .bot-example { width:fit-content; max-width:100%; margin:8px 0; }
-.live-draft .bot-example button { margin:5px 5px 0 0; }
+.ai-star { width:17px; height:17px; margin-right:6px; fill:#4963d2; vertical-align:-3px; }
+.ai-actions { display:flex; flex-wrap:wrap; gap:6px; margin:9px 0 4px; }
+.live-draft .ai-actions button:not(.preview-debug-button) { display:inline-flex; align-items:center; justify-content:center; gap:5px; flex:1 0 auto; padding:7px 8px; background:white; color:#344464; font-weight:600; }
+.live-draft .ai-actions button.ai-send { background:#3459c7; color:white; border-color:#3459c7; }
+.live-draft .ai-actions button.ai-send:hover { background:#2848ac; }
+.live-draft .ai-actions button:hover { border-color:#91a5d6; }
+.ai-actions svg { width:16px; height:16px; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; fill:none; }
+.live-draft .ai-editor { display:block; width:100%; min-height:82px; resize:vertical; margin-top:8px; padding:9px; font:inherit; line-height:1.45; color:inherit; border:1px solid #aebfe2; border-radius:8px; }
+.live-draft .bot-example[hidden], .live-draft .ai-actions [hidden] { display:none !important; }
 .live-draft .draft-warn { color:#995706; font-size:12px; }
 .chat-preview-dock { max-height:40dvh; }
 .queue-dot { width:8px; height:8px; background:#366ee8; border-radius:50%; }

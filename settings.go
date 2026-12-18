@@ -74,6 +74,13 @@ func (s credentialStore) renderSettings(w http.ResponseWriter, r *http.Request, 
 	page.Settings = true
 	page.Timezones = newTimezoneSettings(r, user.Timezone)
 	page.Integrations = forms
+	if configured[umnicoToken] {
+		page.Sender, err = s.senderSettings(r.Context(), current.ID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			page.Sender = senderSettings{Unavailable: true}
+			recordAlert(s.db, current.ID, "Umnico", "Получение отправителей · "+manualReason(err))
+		}
+	}
 	renderPanel(w, "panel.html", status, page)
 }
 

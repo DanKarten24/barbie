@@ -67,6 +67,58 @@
   let height = 120, drag, file, preview, ticket = "", frozen = false;
   let revision = "", interval, poll, request = 0, pageActive = true, undoing = false, deadline = 0;
   const head = () => list.dataset.head;
+  let ai, syncAI = () => {};
+  window.bindAIReply = root => {
+    const {token, message} = root.dataset;
+    const blocks = [...root.querySelectorAll("article.bot-example")];
+    const actions = root.querySelector(".ai-actions");
+    const submit = actions.querySelector(".ai-send");
+    const edit = actions.querySelector(".ai-edit");
+    const text = blocks.map(el => el.querySelector("p").textContent).join("\n\n");
+    let editor;
+    const current = () => ai?.token === token && ai.message === message;
+    syncAI = () => {
+      const match = current();
+      const editing = match && ai.editing;
+      const done = match && ai.accepted;
+      const busy = frozen || done;
+      for (const b of root.querySelectorAll("[data-command], .ai-actions button")) b.disabled = busy;
+      for (const block of blocks) block.hidden = !!editing;
+      edit.hidden = !!editing;
+      if (editing && !editor) {
+        editor = root.ownerDocument.createElement("textarea");
+        editor.className = "ai-editor";
+        editor.maxLength = input.maxLength;
+        editor.setAttribute("aria-label","Текст ответа AI");
+        editor.value = ai.text;
+        actions.before(editor);
+        editor.rows = Math.min(9, Math.max(3, Math.ceil(editor.scrollHeight/21)));
+        editor.oninput = () => {
+          ai.text = editor.value;
+          persist();syncAI();
+        };
+      }
+      if (editor) editor.disabled = busy;
+      const value = editing ? ai.text : text;
+      submit.disabled = busy || !value.trim() || value.length > input.maxLength;
+      if (done) root.querySelector(".draft-feedback").textContent = "Принято Umnico";
+    };
+    edit.onclick = () => {
+      if (frozen) return;
+      ai = {token,message,text,editing:true};
+      syncAI(); persist(); editor.focus();
+    };
+    submit.onclick = () => {
+      if (frozen || submit.disabled || !pageActive || location.pathname !== path) return;
+      if (message !== head() || !token || !root.isConnected) {
+        hint.textContent = "Чат обновился. Проверьте ответ.";
+        refreshDraft();return;
+      }
+      if (!current()) ai = {token,message,text};
+      queue(ai.text, message, token);
+    };
+    syncAI();
+  };
   function fit() {
     const min = file ? 152 : 104;
     const chat = box.closest(".chat");
@@ -108,6 +160,7 @@
     emoji.setAttribute("aria-expanded","false");
   }
   function controls() {
+    syncAI();
     input.disabled = frozen;
     attach.disabled = emoji.disabled = chip.querySelector("button").disabled = frozen;
     send.disabled = frozen || (!file && !input.value.trim()) || input.value.length > input.maxLength;
@@ -117,7 +170,7 @@
   }
   function persist() {
     try {
-      if (ticket || input.value) sessionStorage.setItem(key,JSON.stringify({ticket, text:input.value, revision,
+      if (ticket || input.value || ai) sessionStorage.setItem(key,JSON.stringify({ticket, text:input.value, revision, ai,
         until:ticket ? deadline : 0, name:document.querySelector(".chat-contact h2")?.textContent}));
       else sessionStorage.removeItem(key);
       return true;
@@ -196,6 +249,10 @@
     clearTimeout(poll);
     poll = setTimeout(() => check("status"),ms);
   }
+  function failureText(state) {
+    return ({cancelled:"Отправка отменена",failed:"Не отправлено. " + (state.Failure || "Проверьте подключение Umnico."),
+      changed:"Чат изменился. Проверьте переписку.",unknown:"Статус неизвестен. Проверьте Umnico перед повтором."})[state.Status];
+  }
   function apply(state) {
     clearTimers();
     if (state.Status === "pending") {
@@ -214,7 +271,17 @@
     }
     undo.hidden = true;
     if (state.Status === "sending") {hint.textContent = "Отправляем…";schedule(1000);return;}
-    frozen = false; ticket = ""; revision = head();
+    frozen = false; ticket = "";
+    if (ai?.sending) {
+      ai.sending = false;
+      ai.accepted = state.Status === "accepted";
+      ai.editing = !ai.accepted;
+      if (state.Body) ai.text = state.Body;
+      hint.textContent = ai.accepted ? "Принято Umnico" : failureText(state);
+      controls();persist();requestListUpdate();
+      return;
+    }
+    revision = head();
     if (state.Status === "accepted") {
       input.value = "";showFile(null);
       hint.textContent = "Принято Umnico";
@@ -225,8 +292,7 @@
         const bytes = Uint8Array.from(atob(state.Media), c=>c.charCodeAt(0));
         showFile(new File([bytes],state.Filename,{type:state.MIME}));
       }
-      hint.textContent = ({cancelled:"Отправка отменена",failed:"Не отправлено. Проверьте сообщение.",
-        changed:"Чат изменился. Проверьте переписку.",unknown:"Статус неизвестен. Проверьте Umnico перед повтором."})[state.Status];
+      hint.textContent = failureText(state);
       input.focus();
     }
     controls();persist();
@@ -244,6 +310,7 @@
         const message = response.status===404 ? "Сообщение не найдено. Проверьте переписку." : await response.text();
         if (seq!==request) return;
         frozen=false;ticket="";hint.textContent=message;
+        if (ai?.sending) ai.sending=false;
         controls();persist();requestListUpdate();return;
       }
       if (!response.ok) throw new Error();
@@ -262,16 +329,21 @@
     if (revision!==head()) {
       revision=head();persist();hint.textContent="Есть новые сообщения. Проверьте чат и нажмите ещё раз.";return;
     }
+    queue(input.value,revision);
+  };
+  function queue(text, message, token) {
+    if (token) ai.sending = true;
     ticket = crypto.randomUUID().replaceAll("-","");
     deadline = Date.now() + 10000;
-    if (!persist()) {ticket="";return;}
+    if (!persist()) {ticket="";if (token) ai.sending=false;return;}
     const body = new FormData();
-    body.set("head",revision);body.set("body",input.value);
-    if (file) body.set("media",file);
+    body.set("head",message);body.set("body",text);
+    if (token) body.set("draft",token);
+    else if (file) body.set("media",file);
     frozen=true; undoing=false; controls();
     hint.textContent="Готовим отправку…";
     void check("send",body);
-  };
+  }
   undo.onclick = () => {
     if (!ticket || undo.disabled) return;
     clearTimers();undo.disabled=true;undoing=true;
@@ -286,6 +358,7 @@
     input.value=data?.text || "";
     revision=data?.revision || head();
     ticket=data?.ticket || "";
+    ai=data?.ai;
     frozen=!!ticket;undo.hidden=true;
     controls();fit();
     if (ticket) {hint.textContent="Проверяем отправку…";void check("status");}
@@ -301,4 +374,5 @@
     }
   });
   restore();
+  window.dispatchEvent(new Event("composer-ready"));
 })();

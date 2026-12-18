@@ -147,6 +147,18 @@
         {{end}}
       </form>
       <form method="post" action="/settings/{{.Slug}}/test" id="test-{{.Slug}}"></form>
+      {{if eq .Slug "umnico"}}{{with $.Sender}}
+      {{if .Unavailable}}<p class="error">Не удалось загрузить отправителей Umnico</p>
+      {{else if .Choices}}
+      <form class="integration-form" method="post" action="/settings/umnico-sender">
+        <label for="umnico-sender">Отправитель в Umnico для всех чатов</label>
+        <select name="sender" id="umnico-sender" required>
+          {{if gt (len .Choices) 1}}<option value="">Выберите сотрудника</option>{{end}}
+          {{range .Choices}}<option value="{{.ID}}" {{if eq .ID $.Sender.Selected}}selected{{end}}>{{.Name}} · ID {{.ID}}</option>{{end}}
+        </select>
+        <div class="integration-actions"><button class="submit" type="submit">Сохранить отправителя</button></div>
+      </form>
+      {{end}}{{end}}{{end}}
       {{end}}
       <section class="integration-form" aria-labelledby="popularity-settings">
         <h2 id="popularity-settings">Популярность услуг</h2>
@@ -321,11 +333,11 @@
           <textarea id="manual-text" rows="2" autocomplete="off" placeholder="Напишите сообщение…" aria-label="Сообщение клиенту" maxlength="12000" disabled></textarea>
           <div class="compose-bar">
             <input id="compose-file" type="file" accept=".jpg,.jpeg,.png,.webp,.gif,.pdf,.txt,.docx,.xlsx" hidden>
-            <button type="button" id="attach" title="Прикрепить файл или фото" aria-label="Прикрепить файл или фото"><svg viewBox="0 0 24 24"><path d="m20 11-8.5 8.5a6 6 0 0 1-8.5-8.5l8.4-8.3a4 4 0 0 1 5.7 5.7L8.7 16.8a2 2 0 0 1-2.8-2.9l7.8-7.8"/></svg></button>
-            <button type="button" id="emoji-open" aria-label="Эмодзи" title="Эмодзи" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14q4 5 8 0M9 9v1m6-1v1"/></svg></button>
+            <button type="button" id="attach" title="Прикрепить файл или фото" aria-label="Прикрепить файл или фото"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m20 11-8.5 8.5a6 6 0 0 1-8.5-8.5l8.4-8.3a4 4 0 0 1 5.7 5.7L8.7 16.8a2 2 0 0 1-2.8-2.9l7.8-7.8"/></svg></button>
+            <button type="button" id="emoji-open" aria-label="Эмодзи" title="Эмодзи" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14q4 5 8 0M9 9v1m6-1v1"/></svg></button>
             <small role="status" id="compose-status"></small>
             <button type="button" id="undo-send" hidden>Отменить отправку</button>
-            <button type="button" id="manual-send" title="Отправить" aria-label="Отправить" disabled><svg viewBox="0 0 24 24"><path d="M21 3 3 10l8 3 3 8 7-18Zm0 0L11 13"/></svg></button>
+            <button type="button" id="manual-send" title="Отправить" aria-label="Отправить" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 3 3 10l8 3 3 8 7-18Zm0 0L11 13"/></svg></button>
           </div>
           <div id="emoji-picker" hidden></div>
         </div>
@@ -483,16 +495,23 @@
     {{else if eq .Status "running"}}<span class="draft-spinner" aria-hidden="true"></span><span role="status">Бот формирует ответ…</span>
     {{else if not .Status}}<button data-command="start">Сформировать ответ</button>
     {{else}}
-      <strong>{{if eq .Status "silent"}}Бот решил, что ответ не нужен{{else if eq .Status "failed"}}Не удалось подготовить ответ{{else if eq .Status "handoff"}}Передано оператору{{else if eq .Status "rejected"}}Черновик отклонён{{else}}Черновик бота{{end}}</strong>
+      <strong>{{if eq .Status "silent"}}Бот решил, что ответ не нужен{{else if eq .Status "failed"}}Не удалось подготовить ответ{{else if eq .Status "handoff"}}Передано оператору{{else if eq .Status "rejected"}}Черновик отклонён{{else}}<svg class="ai-star" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3Q11 12 19 13Q11 14 10 23Q9 14 1 13Q9 12 10 3M19 0Q20 5 24 6Q20 7 19 12Q18 7 14 6Q18 5 19 0"/></svg>Черновик от AI{{end}}</strong>
       {{if and .Debug .Turn.TraceID}}<button id="open-preview-debug" class="preview-debug-button" aria-label="Debug">☷</button>{{end}}
       {{if ne .Status "handoff"}}<button data-command="retry" title="Сформировать заново">{{if eq .Status "failed"}}Повторить{{else}}↻ Заново{{end}}</button>{{end}}
-      {{if eq .Status "ready"}}<button data-command="reject">Отклонить</button>{{end}}
+
     {{end}}
   </div>
   {{if and .Turn.Messages (or (eq .Status "ready") (eq .Status "handoff"))}}
     <small class="draft-warn" data-after="{{.WarnAfter}}"{{if not .Warn}} hidden{{end}}>Ответ подготовлен ранее. Проверьте свободное время перед отправкой.</small>
   {{end}}
   {{if .Turn.TraceID}}{{template "draft-body" .}}{{end}}
+  {{if and .Turn.Messages (not .Turn.NoReply) (not .Error) (or (eq .Status "ready") (eq .Status "handoff"))}}
+  <div class="ai-actions">
+    <button type="button" class="ai-send"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></svg>Отправить</button>
+    <button type="button" class="ai-edit"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 16 13-13 4 4-13 13-5 1zM14 6l4 4"/></svg>Редактировать</button>
+    {{if eq .Status "ready"}}<button type="button" data-command="reject"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg>Отклонить</button>{{end}}
+  </div>
+  {{end}}
   <small role="status" class="draft-feedback"></small>
 </section>
 </body></html>

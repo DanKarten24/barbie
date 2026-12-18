@@ -100,10 +100,17 @@ func testManualOutbox(t *testing.T, db *sql.DB, org int64) {
 	item := take(true)
 	take(false)
 	var sends atomic.Int32
+	var shared atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/account/me":
+			if shared.Load() {
+				fmt.Fprint(w, `{"account":{"id":12}}`)
+				return
+			}
 			fmt.Fprint(w, `{"account":{"id":12},"user":{"id":83}}`)
+		case "/managers":
+			fmt.Fprint(w, `[{"id":83,"confirmed":true},{"id":84,"confirmed":true},{"id":85}]`)
 		case "/messaging/815/sources":
 			fmt.Fprint(w, `[{"id":"95","realId":55}]`)
 		case "/messaging/upload":
@@ -149,12 +156,33 @@ func testManualOutbox(t *testing.T, db *sql.DB, org int64) {
 	call("send", id, login, org, 200)
 	exec("UPDATE manual_outbox SET due_at=now()-interval '1 second'")
 	item = take(true)
+	shared.Store(true)
+	if state, err := deliverManual(ctx, db, item, api); state != "failed" || err == nil || !strings.Contains(manualReason(err), "Выберите отправителя") || sends.Load() != 1 {
+		t.Fatal("ambiguous sender", state, err)
+	}
+	exec("UPDATE messaging_webhooks SET sender_id=83 WHERE tenant_id=$1 AND provider='umnico'", org)
+	if state, _ := deliverManual(ctx, db, item, api); state != "changed" {
+		t.Fatal("sender changed")
+	}
+	item.Sender = 83
+	item.Draft = botID()
+	if state, _ := deliverManual(ctx, db, item, api); state != "changed" {
+		t.Fatal("withdrawn draft")
+	}
+	item.Draft = ""
 	if state, err := deliverManual(ctx, db, item, api); err == nil || state != "unknown" || sends.Load() != 2 {
 		t.Fatal("empty result was retried or treated as success", state, err)
 	}
 	exec("UPDATE dialog_profiles SET umnico_customer_id='changed' WHERE tenant_id=$1 AND conversation_id='815'", org)
 	if state, err := deliverManual(ctx, db, item, api); err != nil || state != "changed" || sends.Load() != 2 {
 		t.Fatal("recipient changed", err)
+	}
+	finishManual(ctx, db, item, "failed", manualFailure("Выберите отправителя в настройках Umnico"))
+	if err := db.QueryRow("SELECT count(*)=1 AND bool_and(tenant_id=$1 AND detail LIKE '%Выберите отправителя%' AND NOT important) FROM app_alerts WHERE trace=$2", org, item.ID).Scan(&logged); err != nil || !logged {
+		t.Fatal("sender failure log", err)
+	}
+	if st := call("cancel", item.ID, login, org, 200); st.Status != "failed" || !strings.Contains(st.Failure, "Выберите отправителя") {
+		t.Fatal("missing failure reason")
 	}
 	take(false)
 }
