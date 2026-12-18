@@ -153,10 +153,77 @@ func updateChatQueue(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant
 	}
 }
 
+type requestDetail struct{ Label, Value string }
+
+func requestDetails(facts conversationFacts) []requestDetail {
+	var details []requestDetail
+	for _, field := range []struct{ key, label string }{
+		{"Service", "Услуги"}, {"Branch", "Филиал"}, {"Wishes", "Пожелания"}, {"Schedule", "Дата и время"},
+	} {
+		fact := facts[field.key]
+		value := strings.TrimSpace(fact.Value)
+		if value == "" {
+			continue
+		}
+		if field.key == "Service" && fact.CatalogID != 0 && fact.CatalogName != "" {
+			value = fact.CatalogName
+		}
+		if field.key == "Schedule" {
+			value = memoryDate.ReplaceAllStringFunc(value, func(raw string) string {
+				if d, err := time.Parse(time.DateOnly, raw); err == nil {
+					return d.Format("02.01.2006")
+				}
+				return raw
+			})
+		}
+		details = append(details, requestDetail{field.label, value})
+	}
+	return details
+}
+
+// Only read snapshots matching a prefix of this chat, using the same digest as the bot.
+func savedRequest(ctx context.Context, db *sql.DB, org int64, key dialogKey) ([]requestDetail, error) {
+	req := memoryRequest{db: db, tenant: org, key: key}
+	scope := req.scope()
+	var name string
+	err := db.QueryRowContext(ctx, `SELECT m.id::text,coalesce(nullif(btrim(p.display_name),''),m.sender)
+ FROM messages m LEFT JOIN dialog_profiles p USING(tenant_id,provider,account_id,conversation_id)
+ WHERE m.tenant_id=$1 AND m.provider=$2 AND m.account_id=$3 AND m.conversation_id=$4 AND NOT m.outgoing
+ AND EXISTS (SELECT 1 FROM conversation_memory WHERE tenant_id=$1 AND scope=$5)
+ ORDER BY m.sent_at DESC,m.id DESC LIMIT 1`, org, key.Provider, key.AccountID, key.ConversationID, scope).Scan(&req.last, &name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().In(organizationLocation(ctx))
+	lines, err := req.lines(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	facts, _, err := req.savedFacts(ctx, scope, memoryDigests(lines, false, memoryClientName(name)), now)
+	if err != nil {
+		return nil, err
+	}
+	return requestDetails(facts), nil
+}
+
 func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, *http.Request, tenant, account) {
 	return func(w http.ResponseWriter, r *http.Request, current tenant, user account) {
 		key := dialogKey{r.PathValue("provider"), r.PathValue("account"), r.PathValue("conversation")}
 		page := panelPage{Login: user.Login, Admin: user.Role == "admin", Timezones: newTimezoneSettings(r, user.Timezone)}
+		if key.ConversationID != "" && r.URL.Query().Has("summary") {
+			w.Header().Set("Cache-Control", "no-store")
+			details, err := savedRequest(r.Context(), db, current.ID, key)
+			if err != nil {
+				panelError(w, "Не удалось загрузить запрос клиента", http.StatusServiceUnavailable, err)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			renderChecked(w, "request-summary", details)
+			return
+		}
 		if key.ConversationID != "" && (r.URL.Query().Has("history") || r.URL.Query().Has("profile")) {
 			var exists bool
 			err := db.QueryRowContext(r.Context(), `

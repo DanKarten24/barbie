@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testLiveDrafts(t *testing.T, db *sql.DB, org int64, key dialogKey, add func(int, bool)) {
@@ -181,4 +183,55 @@ func testLiveDrafts(t *testing.T, db *sql.DB, org int64, key dialogKey, add func
 	exec("UPDATE dialog_profiles SET resolved_message_id=draft_message WHERE tenant_id=$1")
 	status("")
 	checkPanel("Вопрос закрыт", false)
+	testRequestSummary(t, db, org, key, j.Message)
+}
+
+func testRequestSummary(t *testing.T, db *sql.DB, org int64, key dialogKey, last int64) {
+	t.Helper()
+	ctx := t.Context()
+	req := memoryRequest{tenant: org, db: db, key: key, last: fmt.Sprint(last)}
+	lines, err := req.lines(ctx, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := memoryDigests(lines, false)[len(lines)-1]
+	read := func(id int64, role string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/?summary=1", nil)
+		r.Pattern = "GET /dialogs/{provider}/{account}/{conversation}"
+		r.SetPathValue("provider", key.Provider)
+		r.SetPathValue("account", key.AccountID)
+		r.SetPathValue("conversation", key.ConversationID)
+		w := httptest.NewRecorder()
+		watchTenant(db, id, w, r, func(out http.ResponseWriter) {
+			showDialogs(db, credentialStore{})(out, r, tenant{ID: id}, account{Role: role})
+		})
+		return w
+	}
+	if w := read(org, "operator"); w.Code != 200 || w.Body.Len() != 0 {
+		t.Fatal("empty request should be hidden")
+	}
+	if _, err := db.Exec(`INSERT INTO conversation_memory(tenant_id,scope,digest,message_count,facts)
+ VALUES($1,$2,$3,$4,'{"Service":{"Value":"Маникюр"},"Branch":{"Value":"Центр"},"Wishes":{"Value":"<окно>"},"Schedule":{"Value":"2026-12-27 или 2026-12-28, вечером"},"ClientFirstName":{"Value":"PRIVATE"},"GenderHint":{"Value":"PRIVATE"}}')`, org, req.scope(), digest, len(lines)); err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"operator", "admin"} {
+		w := read(org, role)
+		body := w.Body.String()
+		if w.Code != 200 || strings.Contains(body, "PRIVATE") || !strings.Contains(body, "Маникюр") || !strings.Contains(body, "Центр") || !strings.Contains(body, "&lt;окно&gt;") || !strings.Contains(body, "27.12.2026 или 28.12.2026, вечером") {
+			t.Fatal("incorrect request summary", w.Code, body)
+		}
+	}
+	if w := read(org+1, "operator"); w.Body.Len() != 0 {
+		t.Fatal("cross-tenant request")
+	}
+	if _, err := db.Exec(`UPDATE conversation_memory SET facts='null' WHERE tenant_id=$1 AND scope=$2 AND digest=$3`, org, req.scope(), digest); err != nil {
+		t.Fatal(err)
+	}
+	var logged bool
+	if w := read(org, "operator"); w.Code != 503 {
+		t.Fatal("corrupt memory", w.Code)
+	}
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM app_alerts WHERE tenant_id=$1 AND detail LIKE '%загрузить запрос клиента%' AND NOT important)", org).Scan(&logged); err != nil || !logged {
+		t.Fatal("request error missing without debug", err)
+	}
 }

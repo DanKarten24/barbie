@@ -52,7 +52,7 @@
   restoreUndo();
   if (!box) return;
   const get = selector => box.querySelector(selector);
-  const input = get("textarea"), send = get("#manual-send"), undo = get("#undo-send");
+  const input = get("textarea"), send = get("#manual-send");
   const hint = get("#compose-status"), handle = get("#manual-resize");
   const attach = get("#attach"), fileInput = get("#compose-file"), chip = get(".compose-file");
   const emoji = get("#emoji-open"), picker = get("#emoji-picker");
@@ -67,7 +67,35 @@
   let height = 120, drag, file, preview, ticket = "", frozen = false;
   let interval, poll, request = 0, pageActive = true, undoing = false, deadline = 0;
   const head = () => list.dataset.head;
-  let ai, syncAI = () => {};
+  let ai, syncAI = () => {}, activeAI, secondsLeft = 0;
+  let progressButton, originalContent;
+  function showProgress() {
+    const target = frozen ? (ai?.sending && activeAI?.() || send) : null;
+    if (progressButton !== target) {
+      if (progressButton) {
+        progressButton.replaceChildren(...originalContent);
+        progressButton.removeAttribute("aria-busy");
+        progressButton.removeAttribute("data-cancel");
+        if (progressButton === send) send.setAttribute("aria-label","Отправить");
+        progressButton.removeAttribute("title");
+        if (progressButton === send) send.title = "Отправить";
+      }
+      progressButton = target;
+      if (target) originalContent = [...target.childNodes];
+    }
+    send.hidden = frozen && target !== send;
+    if (!target) return;
+    const cancellable = secondsLeft > 0 && !undoing;
+    const label = cancellable ? "Отменить отправку · " + secondsLeft + " с" : undoing ? "Отменяем…" : "Отправляем…";
+    target.setAttribute("aria-busy","true");
+    target.toggleAttribute("data-cancel",cancellable);
+    target.disabled = !cancellable;
+    if (target === send) {
+      send.setAttribute("aria-label",label);
+      send.title = label;
+    }
+    if (target.textContent !== label) target.textContent = label;
+  }
   window.bindAIReply = root => {
     const {token, message} = root.dataset;
     const blocks = [...root.querySelectorAll("article.bot-example")];
@@ -98,8 +126,10 @@
         block.querySelector("p").textContent = revised && index === 0 ? ai.text : original[index];
       });
       submit.hidden = !!editing;
+      const sending = frozen && match && ai.sending;
+      edit.hidden = !!sending;
       save.hidden = !editing;
-      if (reject) reject.hidden = !!editing;
+      if (reject) reject.hidden = !!(editing || sending);
       edit.lastChild.textContent = editing ? "Отмена" : "Редактировать";
       editIcon.setAttribute("d", editing ? "M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2" : pencil);
       if (editing && !editor) {
@@ -136,7 +166,13 @@
       ai = {token,message,text:before,before,editing:true};
       syncAI(); persist(); editor.focus();
     };
+    activeAI = () => {
+      if (!root.ownerDocument.defaultView) return null;
+      const frame = root.ownerDocument.defaultView.frameElement;
+      return current() && root.isConnected && (!frame || (frame.isConnected && frame.contentDocument === root.ownerDocument && frame.offsetWidth && getComputedStyle(frame).visibility !== "hidden")) ? submit : null;
+    };
     submit.onclick = () => {
+      if (frozen && progressButton === submit) return cancelSend();
       if (frozen || submit.hidden || submit.disabled || !pageActive || location.pathname !== path) return;
       if (!token || !root.isConnected) {
         hint.textContent = "";
@@ -146,6 +182,7 @@
       queue(ai.text, message, token);
     };
     syncAI();
+    showProgress();
   };
   function fit() {
     const min = file ? 152 : 104;
@@ -192,9 +229,8 @@
     input.disabled = frozen;
     attach.disabled = emoji.disabled = chip.querySelector("button").disabled = frozen;
     send.disabled = frozen || (!file && !input.value.trim()) || input.value.length > input.maxLength;
-    send.hidden = frozen;
+    showProgress();
     if (frozen) closeEmoji();
-    else undo.hidden = true;
   }
   function persist() {
     try {
@@ -286,18 +322,17 @@
       deadline = Date.now() + state.Remaining;
       persist();
       const until = performance.now() + state.Remaining;
-      undo.hidden = false; undo.disabled = false;
+      hint.textContent = "";
       const tick = () => {
-        const seconds = Math.max(0, Math.ceil((until-performance.now())/1000));
-        hint.textContent = seconds ? "Отправка через " + seconds + " с" : "Проверяем отправку…";
-        if (!seconds) undo.hidden = true;
+        secondsLeft = Math.max(0, Math.ceil((until-performance.now())/1000));
+        showProgress();
       };
       tick(); interval = setInterval(tick,150);
       schedule(state.Remaining+150);
       return;
     }
-    undo.hidden = true;
-    if (state.Status === "sending") {hint.textContent = "Отправляем…";schedule(1000);return;}
+    secondsLeft = 0;
+    if (state.Status === "sending") {undoing=false;showProgress();schedule(1000);return;}
     frozen = false; ticket = "";
     if (ai?.sending) {
       ai.sending = false;
@@ -353,6 +388,7 @@
     }
   }
   send.onclick = () => {
+    if (frozen && progressButton === send) return cancelSend();
     if (frozen || send.disabled || !pageActive || location.pathname!==path) return;
     queue(input.value,head());
   };
@@ -365,16 +401,15 @@
     body.set("head",message);body.set("body",text);
     if (token) body.set("draft",token);
     else if (file) body.set("media",file);
-    frozen=true; undoing=false; controls();
-    hint.textContent="Готовим отправку…";
+    frozen=true; undoing=false; secondsLeft=0; controls();
+    hint.textContent="";
     void check("send",body);
   }
-  undo.onclick = () => {
-    if (!ticket || undo.disabled) return;
-    clearTimers();undo.disabled=true;undoing=true;
-    hint.textContent="Отменяем…";
+  function cancelSend() {
+    if (!ticket || !secondsLeft || undoing) return;
+    clearTimers();undoing=true;showProgress();
     void check("cancel");
-  };
+  }
   function restore() {
     pageActive=true;
     request++;clearTimers();closeEmoji();
@@ -383,7 +418,7 @@
     input.value=data?.text || "";
     ticket=data?.ticket || "";
     ai=data?.ai;
-    frozen=!!ticket;undo.hidden=true;
+    frozen=!!ticket;secondsLeft=0;undoing=false;
     controls();fit();
     if (ticket) {hint.textContent="Проверяем отправку…";void check("status");}
   }

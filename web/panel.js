@@ -447,7 +447,10 @@ function applyQueue(next) {
   const data = next.dataset;
   const before = draftRevision(dialogList.dataset);
   Object.assign(dialogList.dataset, data);
-  if (before !== draftRevision(data)) refreshDraft();
+  if (before !== draftRevision(data)) {
+    refreshDraft();
+    void refreshRequestSummary();
+  }
   for (const tab of queueTabs) {
     tab.setAttribute("aria-pressed", String(tab.dataset.queue === data.filter));
     const counter = tab.querySelector("b");
@@ -734,6 +737,24 @@ function showChatName(name) {
     el.textContent = initials;
   }
 }
+
+const requestSummary = document.querySelector("#client-request");
+let summaryVersion = 0;
+async function refreshRequestSummary() {
+  if (!requestSummary) return;
+  const version = ++summaryVersion;
+  try {
+    const response = await fetch(location.pathname + "?summary=1", {redirect:"error", cache:"no-store"});
+    if (!response.ok) throw new Error();
+    const html = await response.text();
+    if (version !== summaryVersion) return;
+    requestSummary.innerHTML = html;
+    requestSummary.hidden = !requestSummary.childElementCount;
+  } catch {
+    if (version === summaryVersion) requestSummary.hidden = true;
+  }
+}
+void refreshRequestSummary();
 
 const visits = document.querySelector("#client-visits");
 if (visits) {

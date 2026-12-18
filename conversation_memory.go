@@ -518,26 +518,11 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 		}
 	}
 	digests := memoryDigests(lines, r.botID != "", name)
+	facts, offset, err := r.savedFacts(ctx, scope, digests, now)
+	if err != nil {
+		return result, err
+	}
 	var raw []byte
-	var offset int
-	facts := conversationFacts{}
-	if r.sandbox == nil {
-		err = r.db.QueryRowContext(ctx, `SELECT message_count,facts FROM conversation_memory
- WHERE tenant_id=$1 AND scope=$2 AND digest=ANY($3::text[])
- ORDER BY message_count DESC LIMIT 1`, r.tenant, scope, digests).Scan(&offset, &raw)
-		if err == nil {
-			if offset < 1 || offset > len(lines) || json.Unmarshal(raw, &facts) != nil || facts == nil {
-				return result, memoryFailure{"повреждён сохранённый снимок (snapshot_invalid)", nil}
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return result, memoryFailure{"чтение снимка (snapshot_read)", err}
-		}
-	}
-	if branch := facts["Branch"]; (strings.HasPrefix(branch.Source, "staff:") || strings.HasPrefix(branch.Source, "visit:")) &&
-		branch.SentAt.In(now.Location()).Format(time.DateOnly) != now.Format(time.DateOnly) {
-		delete(facts, "Branch")
-	}
-	normalizeServiceFact(facts)
 	result.Before = facts
 	limits := activeSpecBundle.modelLimits
 	// Cold loads and backfills rebuild the active task in bounded batches.
@@ -609,6 +594,30 @@ func (r memoryRequest) resolve(ctx context.Context, model memoryExtractor, turn 
 }
 
 var memoryDate = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}\b`)
+
+func (r memoryRequest) savedFacts(ctx context.Context, scope string, digests []string, now time.Time) (conversationFacts, int, error) {
+	var raw []byte
+	var offset int
+	facts := conversationFacts{}
+	if r.sandbox == nil {
+		err := r.db.QueryRowContext(ctx, `SELECT message_count,facts FROM conversation_memory
+ WHERE tenant_id=$1 AND scope=$2 AND digest=ANY($3::text[])
+ ORDER BY message_count DESC LIMIT 1`, r.tenant, scope, digests).Scan(&offset, &raw)
+		if err == nil {
+			if offset < 1 || offset > len(digests) || json.Unmarshal(raw, &facts) != nil || facts == nil {
+				return nil, 0, memoryFailure{"повреждён сохранённый снимок (snapshot_invalid)", nil}
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, 0, memoryFailure{"чтение снимка (snapshot_read)", err}
+		}
+	}
+	if branch := facts["Branch"]; (strings.HasPrefix(branch.Source, "staff:") || strings.HasPrefix(branch.Source, "visit:")) &&
+		branch.SentAt.In(now.Location()).Format(time.DateOnly) != now.Format(time.DateOnly) {
+		delete(facts, "Branch")
+	}
+	normalizeServiceFact(facts)
+	return facts, offset, nil
+}
 
 func (fact memoryFact) current(now time.Time) bool {
 	today := now.Format(time.DateOnly)
