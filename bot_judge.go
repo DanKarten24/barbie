@@ -326,13 +326,13 @@ func showJudge(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, acco
 		rows, err := db.QueryContext(r.Context(), `SELECT j.ordinal,j.stage,j.verdict,j.detail,array_to_json(j.requests),COALESCE(j.llm_usage,'null'::jsonb) FROM judge_results j
     JOIN bot_debug_traces d USING(tenant_id,trace_id)
     JOIN tenant_debug_settings s USING(tenant_id)
-    WHERE j.tenant_id=$1 AND j.trace_id=$2 AND d.login=$3 AND s.enabled AND j.expires_at>now() AND d.expires_at>now()
+    WHERE j.tenant_id=$1 AND j.trace_id=$2 AND (d.login=$3 OR ($4::boolean AND d.source='dialog_preview' AND d.login='')) AND s.enabled AND j.expires_at>now() AND d.expires_at>now()
     UNION ALL
     SELECT v.ordinal,v.stage,v.verdict,v.detail,v.requests,v.usage
     FROM bot_debug_traces d JOIN tenant_debug_settings s USING(tenant_id)
     CROSS JOIN LATERAL jsonb_to_recordset(d.turn->'SandboxChecks') AS v(ordinal int,stage text,verdict text,detail text,requests json,usage jsonb)
     WHERE d.tenant_id=$1 AND d.trace_id=$2 AND d.login=$3 AND s.enabled AND d.expires_at>now()
-      AND d.source='test_panel' AND d.conversation_id='sandbox' ORDER BY 1`, t.ID, trace, u.Login)
+      AND d.source='test_panel' AND d.conversation_id='sandbox' ORDER BY 1`, t.ID, trace, u.Login, u.Role == "admin")
 		if err != nil {
 			panelError(w, "Не удалось загрузить проверку", 503)
 			return
@@ -417,7 +417,7 @@ func showQuality(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, ac
 					return
 				}
 			}
-			page.Issues, err = qualityIssues(r.Context(), db, t.ID, u.Login, stage, viewerLocation(r))
+			page.Issues, err = qualityIssues(r.Context(), db, t.ID, u, stage, viewerLocation(r))
 			if err != nil {
 				panelError(w, "Не удалось загрузить замечания", 503)
 				return
@@ -432,17 +432,17 @@ type qualityIssue struct {
 	Available                  bool
 }
 
-func qualityIssues(ctx context.Context, db *sql.DB, tenantID int64, login, stage string, location *time.Location) ([]qualityIssue, error) {
+func qualityIssues(ctx context.Context, db *sql.DB, tenantID int64, u account, stage string, location *time.Location) ([]qualityIssue, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT j.trace_id, j.stage, j.created_at, d.trace_id IS NOT NULL,
 		       CASE WHEN d.trace_id IS NOT NULL THEN j.detail ELSE '' END
 		FROM judge_results j
 		LEFT JOIN bot_debug_traces d ON d.tenant_id=j.tenant_id AND d.trace_id=j.trace_id
-		    AND d.login=$2 AND d.expires_at>now() AND j.expires_at>now()
+		    AND (d.login=$2 OR ($4::boolean AND d.source='dialog_preview' AND d.login='')) AND d.expires_at>now() AND j.expires_at>now()
 		    AND EXISTS (SELECT 1 FROM tenant_debug_settings s WHERE s.tenant_id=j.tenant_id AND s.enabled)
 		WHERE j.tenant_id=$1 AND j.verdict='fail' AND j.created_at>=now()-interval '7 days'
 		    AND ($3='all' OR j.stage=$3)
-		ORDER BY j.created_at DESC, j.trace_id, j.ordinal`, tenantID, login, stage)
+		ORDER BY j.created_at DESC, j.trace_id, j.ordinal`, tenantID, u.Login, stage, u.Role == "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -470,10 +470,10 @@ func showArchivedTrace(w http.ResponseWriter, r *http.Request, db *sql.DB, t ten
 	err := db.QueryRowContext(r.Context(), `
 		SELECT d.turn, d.payloads FROM bot_debug_traces d
 		JOIN tenant_debug_settings s USING(tenant_id)
-		WHERE d.tenant_id=$1 AND d.login=$2 AND d.trace_id=$3 AND s.enabled AND d.expires_at>now()
+		WHERE d.tenant_id=$1 AND (d.login=$2 OR ($5::boolean AND d.source='dialog_preview' AND d.login='')) AND d.trace_id=$3 AND s.enabled AND d.expires_at>now()
 		AND CASE WHEN $4::boolean THEN d.source='test_panel' AND d.conversation_id='sandbox'
 		ELSE EXISTS (SELECT 1 FROM judge_results j WHERE j.tenant_id=d.tenant_id AND j.trace_id=d.trace_id
-		    AND j.verdict='fail' AND j.expires_at>now()) END`, t.ID, u.Login, trace, sandbox).Scan(&raw, &payloads)
+		    AND j.verdict='fail' AND j.expires_at>now()) END`, t.ID, u.Login, trace, sandbox, !sandbox && u.Role == "admin").Scan(&raw, &payloads)
 	if err == sql.ErrNoRows {
 		http.NotFound(w, r)
 		return

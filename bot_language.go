@@ -67,6 +67,7 @@ func (p *languagePolicy) compile(source string, levels map[string]string) error 
 	captures["extra_service_facts"] = 0
 	captures["extra_branch_facts"] = 0
 	captures["combined_services"] = 2
+	captures["offer_first"], captures["offer_second"], captures["schedule_evening"] = 0, 0, 0
 	captures["booking_consent"] = 0
 	captures["booking_phone_request"] = 0
 	captures["standard_staff_request"] = 0
@@ -90,7 +91,7 @@ func (p *languagePolicy) compile(source string, levels map[string]string) error 
 		if !ok || strings.TrimSpace(raw) == "" || err != nil || re.NumSubexp() != count || key != "street_prefix" && re.MatchString("") {
 			return invalid("patterns." + key)
 		}
-		if (key == "booking_consent" || key == "payment_report_handoff") && (!strings.HasPrefix(raw, "(?i)^") && !strings.HasPrefix(raw, "^") || !strings.HasSuffix(raw, "$")) {
+		if (key == "offer_first" || key == "offer_second" || key == "booking_consent" || key == "payment_report_handoff") && (!strings.HasPrefix(raw, "(?i)^") && !strings.HasPrefix(raw, "^") || !strings.HasSuffix(raw, "$")) {
 			return invalid("patterns." + key)
 		}
 		p.compiled[key] = re

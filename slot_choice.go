@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -207,4 +208,67 @@ func diverseSlots(slots []BookingSlot, limit int) []BookingSlot {
 		}
 	}
 	return result
+}
+
+func offeredOrdinal(message string) int {
+	for i, key := range []string{"offer_first", "offer_second"} {
+		if botPattern(key).MatchString(strings.TrimSpace(message)) { return i+1 }
+	}
+	return 0
+}
+
+// Resolve the displayed position before any model can reinterpret it as a date.
+func pickOrdinal(ctx context.Context, booking BookingCatalog, state *botState, n int, now time.Time) string {
+	if n < 1 || n > len(state.Options) || now.Before(state.OfferAt) || now.Sub(state.OfferAt) > botOfferTTL() {
+		return ""
+	}
+	slot := state.Options[n-1]
+	if !slot.StartAt.After(now) { return "" }
+	ctx = withFreshAvailability(ctx)
+	var scope botFlexibleBranch
+	branches, err := booking.GetBranches(ctx)
+	if err != nil { return "branch_lookup_failed" }
+	for _, b := range branches {
+		if b.ID == slot.BranchID { scope.Branch = b }
+	}
+	if scope.Branch.ID == 0 { return "" }
+	menu, err := booking.GetServices(ctx, slot.BranchID)
+	if err != nil { return "catalog_unavailable" }
+	for _, service := range state.ProfileSuggestion.menu(slot.BranchID, menu) {
+		if service.ID == slot.ServiceID { scope.Service = service }
+	}
+	if scope.Service.ID == 0 { return "" }
+	if p := state.ProfileSuggestion; p != nil && !p.Awaiting && len(p.Services)>1 {
+		if p.BranchID != slot.BranchID || p.Services[0].ServiceID != slot.ServiceID { return "" }
+		ctx = withProfileServices(ctx, slot.BranchID, slot.ServiceID, p.ids())
+	}
+	staff, err := booking.GetMasters(ctx, slot.BranchID, slot.ServiceID)
+	if err != nil { return "masters_unavailable" }
+	for _, m := range staff {
+		if m.ID == slot.MasterID { scope.Master = m }
+	}
+	if scope.Master.ID == 0 { return "" }
+	slots, err := booking.SearchAvailableSlots(ctx, BookingSlotQuery{BranchID:slot.BranchID, ServiceID:slot.ServiceID, MasterID:slot.MasterID, Date:slot.StartAt.Format(time.DateOnly)})
+	if err != nil { return "slot_recheck_failed" }
+	if !slices.ContainsFunc(slots, func(s BookingSlot) bool { return sameBotSlot(s, slot) }) { return "" }
+	state.Options = []BookingSlot{slot}
+	offer := verifiedOffer{scope:scope}
+	if offer.prepareConfirmation(state) {
+		state.PreferredTime, state.After, state.AfterExclusive = slot.StartAt.Format("15:04"), "", false
+		state.Alternatives, state.ProposedServices = nil, nil
+		state.OfferTier, state.OfferOtherStaff = "", false
+	}
+	return ""
+}
+
+func rememberEvening(state *botState, d botDecision, message, schedule string) {
+	if !*activeSpecBundle.dialogPolicy.RememberedSchedule || len(state.Alternatives)!=1 ||
+		d.ClearTime || d.ClearWishes || d.Confirm || d.Time!="" || d.After!="" || state.PreferredTime!="" || state.After!="" ||
+		state.OfferID!="" || state.Selected!=nil { return }
+	a := state.Alternatives[0]
+	if len(a.DateRanges)<2 || len(a.TimeWindows)>0 || slices.ContainsFunc(a.Preferences,func(p BookingPreference)bool{return p.Field=="time"}) { return }
+	match := botPattern("schedule_evening")
+	if !match.MatchString(message) && !match.MatchString(schedule) { return }
+	state.Alternatives = slices.Clone(state.Alternatives)
+	state.Alternatives[0].TimeWindows = []BookingTimeWindow{{From:fmt.Sprintf("%02d:00",activeSpecBundle.timeSpread.EveningHour)}}
 }

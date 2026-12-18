@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -230,5 +231,70 @@ func TestExactTimeSurvivesBranchQuestion(t *testing.T) {
 	next := botRun(context.Background(), botFixture{}, model, first.State, "На Тверской", botID(), now, false)
 	if len(next.State.Options) != 2 || next.State.Options[0].StartAt.Format("02 15:04") != "21 19:00" || next.State.Options[1].StartAt.Format("02 15:04") != "22 19:00" {
 		t.Fatalf("expected 19:00, got %v", next.State.Options)
+	}
+}
+
+type unavailableOrdinalCatalog struct{ botFixture }
+
+func (unavailableOrdinalCatalog) SearchAvailableSlots(context.Context, BookingSlotQuery) ([]BookingSlot,error) {
+	return nil, errors.New("private upstream error")
+}
+
+func TestOrdinalSelectionAndConsent(t *testing.T) {
+	now := time.Date(2026,12,7,9,0,0,0,time.UTC)
+	ctx := context.WithValue(t.Context(),draftJobKey{},&draftJob{})
+	slots,err := (botFixture{}).SearchAvailableSlots(ctx,BookingSlotQuery{BranchID:1, ServiceID:1,MasterID:1, Date:"2026-12-08"})
+	if err != nil { t.Fatal(err) }
+	slots[1].StartAt = slots[1].StartAt.AddDate(0,0,1)
+	slots[1].EndAt = slots[1].EndAt.AddDate(0,0,1)
+	state := botState{Version:1,SpecsVersion:botSpecsVersion,Intent:"intent_booking_create",Step:"slot",OfferID:"sent",OfferAt:now,Options:slots}
+	restore := func(s botState, reply, answer string) botState {
+		t.Helper()
+		ts := now.Format(time.RFC3339Nano)
+		s.PreviewSource,s.PreviewReplyHash = "1",previewReplyHash(reply)
+		messages := []dialogMessage{{Local:"1",Timestamp:ts},{Outgoing:true,Timestamp:ts,Text:strings.ReplaceAll(reply,"\n"," \r\n")},{Local:"3",Timestamp:ts,Text:answer}}
+		raw,_ := json.Marshal(s)
+		base,_ := previewBookingContext(raw,s.Version,messages)
+		if base.OfferID != s.OfferID { t.Fatal("lost sent offer") }
+		raw,_ = json.Marshal(botState{Version:2,SpecsVersion:botSpecsVersion,Intent:s.Intent,PreviewSource:"3",PreviewBase:&base})
+		retry,_ := previewBookingContext(raw,2,messages)
+		if retry.OfferID != s.OfferID { t.Fatal("lost sent offer on retry") }
+		messages[1].Text = "Другое время"
+		edited,_ := previewBookingContext(raw,2,messages)
+		if edited.OfferID != "" { t.Fatal("accepted edited offer") }
+		return retry
+	}
+	for i, answer := range []string{"1 вариант","вариант 2"} {
+		base := restore(state,"8 декабря 18:30\n9 декабря 19:00",answer)
+		pick := botRun(ctx,botFixture{},scriptedBotModel{decision:botDecision{NewBooking:true}},base,answer,botID(),now,false)
+		if pick.State.Selected==nil || !sameBotSlot(*pick.State.Selected,slots[i]) || !strings.Contains(pick.Reply,"+") { t.Fatal(pick.State.Step,pick.Reply) }
+		for _, yes := range []string{"+","подтверждаю"} {
+			confirmed := restore(pick.State,pick.Reply,yes)
+			result := botRun(ctx,botFixture{},scriptedBotModel{decision:botDecision{Intent:state.Intent,Confirm:true}},confirmed,yes,botID(),now,false)
+			if result.State.Handoff==nil || !strings.Contains(result.PanelHandoffReason(),"Клиент согласен на запись") || len(result.Messages())!=0 { t.Fatal(result.State.Step,result.Reply) }
+		}
+	}
+	failed := botRun(ctx,unavailableOrdinalCatalog{},scriptedBotModel{},state,"1 вариант",botID(),now,false)
+	if !slices.ContainsFunc(failed.Events, func(e botEvent) bool {
+		return e.Result=="error" && e.Reason=="slot_recheck_failed" && !strings.Contains(e.Detail,"private")
+	}) || failed.State.Selected!=nil || len(failed.Messages())>0 { t.Fatal("missing safe error without Debug",failed.State.Step) }
+	stale := botRun(ctx,botFixture{},scriptedBotModel{},state,"1 вариант",botID(),now.Add(botOfferTTL()+time.Minute),false)
+	if stale.State.Selected!=nil || stale.State.OfferID!="" || stale.Reply!=botPrompt("alternative_expired") { t.Fatal(stale.State.Step) }
+}
+
+func TestOrdinalSchedule(t *testing.T) {
+	s := botState{Alternatives:[]BookingAlternative{{DateRanges:[]BookingDateRange{{"2026-12-27","2026-12-27"},{"2026-12-28","2026-12-28"}}}}}
+	old := s
+	rememberEvening(&s,botDecision{},"", "2026-12-27 или 2026-12-28, вечером")
+	if len(old.Alternatives[0].TimeWindows)!=0 || len(s.Alternatives[0].TimeWindows)!=1 || s.Alternatives[0].TimeWindows[0].From!="17:00" { t.Fatal(s.Alternatives) }
+	for _, key := range []string{"offer_first","offer_second","schedule_evening"} {
+		for _, pattern := range []string{"^ok$","("} {
+			src := maps.Clone(activeSpecBundle.Sources)
+			setSpecTestValue(t,src,routerSpecPath,pattern,"bot_language","patterns",key)
+			b,err := compileSpecBundle(specBundle{Sources:src})
+			if pattern=="(" {
+				if err==nil || !strings.Contains(err.Error(),key) { t.Fatal(key,err) }
+			} else if err!=nil || !b.language.compiled[key].MatchString("ok") { t.Fatal(key,err) }
+		}
 	}
 }

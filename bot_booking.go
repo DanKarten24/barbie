@@ -825,6 +825,25 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		contextEvent.Detail = fmt.Sprintf("Шаг: %s · сообщений из истории: %d",
 			botStepForDebug(previous.Step), len(history))
 	}
+	if ordinal := offeredOrdinal(message); ordinal > 0 && previous.Intent == "intent_booking_create" &&
+		previous.Step == "slot" && previous.Selected == nil && previous.OfferID != "" && previous.ConfirmedOfferID == "" && len(previous.Options)>1 {
+		turn.Intent = previous.Intent
+		start := time.Now()
+		if reason := pickOrdinal(ctx, booking, state, ordinal, now); reason != "" {
+			addEvent("slot-search", "error", reason, start)
+			fail(reason)
+		} else if state.Selected == nil {
+			state.clearOffer()
+			draft.Action, turn.Reply = "clarify_slot", botPrompt("alternative_expired")
+			addEvent("slot-search","ok","alternative_expired",start)
+		} else {
+			state.OfferID, state.OfferAt = trace, now
+			draft.Action, draft.Master = "ask_confirmation", state.Master.Name
+			draft.Times = []string{state.PreferredTime}
+			addEvent("slot-search","ok","current_offer_rechecked",start).Detail = fmt.Sprintf("Вариант %d", ordinal)
+		}
+		return turn
+	}
 	dispatch("Вызываю Router", "Определить все вопросы клиента")
 	decide := func(checkpoint string, facts map[string]bool) string {
 		rule := selectBookingDecision(activeSpecBundle.bookingDecisions[checkpoint], facts)
@@ -2290,6 +2309,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		fail(reason)
 		return turn
 	}
+	rememberEvening(state, d, message, snapshot.After["Schedule"].Value)
 	if memoryIndex>=0 && (hasChoices(state.Alternatives,"")||snapshot.After["Preferences"].Value!="") {
 		if err:=req.rememberChoices(ctx,snapshot,state.Alternatives,now);err!=nil{
 			addEvent("conversation-memory","error","preferences_save_failed",time.Now())

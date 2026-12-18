@@ -139,6 +139,16 @@ func (s *botState) clearOffer() {
 	s.Options, s.Selected, s.OfferID, s.ConfirmedOfferID, s.OfferAt = nil, nil, "", "", time.Time{}
 }
 
+func matchesSentOffer(sent dialogMessage, hash string) bool {
+	if !sent.Outgoing || hash == "" { return false }
+	if previewReplyHash(sent.Text) == hash { return true }
+	lines := strings.Split(sent.Text, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " \t\r\u00a0")
+	}
+	return previewReplyHash(strings.Join(lines, "\n")) == hash
+}
+
 func previewBookingContext(stored []byte, version int64, messages []dialogMessage) (botState, []dialogPreviewLine) {
 	fresh := botState{Version: version}
 	last := messages[len(messages)-1]
@@ -149,6 +159,14 @@ func previewBookingContext(stored []byte, version int64, messages []dialogMessag
 	cutoff := end.Add(-time.Duration(activeSpecBundle.bookingContext.HistoryHours) * time.Hour)
 	var saved botState
 	valid := json.Unmarshal(stored, &saved) == nil && saved.Version == version && saved.SpecsVersion == botSpecsVersion && saved.Intent == "intent_booking_create" && saved.Handoff == nil && saved.ConfirmedOfferID == "" && saved.PreviewSource != ""
+	retry := valid && saved.PreviewSource == last.Local && saved.PreviewBase != nil
+	// Recheck the original sent offer on retries, never the draft for this input.
+	if retry {
+		base := *saved.PreviewBase
+		base.Version, base.PreviewBase = version, nil
+		saved = base
+		valid = saved.PreviewSource != "" && saved.Intent == "intent_booking_create" && saved.Handoff == nil && saved.ConfirmedOfferID == ""
+	}
 	history := make([]dialogPreviewLine, 0, len(messages)-1)
 	anchor := -1
 	for i, m := range messages[:len(messages)-1] {
@@ -168,15 +186,12 @@ func previewBookingContext(stored []byte, version int64, messages []dialogMessag
 		}
 		history = append(history, dialogPreviewLine{role, m.Text})
 	}
-	// Regeneration starts with the same input, never the draft for this message.
-	if valid && saved.PreviewSource == last.Local && saved.PreviewBase != nil {
-		base := *saved.PreviewBase
-		base.Version, base.PreviewBase = version, nil
-		if base.OfferID != "" {
-			base.clearOffer()
-			base.Step, base.Pending, base.ExpectedAnswerFor = "", nil, ""
+	if retry && (anchor < 0 || saved.OfferID == "") {
+		if saved.OfferID != "" {
+			saved.clearOffer()
+			saved.Step, saved.Pending, saved.ExpectedAnswerFor = "", nil, ""
 		}
-		return base, history
+		return saved, history
 	}
 	if anchor < 0 {
 		return fresh, history
@@ -185,7 +200,7 @@ func previewBookingContext(stored []byte, version int64, messages []dialogMessag
 	// Parameters may survive intervening questions. A draft can authorize a
 	// slot reply only when the matching text was actually sent immediately before it.
 	sent := messages[len(messages)-2]
-	if !sent.Outgoing || previewReplyHash(sent.Text) != saved.PreviewReplyHash || anchor != len(messages)-3 {
+	if !matchesSentOffer(sent, saved.PreviewReplyHash) || anchor != len(messages)-3 {
 		if p := saved.ProfileSuggestion; p != nil {
 			saved.ProfileSuggestion, saved.ProposedServices = nil, nil
 			saved.Service, saved.Master = BookingService{}, BookingMaster{}
@@ -197,7 +212,7 @@ func previewBookingContext(stored []byte, version int64, messages []dialogMessag
 		saved.clearOffer()
 		saved.Step, saved.Pending, saved.ExpectedAnswerFor = "", nil, ""
 	}
-	saved.PreviewSource, saved.PreviewReplyHash = "", ""
+	if saved.OfferID == "" { saved.PreviewSource, saved.PreviewReplyHash = "", "" }
 	return saved, history
 }
 

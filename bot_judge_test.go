@@ -265,6 +265,21 @@ func TestJudgePostgres(t *testing.T) {
 				}
 			}
 		}
+		if tc.source == "dialog_preview" {
+			if _, err := db.Exec("UPDATE bot_debug_traces SET login='' WHERE tenant_id=1 AND trace_id=$1", turn.TraceID); err != nil { t.Fatal(err) }
+			for _, viewer := range []struct{ org int64; role string; allowed bool }{{1,"admin",true},{1,"operator",false},{2,"admin",false}} {
+				for _, path := range []string{"/bot/judge?trace="+turn.TraceID, "/quality?issues=final", "/quality?trace="+turn.TraceID} {
+					w := httptest.NewRecorder()
+					handler := showQuality(db)
+					marker := "Лишний вопрос"
+					if strings.HasPrefix(path,"/bot") { handler = showJudge(db) }
+					if strings.HasPrefix(path,"/quality?trace") { marker = "archive-fixture" }
+					handler(w, httptest.NewRequest("GET",path,nil), tenant{ID:viewer.org}, account{Login:"viewer",Role:viewer.role})
+					if strings.Contains(w.Body.String(),marker) != viewer.allowed || w.Code >= 500 { t.Fatal(path,viewer,w.Code) }
+				}
+			}
+			if _, err := db.Exec("UPDATE bot_debug_traces SET login='test' WHERE tenant_id=1 AND trace_id=$1", turn.TraceID); err != nil { t.Fatal(err) }
+		}
 		for _, owner := range []int64{1, 2} {
 			w := httptest.NewRecorder()
 			showJudge(db)(w, httptest.NewRequest("GET", "/bot/judge?trace="+turn.TraceID, nil), tenant{ID: owner}, account{Login: "test"})
