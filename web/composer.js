@@ -74,7 +74,16 @@
     const actions = root.querySelector(".ai-actions");
     const submit = actions.querySelector(".ai-send");
     const edit = actions.querySelector(".ai-edit");
-    const text = blocks.map(el => el.querySelector("p").textContent).join("\n\n");
+    const reject = actions.querySelector("[data-command=reject]");
+    const save = submit.cloneNode(false);
+    save.append(submit.querySelector("svg").cloneNode(true));
+    save.title = "Сохранить правки";
+    save.setAttribute("aria-label",save.title);
+    actions.append(save);
+    const editIcon = edit.querySelector("path");
+    const pencil = editIcon.getAttribute("d");
+    const original = blocks.map(el => el.querySelector("p").textContent);
+    const text = original.join("\n\n");
     let editor;
     const current = () => ai?.token === token && ai.message === message;
     syncAI = () => {
@@ -83,8 +92,16 @@
       const done = match && ai.accepted;
       const busy = frozen || done;
       for (const b of root.querySelectorAll("[data-command], .ai-actions button")) b.disabled = busy;
-      for (const block of blocks) block.hidden = !!editing;
-      edit.hidden = !!editing;
+      const revised = match && ai.text !== text;
+      blocks.forEach((block,index) => {
+        block.hidden = !!editing || (revised && index > 0);
+        block.querySelector("p").textContent = revised && index === 0 ? ai.text : original[index];
+      });
+      submit.hidden = !!editing;
+      save.hidden = !editing;
+      if (reject) reject.hidden = !!editing;
+      edit.lastChild.textContent = editing ? "Отмена" : "Редактировать";
+      editIcon.setAttribute("d", editing ? "M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2" : pencil);
       if (editing && !editor) {
         editor = root.ownerDocument.createElement("textarea");
         editor.className = "ai-editor";
@@ -99,19 +116,30 @@
         };
       }
       if (editor) editor.disabled = busy;
-      const value = editing ? ai.text : text;
-      submit.disabled = busy || !value.trim() || value.length > input.maxLength;
-      if (done) root.querySelector(".draft-feedback").textContent = "Принято Umnico";
+      const value = match ? ai.text : text;
+      submit.disabled = save.disabled = busy || !value.trim() || value.length > input.maxLength;
     };
+    function finishEdit(keep) {
+      if (frozen || !current() || !ai.editing) return;
+      if (!keep) ai.text = ai.before ?? text;
+      delete ai.before;
+      ai.editing = false;
+      editor.remove();
+      editor = null;
+      syncAI(); persist(); edit.focus();
+    }
+    save.onclick = () => finishEdit(true);
     edit.onclick = () => {
       if (frozen) return;
-      ai = {token,message,text,editing:true};
+      if (current() && ai.editing) return finishEdit(false);
+      const before = current() ? ai.text : text;
+      ai = {token,message,text:before,before,editing:true};
       syncAI(); persist(); editor.focus();
     };
     submit.onclick = () => {
-      if (frozen || submit.disabled || !pageActive || location.pathname !== path) return;
+      if (frozen || submit.hidden || submit.disabled || !pageActive || location.pathname !== path) return;
       if (message !== head() || !token || !root.isConnected) {
-        hint.textContent = "Чат обновился. Проверьте ответ.";
+        hint.textContent = "";
         refreshDraft();return;
       }
       if (!current()) ai = {token,message,text};
@@ -250,8 +278,8 @@
     poll = setTimeout(() => check("status"),ms);
   }
   function failureText(state) {
-    return ({cancelled:"Отправка отменена",failed:"Не отправлено. " + (state.Failure || "Проверьте подключение Umnico."),
-      changed:"Чат изменился. Проверьте переписку.",unknown:"Статус неизвестен. Проверьте Umnico перед повтором."})[state.Status];
+    return ({cancelled:"Отправка отменена",failed:state.Failure || "Проверьте подключение Umnico",
+      changed:"",unknown:"Статус неизвестен. Проверьте Umnico перед повтором."})[state.Status];
   }
   function apply(state) {
     clearTimers();
@@ -277,14 +305,15 @@
       ai.accepted = state.Status === "accepted";
       ai.editing = !ai.accepted;
       if (state.Body) ai.text = state.Body;
-      hint.textContent = ai.accepted ? "Принято Umnico" : failureText(state);
+      if (ai.editing) ai.before = ai.text;
+      hint.textContent = ai.accepted ? "" : failureText(state);
       controls();persist();requestListUpdate();
       return;
     }
     revision = head();
     if (state.Status === "accepted") {
       input.value = "";showFile(null);
-      hint.textContent = "Принято Umnico";
+      hint.textContent = "";
       requestListUpdate();
     } else {
       input.value = state.Body || "";
@@ -307,7 +336,8 @@
       });
       if (seq!==request || !pageActive) return;
       if ([400,409,413,404].includes(response.status)) {
-        const message = response.status===404 ? "Сообщение не найдено. Проверьте переписку." : await response.text();
+        const message = response.status===409 ? "" :
+          response.status===404 ? "Сообщение не найдено. Проверьте переписку." : await response.text();
         if (seq!==request) return;
         frozen=false;ticket="";hint.textContent=message;
         if (ai?.sending) ai.sending=false;
