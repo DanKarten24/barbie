@@ -28,6 +28,7 @@ type historyRow struct {
 	Channel, ID, Sender, Body string
 	Sent                      time.Time
 	Outgoing, Attachments     bool
+	Files                     []chatFile
 }
 
 var errHistoryLoop = errors.New("history cursor loop")
@@ -60,7 +61,7 @@ func fetchHistorySource(ctx context.Context, read confirmationReader, source str
 			}
 			rows = append(rows, historyRow{
 				Channel: m.Channel, ID: m.ID, Sender: strings.ReplaceAll(m.Sender, "\x00", ""),
-				Body: strings.ReplaceAll(m.Text, "\x00", ""), Sent: at, Outgoing: m.Outgoing, Attachments: m.HasAttachments,
+				Body: strings.ReplaceAll(m.Text, "\x00", ""), Sent: at, Outgoing: m.Outgoing, Attachments: m.HasAttachments, Files: m.files,
 			})
 		}
 		if cursor == "" && len(rows) > 0 {
@@ -200,7 +201,7 @@ func saveHistoryBatch(ctx context.Context, db *sql.DB, tenant int64, key dialogK
 		WITH candidates AS (
 			SELECT DISTINCT ON ("Channel","ID") *
 			FROM jsonb_to_recordset($5::jsonb) AS r("Channel" text, "ID" text, "Sender" text, "Body" text,
-				"Sent" timestamptz, "Outgoing" boolean, "Attachments" boolean)
+				"Sent" timestamptz, "Outgoing" boolean, "Attachments" boolean, "Files" jsonb)
 			ORDER BY "Channel","ID","Sent" DESC
 		), ranked AS (
 			SELECT r.*, m.id AS existing,
@@ -211,19 +212,20 @@ func saveHistoryBatch(ctx context.Context, db *sql.DB, tenant int64, key dialogK
 				AND m.channel_id=r."Channel" AND m.message_id=r."ID"
 		), changed AS (
 			INSERT INTO messages (tenant_id,provider,account_id,conversation_id,channel_id,message_id,sender,body,
-				has_attachments,sent_at,outgoing)
-			SELECT $1,$2,$3,$4,"Channel","ID","Sender","Body","Attachments","Sent","Outgoing"
+				has_attachments,sent_at,outgoing,files)
+			SELECT $1,$2,$3,$4,"Channel","ID","Sender","Body","Attachments","Sent","Outgoing","Files"
 			FROM ranked r WHERE rank=1 AND (existing IS NOT NULL OR NOT EXISTS (
 				SELECT 1 FROM messages m WHERE m.tenant_id=$1 AND m.provider=$2 AND m.account_id=$3 AND m.conversation_id=$4
 				AND m.message_id=r."ID" AND m.sent_at=r."Sent" AND m.outgoing=r."Outgoing"
 				AND m.body=r."Body" AND m.has_attachments=r."Attachments"))
 			ORDER BY "Sent","ID","Channel"
 			ON CONFLICT (tenant_id,provider,account_id,conversation_id,channel_id,message_id)
-			DO UPDATE SET body=excluded.body, has_attachments=excluded.has_attachments,
+			DO UPDATE SET body=excluded.body, files=excluded.files, has_attachments=excluded.has_attachments,
 				sender=coalesce(nullif(excluded.sender,''),messages.sender),
 				sent_at=excluded.sent_at, outgoing=excluded.outgoing
 			WHERE (messages.body,messages.has_attachments,messages.sent_at,messages.outgoing)
 				IS DISTINCT FROM (excluded.body,excluded.has_attachments,excluded.sent_at,excluded.outgoing)
+				OR messages.files IS DISTINCT FROM excluded.files
 				OR (excluded.sender<>'' AND messages.sender<>excluded.sender)
 			RETURNING xmax=0 AS inserted
 		) SELECT count(*) FILTER (WHERE inserted),count(*) FILTER (WHERE NOT inserted) FROM changed`,

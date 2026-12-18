@@ -46,6 +46,8 @@ type dialogMessage struct {
 	Outgoing                   bool
 	Text, Time, Timestamp, Day string
 	HasAttachments             bool
+	files                      []chatFile
+	Files                      []chatFileLink `json:",omitempty"`
 }
 
 func manualChatPhone(value string) string {
@@ -224,7 +226,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			renderChecked(w, "request-summary", details)
 			return
 		}
-		if key.ConversationID != "" && (r.URL.Query().Has("history") || r.URL.Query().Has("profile")) {
+		if key.ConversationID != "" && (r.URL.Query().Has("file") || r.URL.Query().Has("history") || r.URL.Query().Has("profile")) {
 			var exists bool
 			err := db.QueryRowContext(r.Context(), `
 				SELECT EXISTS (SELECT 1 FROM messages WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4)
@@ -235,6 +237,10 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			}
 			if !exists {
 				http.NotFound(w, r)
+				return
+			}
+			if r.URL.Query().Has("file") {
+				serveChatFile(w, r, db, credentials, current.ID, key)
 				return
 			}
 			if r.URL.Query().Has("profile") {
@@ -284,6 +290,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 				return
 			}
 			labelDialogSenders(page.Messages, current.Name)
+			linkChatFiles(page.Messages, credentials, current.ID, key)
 			if user.Role == "admin" && page.SelectedDialog.Mode.Hints() {
 				page.DialogReplay, err = botDebugEnabled(r.Context(), db, current.ID)
 				if err != nil {
@@ -753,7 +760,7 @@ func loadDialogMessages(ctx context.Context, db *sql.DB, tenantID int64, key dia
 
 func queryDialogMessages(ctx context.Context, db *sql.DB, tenantID int64, key dialogKey, before, after, through int64) ([]dialogMessage, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT body, has_attachments, sent_at, outgoing, COALESCE(message_id, webhook_id), channel_id, id::text, sender
+		SELECT body, has_attachments, sent_at, outgoing, COALESCE(message_id, webhook_id), channel_id, id::text, sender, CASE WHEN $7=0 THEN files END
 		FROM messages
 		WHERE tenant_id = $1 AND provider = $2 AND account_id = $3 AND conversation_id = $4
 		AND ($5::bigint = 0 OR (sent_at,id) < (SELECT sent_at,id FROM messages WHERE id=$5 AND tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4))
@@ -770,9 +777,15 @@ func queryDialogMessages(ctx context.Context, db *sql.DB, tenantID int64, key di
 	var messages []dialogMessage
 	for rows.Next() {
 		var message dialogMessage
+		var files []byte
 		var when time.Time
-		if err := rows.Scan(&message.Text, &message.HasAttachments, &when, &message.Outgoing, &message.ID, &message.Channel, &message.Local, &message.Sender); err != nil {
+		if err := rows.Scan(&message.Text, &message.HasAttachments, &when, &message.Outgoing, &message.ID, &message.Channel, &message.Local, &message.Sender, &files); err != nil {
 			return nil, err
+		}
+		if len(files) > 0 {
+			if err := json.Unmarshal(files, &message.files); err != nil {
+				return nil, err
+			}
 		}
 		message.Timestamp = when.UTC().Format(time.RFC3339Nano)
 		local := when.In(viewerZone(ctx))
@@ -871,7 +884,10 @@ func serveHistory(w http.ResponseWriter, r *http.Request, db *sql.DB, credential
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, no-store")
 	labelDialogSenders(page.Messages, current.Name)
-	json.NewEncoder(w).Encode(page)
+	linkChatFiles(page.Messages, credentials, current.ID, key)
+	if err := json.NewEncoder(w).Encode(page); err != nil {
+		recordAlert(db, current.ID, "Чаты", "Передача истории · "+safeCause(err))
+	}
 }
 
 // A source returned by discovery is scoped to the verified account, dialog and current credential.
@@ -954,6 +970,7 @@ func (api umnicoMessaging) readHistory(ctx context.Context, signingKey []byte, t
 		local := when.In(viewerZone(ctx))
 		page.Messages = append(page.Messages, dialogMessage{
 			ID: id, Channel: msg.channelID(), Outgoing: !*msg.Incoming, Sender: msg.Sender.Login,
+			files: chatFiles(msg.Message.Attachments),
 			Text: msg.Message.Text, HasAttachments: len(msg.Message.Attachments) > 0,
 			Timestamp: when.UTC().Format(time.RFC3339Nano), Time: local.Format("15:04"), TimeHint: timeHint(ctx, when), LocalDay: local.Format("02.01.2006"),
 		})

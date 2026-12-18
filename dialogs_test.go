@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +13,64 @@ import (
 	"testing"
 	"time"
 )
+
+type fileRoundTrip func(*http.Request) (*http.Response, error)
+
+func (f fileRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestChatFiles(t *testing.T) {
+	raw := []json.RawMessage{
+		json.RawMessage(`{"type":"photo","url":"https://i.oneme.ru/image?secret=private"}`),
+		json.RawMessage(`{"type":"doc","media":{"name":"Счёт.pdf","url":"https://umnico.com/document"}}`),
+		json.RawMessage(`{"type":"link","url":"https://umnico.com/site"}`),
+		json.RawMessage(`{"type":"photo","url":"https://umnico.com.evil.example/a"}`),
+		json.RawMessage(`{"type":"photo","url":"https://127.0.0.1/file"}`),
+	}
+	files := chatFiles(raw)
+	if len(files) != 2 || !files[0].Photo || files[1].Name != "Счёт.pdf" || files[1].Photo {
+		t.Fatal("incorrect attachment list")
+	}
+	block, _ := aes.NewCipher(make([]byte, 32))
+	key, _ := cipher.NewGCMWithRandomNonce(block)
+	store := credentialStore{key: key}
+	dialog := dialogKey{"umnico","12","34"}
+	rows := []dialogMessage{{files: files}}
+	linkChatFiles(rows, store, 1, dialog)
+	encoded, err := json.Marshal(rows)
+	if err != nil || strings.Contains(string(encoded), "private") || strings.Contains(string(encoded), "umnico.com") {
+		t.Fatal("raw storage link exposed")
+	}
+	ticket := rows[0].Files[0].Ticket
+	if g, ok := openChatFile(store, 1, dialog, ticket); !ok || g.URL != files[0].URL {
+		t.Fatal("valid photo unavailable")
+	}
+	if _, ok := openChatFile(store, 2, dialog, ticket); ok {
+		t.Fatal("cross tenant")
+	}
+	original := chatFileClient
+	defer func() { chatFileClient = original }()
+	chatFileClient = &http.Client{Transport: fileRoundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+			t.Fatal("sent credentials to storage")
+		}
+		return &http.Response{StatusCode:200, ContentLength:-1, Body:io.NopCloser(strings.NewReader("\xff\xd8\xffimage"))}, nil
+	})}
+	for _, tc := range []struct{ query, disposition, mime string }{
+		{"", "inline", "image/jpeg"}, {"&download=1", "attachment", "application/octet-stream"},
+	} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "/?file="+ticket+tc.query, nil)
+		r.Header.Set("Cookie", "session=test")
+		serveChatFile(w, r, nil, store, 1, dialog)
+		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Disposition"), tc.disposition) || w.Header().Get("Content-Type") != tc.mime || w.Body.String() != "\xff\xd8\xffimage" {
+			t.Fatal("wrong file response", w.Code)
+		}
+	}
+	dialog.ConversationID = "35"
+	if _, ok := openChatFile(store, 1, dialog, ticket); ok {
+		t.Fatal("cross chat")
+	}
+}
 
 func TestChatListTime(t *testing.T) {
 	now := time.Date(2027, 1, 1, 0, 15, 0, 0, time.FixedZone("UTC+3", 3*3600))
@@ -45,7 +106,7 @@ func TestUmnicoHistoryRequests(t *testing.T) {
 		case "/messaging/34/history/9":
 			if string(body) == "{}" {
 				fmt.Fprint(w, `{"cursor":50,"messages":[{"messageId":"m-7","incoming":true,"sa":9,
-					"datetime":"2026-12-07T10:01:02.345Z","sender":{"login":"alice"},"message":{"text":"Hello"}}]}`)
+					"datetime":"2026-12-07T10:01:02.345Z","sender":{"login":"alice"},"message":{"text":"Hello","attachments":[{"type":"photo","url":"https://umnico.com/media?secret=test"}]}}]}`)
 			} else {
 				fmt.Fprint(w, `{"cursor":0,"messages":[]}`)
 			}
@@ -75,6 +136,9 @@ func TestUmnicoHistoryRequests(t *testing.T) {
 		t.Fatalf("first page: %+v, %v", first, err)
 	}
 	message := first.Messages[0]
+	if len(message.files) != 1 || !message.files[0].Photo {
+		t.Fatal("missing history photo")
+	}
 	if message.Sender != "alice" || message.Outgoing || message.Channel != "9" ||
 		message.Timestamp != "2026-12-07T10:01:02.345Z" || message.Time != "13:01" || !strings.Contains(message.TimeHint, "17:01:02") {
 		t.Fatalf("message: %+v", message)

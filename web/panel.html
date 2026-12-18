@@ -262,6 +262,10 @@
         </div>
         <div class="queue-error" role="status"></div>
         </div>
+        <dialog id="photo-viewer" aria-label="Просмотр фотографии">
+          <div><a download>↓ Скачать</a><button type="button" aria-label="Закрыть фото" autofocus>×</button></div>
+          <img alt="Фото из чата">
+        </dialog>
         <div class="chat-messages">
           <button type="button" class="older" hidden>Показать предыдущие сообщения</button>
           <div class="chat-history"{{if $.DialogReplay}} data-replay{{end}}>
@@ -270,7 +274,12 @@
             <article data-local="{{.Local}}" class="chat-bubble{{if .Outgoing}} outgoing{{end}}">
               {{if .Sender}}<small>{{.Sender}}</small>{{end}}
               {{if .Text}}<p>{{.Text}}</p>{{end}}
-              {{if .HasAttachments}}<p class="chat-attachment">Вложение в Umnico</p>{{end}}
+              {{if .HasAttachments}}<div class="chat-files">
+                {{range .Files}}<div class="chat-file">
+                  {{if .Photo}}<button type="button" class="photo-open" aria-label="Увеличить фото"><img loading="lazy" src="?file={{.Ticket}}" alt="Фото"></button>{{end}}
+                  <a download href="?file={{.Ticket}}&amp;download=1">↓ Скачать · {{.Name}}</a>
+                </div>{{else}}<span class="chat-attachment">Вложение в Umnico</span>{{end}}
+              </div>{{end}}
               <time datetime="{{.Timestamp}}" title="{{.TimeHint}}">{{.Time}}</time>
               {{if and $.DialogReplay (not .Outgoing) .Text .Local}}<button type="button" class="dialog-replay" value="{{.Local}}" title="Проверить ответ бота до этого сообщения" aria-label="Проверить ответ бота до этого сообщения"><span aria-hidden="true">▷</span></button>{{end}}
             </article>

@@ -106,6 +106,9 @@ var manualOutboxMigration string
 //go:embed migrations/033_manual_sender.sql
 var manualSenderMigration string
 
+//go:embed migrations/034_message_files.sql
+var messageFilesMigration string
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -119,7 +122,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY)"); err != nil {
 		return err
 	}
-	for index, migration := range []string{tenantsMigration, panelMigration, credentialsMigration, messagingMigration, incomingMessagesMigration, dialogProfilesMigration, messagesMigration, yclientsBranchesMigration, botDialogsMigration, diagnosticsMigration, llmSettingsMigration, requireLLMProviderMigration, botDebugMigration, alertsMigration, importantMigration, dialogPhonesMigration, conversationMemoryMigration, botDebugTracesMigration, popularityMigration, judgeMigration, judgeRequestsMigration, debugRetentionMigration, timezonesMigration, judgeUsageMigration, sandboxMigration, historySyncMigration, clientProfilesMigration, dialogModesMigration, chatNamesMigration, chatQueueMigration, dialogDraftsMigration, manualOutboxMigration, manualSenderMigration} {
+	for index, migration := range []string{tenantsMigration, panelMigration, credentialsMigration, messagingMigration, incomingMessagesMigration, dialogProfilesMigration, messagesMigration, yclientsBranchesMigration, botDialogsMigration, diagnosticsMigration, llmSettingsMigration, requireLLMProviderMigration, botDebugMigration, alertsMigration, importantMigration, dialogPhonesMigration, conversationMemoryMigration, botDebugTracesMigration, popularityMigration, judgeMigration, judgeRequestsMigration, debugRetentionMigration, timezonesMigration, judgeUsageMigration, sandboxMigration, historySyncMigration, clientProfilesMigration, dialogModesMigration, chatNamesMigration, chatQueueMigration, dialogDraftsMigration, manualOutboxMigration, manualSenderMigration, messageFilesMigration} {
 		version := index + 1
 		var applied bool
 		err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)", version).Scan(&applied)

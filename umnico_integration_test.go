@@ -237,4 +237,25 @@ func TestUmnicoWebhookAndHistoryPostgres(t *testing.T) {
 		}
 	}
 	testManualOutbox(t, db, tenantID)
+	if err := saveIncomingMessage(ctx, db, tenantID, "umnico", incomingMessage{
+		AccountID:"12", ConversationID:"801", ChannelID:"9", MessageID:"photo", HasAttachments:true,
+		Files: []chatFile{{URL:"https://umnico.com/test", Name:"Фото", Photo:true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	filesKey := dialogKey{"umnico","12","801"}
+	photos, err := loadDialogMessages(ctx, db, tenantID, filesKey, 0, 0)
+	if err != nil || len(photos) != 1 || len(photos[0].files) != 1 || !photos[0].files[0].Photo {
+		t.Fatal("webhook attachment", err)
+	}
+	r := httptest.NewRequest("GET", "/?file=!", nil)
+	r.Pattern = "GET /dialogs/{provider}/{account}/{conversation}"
+	w := httptest.NewRecorder()
+	watchTenant(db, tenantID, w, r, func(out http.ResponseWriter) {
+		serveChatFile(out, r, db, credentialStore{}, tenantID, filesKey)
+	})
+	var fileLogged bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM app_alerts WHERE tenant_id=$1 AND detail LIKE '%Ссылка недоступна%' AND NOT important)", tenantID).Scan(&fileLogged); err != nil || !fileLogged || w.Code != 404 {
+		t.Fatal("attachment failure without debug", err)
+	}
 }

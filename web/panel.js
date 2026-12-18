@@ -152,6 +152,13 @@ function remember(rows) {
     messageAliases.set(sourceKey, id);
     if (!matchingKey) historyIdentities.set(identity, id);
     const previous = messages.get(id);
+    // Remote history can supply a fresh link for an older local message.
+    if (previous && row.Files?.length && (!row.Local || !previous.Files?.length)) {
+      previous.Files = row.Files;
+      previous.HasAttachments = true;
+      changed = true;
+    }
+    if (row.HasAttachments && !row.Files?.length && previous?.Files?.length) row.Files = previous.Files;
     if (!previous || (row.Local && (!previous.Local || row.Text !== previous.Text ||
       row.Timestamp !== previous.Timestamp || row.Sender !== previous.Sender ||
       row.Outgoing !== previous.Outgoing || row.HasAttachments !== previous.HasAttachments))) {
@@ -172,6 +179,61 @@ function ordered() {
     (a[1].Local && b[1].Local ? a[1].Local.length - b[1].Local.length ||
       a[1].Local.localeCompare(b[1].Local) : Number(Boolean(b[1].Local)) - Number(Boolean(a[1].Local))) ||
     a[0].localeCompare(b[0]));
+}
+
+function chatFiles(files) {
+  const box = document.createElement("div");
+  box.className = "chat-files";
+  if (!files?.length) {
+    box.classList.add("chat-attachment");
+    box.textContent = "Вложение в Umnico";
+  }
+  for (const file of files || []) {
+    const item = document.createElement("div");
+    item.className = "chat-file";
+    const source = "?file=" + encodeURIComponent(file.Ticket);
+    if (file.Photo) {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "photo-open";
+      open.setAttribute("aria-label","Увеличить фото");
+      const image = document.createElement("img");
+      image.alt = "Фото";
+      image.loading = "lazy";
+      image.src = source;
+      open.append(image);
+      item.append(open);
+    }
+    const link = document.createElement("a");
+    link.href = source + "&download=1";
+    link.download = "";
+    link.textContent = "↓ Скачать · " + file.Name;
+    item.append(link);
+    box.append(item);
+  }
+  return box;
+}
+
+const photoViewer = document.querySelector("#photo-viewer");
+if (photoViewer) {
+  const image = photoViewer.querySelector("img");
+  const save = photoViewer.querySelector("a");
+  historyList.addEventListener("click", event => {
+    const button = event.target.closest(".photo-open");
+    if (!button) return;
+    image.src = button.querySelector("img").src;
+    save.href = button.parentElement.querySelector("a").href;
+    photoViewer.showModal();
+  });
+  historyList.addEventListener("error", event => {
+    if (event.target.matches?.(".photo-open img")) {
+      event.target.parentElement.replaceWith("Фото недоступно");
+    }
+  },true);
+  photoViewer.addEventListener("click", event => {
+    if (event.target === photoViewer || event.target.closest("button")) photoViewer.close();
+  });
+  photoViewer.addEventListener("close", () => image.removeAttribute("src"));
 }
 
 async function advance(stream) {
@@ -221,10 +283,7 @@ function drawHistory() {
     body.textContent = row.Text;
     bubble.append(body);
     if (row.HasAttachments) {
-      const attachment = document.createElement("p");
-      attachment.className = "chat-attachment";
-      attachment.textContent = "Вложение в Umnico";
-      bubble.append(attachment);
+      bubble.append(chatFiles(row.Files));
     }
     const time = document.createElement("time");
     time.dateTime = row.Timestamp;

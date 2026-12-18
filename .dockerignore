@@ -23,6 +23,7 @@
 !umnico.go
 !connection_check.go
 !webhook.go
+!chat_files.go
 !umnico_webhook.go
 !dialogs.go
 !dialog_mode.go

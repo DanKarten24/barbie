@@ -14,6 +14,20 @@ function panel(globals = {}) {
   return code => vm.runInContext(code, context);
 }
 
+test("attachment links survive both orders of history and webhook delivery", () => {
+  for (const order of ["local,remote", "remote,local"]) {
+    const run = panel();
+    run(`
+      const local = {Channel:"9", ID:"40", Text:"", Local:"32", HasAttachments:true, Timestamp:"2026-12-07T10:00:00Z"};
+      const remote = {...local, Local:"", Files:[{Ticket:"opaque",Photo:true}]};
+      remember([${order}]);
+    `);
+    assert.equal(run("messages.size"), 1);
+    assert.equal(run("[...messages.values()][0].Local"), "32");
+    assert.equal(run("[...messages.values()][0].Files[0].Ticket"), "opaque");
+  }
+});
+
 test("draft timer counts down in Russian and stops at zero", () => {
   const run = panel();
   for (const [seconds, word] of [[120,"секунд"],[111,"секунд"],[21,"секунду"],[22,"секунды"],[1,"секунду"]]) {

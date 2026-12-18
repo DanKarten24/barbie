@@ -22,6 +22,7 @@ type incomingMessage struct {
 	MessageID, WebhookID                 string
 	Sender, Text                         string
 	HasAttachments, Outgoing             bool
+	Files                                []chatFile
 	SentAt                               time.Time
 }
 
@@ -107,8 +108,8 @@ func saveIncomingMessage(ctx context.Context, db *sql.DB, tenantID int64, provid
 		WITH inserted AS (
 		INSERT INTO messages (
 			tenant_id, provider, account_id, conversation_id, channel_id, message_id,
-			webhook_id, sender, body, has_attachments, sent_at, outgoing
-		) SELECT $1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, $11, $12
+			webhook_id, sender, body, has_attachments, sent_at, outgoing, files
+		) SELECT $1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, $11, $12, $13
 		WHERE NOT EXISTS (
 			SELECT 1 FROM messages WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4
 			AND webhook_id IS NULL AND message_id=$6 AND body=$9 AND has_attachments=$10 AND sent_at=$11 AND outgoing=$12
@@ -128,7 +129,7 @@ func saveIncomingMessage(ctx context.Context, db *sql.DB, tenantID int64, provid
 			ORDER BY id DESC LIMIT 1),0)
 	`, tenantID, provider, event.AccountID, event.ConversationID, event.ChannelID, event.MessageID,
 		event.WebhookID, strings.ReplaceAll(event.Sender, "\x00", ""), strings.ReplaceAll(event.Text, "\x00", ""),
-		event.HasAttachments, when, event.Outgoing).Scan(&insertedID)
+		event.HasAttachments, when, event.Outgoing, event.Files).Scan(&insertedID)
 	if err == nil && insertedID != 0 {
 		err = scheduleIncomingDraft(ctx, tx, tenantID, dialogKey{provider,event.AccountID,event.ConversationID}, insertedID)
 	}
@@ -196,6 +197,7 @@ func decodeUmnicoIncoming(body io.Reader) (incomingMessage, bool, error) {
 	msg := incomingMessage{
 		AccountID: fmt.Sprint(accountID), ConversationID: fmt.Sprint(leadID), ChannelID: channelID,
 		MessageID: id, WebhookID: event.WebhookID, Sender: event.Message.Sender.Login,
+		Files: chatFiles(event.Message.Message.Attachments),
 		Text: event.Message.Message.Text, HasAttachments: len(event.Message.Message.Attachments) > 0,
 	}
 	msg.Outgoing = header.Type == "message.outgoing"
