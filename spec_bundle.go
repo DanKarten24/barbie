@@ -146,6 +146,7 @@ func (p *dailyGreetingPolicy) compile(source string) error {
 }
 
 type specBundle struct {
+	replies replyPolicy
 	language languagePolicy
 	dialogPolicy dialogPolicy
 	qualityCapacity chan struct{}
@@ -559,6 +560,9 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	if err := bundle.dailyGreeting.compile(bundle.Sources[uxSpecPath]); err != nil {
 		return nil, err
 	}
+	if err := bundle.replies.compile(bundle.Sources[orchestratorPath]); err != nil {
+		return nil, err
+	}
 	if err := bundle.profile.compile(bundle.Sources[routerSpecPath]); err != nil {
 		return nil, err
 	}
@@ -612,6 +616,7 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		keys []string
 	}{
 		{routerSpecPath, []string{botRouterInstruction, "response_needed", "profile_branch", "profile_services", "profile_unavailable", "profile_slot_scope",
+			"staff_level_answer", "staff_level_check", "combined_service_check",
 			"service_options_list", "service_options_line", "service_options_level", "service_options_question", "service_options_single", "service_options_more",
 			"staff_levels", "staff_strength", "salon_clock", "visit_branch", "booking_branch_focus", "service_fragments", "booking_calendar", "booking_availability",
 			"untrusted_context", "price_only", "prior_preferences", "structured_normalization", "calendar_relations", "ordinals", "history_filters", "context_precedence", botBranchInstruction, botServiceInstruction, botTimingInstruction, "master_only", "correction", "ambiguous_relation", "conversation_memory", "memory_usage"}},
@@ -727,6 +732,8 @@ func loadBotPrompts(sources map[string]string) (map[string]string, error) {
 		"tier_cost": {"{price}"},
 		"tier_other_branch": {"{requested}"},
 		"current_master": {"{master}"},
+		"staff_level_answer": {"{master}", "{level}"},
+		"combined_service_check": {"{branch}", "{services}"},
 		"unknown_past_master": {"{day}"},
 		"same_master": {"{master}"},
 		"different_master": {"{master}"},

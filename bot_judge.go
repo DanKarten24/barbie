@@ -138,7 +138,7 @@ func (j *judgeSession) finalCatalog(turn botTurn) map[int64][]BookingService {
 		}), " ")
 	}
 	var mentions strings.Builder
-	for _, text := range append([]string{turn.Message, turn.Reply, turn.State.RequestedService}, j.Prices...) {
+	for _, text := range append([]string{turn.Message, turn.DraftText(), turn.State.RequestedService}, j.Prices...) {
 		mentions.WriteString(" " + words(text) + " \n")
 	}
 	result := make(map[int64][]BookingService)
@@ -179,8 +179,8 @@ func (j *judgeSession) finish(turn *botTurn) {
 	if j == nil {
 		return
 	}
-	if strings.Contains(j.model.config.JudgeStages, ",final,") && strings.TrimSpace(turn.Reply) != "" {
-		reply, _ := json.Marshal(turn.Reply)
+	if strings.Contains(j.model.config.JudgeStages, ",final,") && strings.TrimSpace(turn.DraftText()) != "" {
+		reply, _ := json.Marshal(turn.DraftText())
 		j.jobs = append(j.jobs, judgeCall{Stage: "final", Output: reply})
 	}
 	turn.JudgeCount = len(j.jobs)
@@ -203,6 +203,7 @@ func (j *judgeSession) input(turn botTurn, job judgeCall) any {
 	data := map[string]any{"Target": job, "Now": now, "Message": turn.Message, "History": j.History, "HistoryTruncated": j.HistoryTruncated, "Before": j.Before}
 	if job.Stage == "final" {
 		data["After"] = turn.State
+		data["Questions"], data["Replies"], data["ReplyMode"] = turn.Questions, turn.Replies, turn.ReplyMode
 		data["UXRules"] = activeSpecBundle.uxRules
 		data["GreetingRule"] = activeSpecBundle.dailyGreeting
 		data["IntentAction"] = activeSpecBundle.intentActions[turn.State.Intent]

@@ -14,6 +14,7 @@ metadata:
   created: '2026-06-10T00:00:00Z'
 bot_prompts:
   branch_information: |-
+    Parking availability and entry conditions require staff verification. Set SpecialScheduleOrAccessIssue for them even when the customer asks about another topic in the same message.
     Inspect all lines of Message for the branch question. Include both address and hours if requested. A booking date or appointment time in a separate question is not a request about special hours.
     Classify the client's branch information request. Return only BranchIDs (array of IDs from the directory), AllBranches, AddressRequested, HoursRequested, and SpecialScheduleOrAccessIssue (booleans).
     Use AllBranches for a branch-list request or a clear request for all locations. Leave BranchIDs empty when the location is unresolved. Use AddressRequested for addresses, locations or directions. Use HoursRequested for regular opening hours.

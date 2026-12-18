@@ -37,6 +37,7 @@ func TestClientQuestions(t *testing.T) {
 	}
 	parts := []string{"Сколько стоит маникюр и сколько длится?", "Где вы и до скольки работаете?", "Как работает Welcome?"}
 	one, many := run(strings.Join(parts, " ")), run(parts...)
+	if len(many.Replies) != 3 || many.ReplyMode != "reply_only" { t.Fatal(many.Replies) }
 	if one.Reply != many.Reply || many.ClientMessages != 3 || len(one.Questions) != 3 {
 		t.Fatalf("%+v %+v", one, many)
 	}
@@ -51,8 +52,14 @@ func TestClientQuestions(t *testing.T) {
 	}
 	d.BranchInformation.SpecialScheduleOrAccessIssue = true
 	failed := run(parts...)
-	if failed.State.Handoff == nil || failed.Reply != "" || failed.Questions[1].Result != "handoff" {
+	if failed.State.Handoff == nil || failed.Reply != "" || failed.Questions[1].Result != "handoff" ||
+		failed.ReplyMode != "reply_then_handoff" || !strings.Contains(failed.DraftText(), "2500 ₽") ||
+		!strings.Contains(failed.DraftText(), "Welcome") || failed.Questions[0].MessageNumber == 0 || failed.Questions[2].MessageNumber == 0 {
 		t.Fatal(failed)
+	}
+	d.Secondary = nil
+	if recovered := run("Сколько стоит маникюр?", "Есть ли парковка?"); recovered.ReplyMode != "reply_then_handoff" || !strings.Contains(recovered.DraftText(), "2500 ₽") {
+		t.Fatal(recovered.Questions, recovered.Replies)
 	}
 }
 

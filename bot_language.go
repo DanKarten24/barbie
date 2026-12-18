@@ -62,6 +62,10 @@ func (p *languagePolicy) compile(source string, levels map[string]string) error 
 	}
 	captures := map[string]int{"appointment_phone_yes": 0, "appointment_phone_no": 0, "opening_greeting": 0, "existing_service_change": 0, "assigned_master": 0, "master_change_request": 0, "past_master_reference": 0, "appointment_named_service": 1, "appointment_terms": 0, "russian_months": 3, "named_day": 5, "ordinal_day": 4, "haircut_gender_word": 1, "staff_words": 0, "branch_brand": 0, "open_availability": 0, "calendar_hint": 0, "street_prefix": 0, "house_suffix": 0}
 	captures["any_master"] = 0
+	captures["staff_level_question"] = 1
+	captures["extra_service_facts"] = 0
+	captures["extra_branch_facts"] = 0
+	captures["combined_services"] = 2
 	captures["booking_consent"] = 0
 	for _, key := range []string{"optional_refusal", "optional_offer", "main_arranged", "revised_offer", "agreement_only"} {
 		captures[key] = 0

@@ -84,7 +84,9 @@
           {{end}}
           <time class="meta push" datetime="{{.At}}">{{.At}}</time>
         </div>
-        <div class="text">{{.Text}}</div>
+        {{if and .Turn .Turn.Replies}}
+          {{range .Turn.Replies}}<div class="text" style="background:white;border-radius:10px;padding:8px 12px">{{.Text}}</div>{{end}}
+        {{else}}<div class="text">{{.Text}}</div>{{end}}
         {{with .Turn}}
           {{if .DraftFailed}}<strong class="danger">Не удалось подготовить ответ</strong>
           {{else if .State.Handoff}}<strong>Бот выбрал передачу оператору</strong>

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -89,4 +90,10 @@ func TestDebugArchivePostgres(t *testing.T) {
 	}
 	count("SELECT count(*) FROM bot_debug_traces", 0)
 	count("SELECT count(*) FROM pilot_turns", 1)
+	failed := botRun(ctx, levelDirectory{err: errors.New("private upstream text")},
+		scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchIDs: []int64{2}}},
+		botState{}, "Анна топ? На Арбате", botID(), now, false)
+	logUnsavedEvents(db, 3, failed)
+	count("SELECT count(*) FROM app_alerts WHERE tenant_id=3 AND component='staff-directory-read' AND trace='"+failed.TraceID+"' AND NOT important AND detail NOT LIKE '%private%'", 1)
+	count("SELECT count(*) FROM app_alerts WHERE tenant_id IS DISTINCT FROM 3 AND component='staff-directory-read'", 0)
 }

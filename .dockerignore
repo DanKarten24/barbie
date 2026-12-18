@@ -40,6 +40,7 @@
 !bot_panel.go
 !bot_booking.go
 !client_questions.go
+!staff_question.go
 !appointment_upcoming.go
 !appointment_match.go
 !appointment_lookup_summary.go

@@ -434,13 +434,9 @@
     <span style="margin-left:auto">{{if .Through}}Тест по выбранному сообщению{{else}}Ручной режим{{end}}</span>
   </div>
   {{with .Turn.HistoryContext}}{{if not .Complete}}<p role="status">История загружена частично. Проверьте переписку перед использованием ответа.</p>{{end}}{{end}}
-  {{if .Turn.State.Handoff}}
-  <p><em>Передаю оператору</em></p>
-  {{else if not .Turn.NoReply}}
-  <article class="chat-bubble bot-example">
-    {{if .Error}}<p>{{.Error}}</p>{{else}}<p>{{.Turn.Reply}}</p>
-    {{end}}
-  </article>
+  {{if .Error}}<p>{{.Error}}</p>{{else if not .Turn.NoReply}}
+    {{range .Turn.Messages}}<article class="chat-bubble bot-example"><p>{{.Text}}</p></article>{{end}}
+    {{if .Turn.State.Handoff}}<p><em>Требуется передача оператору</em></p>{{end}}
   {{end}}
   {{if and .Debug .Turn.TraceID}}
   {{template "preview-debug" .Turn}}

@@ -240,7 +240,7 @@ func showSandbox(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			if debug {
 				archive = &turn
 			}
-			p.Lines = append(p.Lines, sandboxLine{ID: botID(), Role: "bot", Text: turn.Reply, At: turn.ReferenceAt.Format(sandboxTime), Turn: &turn})
+			p.Lines = append(p.Lines, sandboxLine{ID: botID(), Role: "bot", Text: turn.DraftText(), At: turn.ReferenceAt.Format(sandboxTime), Turn: &turn})
 		}
 		data, err := json.Marshal(p.Lines)
 		if err != nil {

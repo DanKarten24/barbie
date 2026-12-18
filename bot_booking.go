@@ -234,6 +234,8 @@ type botTurn struct {
 	TraceID     string
 	Message     string
 	Reply       string
+	Replies []replyPart `json:",omitempty"`
+	ReplyMode string `json:",omitempty"`
 	DraftFailed bool
 	CreatedAt   time.Time
 	Intent      string
@@ -387,12 +389,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	var greetingName string
 	var historyLoaded bool
 	defer func() {
-		if !historyLoaded || turn.DraftFailed || turn.NoReply() || turn.State.Handoff != nil || ctx.Err() != nil {
+		if !historyLoaded || len(turn.Replies) == 0 || ctx.Err() != nil {
 			return
 		}
-		reply := activeSpecBundle.dailyGreeting.renderFor(turn.Reply, greetingAt, greetingName)
-		if reply != turn.Reply {
-			turn.Reply = reply
+		reply := activeSpecBundle.dailyGreeting.renderFor(turn.Replies[0].Text, greetingAt, greetingName)
+		if reply != turn.Replies[0].Text {
+			turn.Replies[0].Text = reply
+			if turn.State.Handoff == nil { turn.Reply = turn.DraftText() }
 			event := addEvent("conversation-ux", "ok", "Приветствие за день", time.Now())
 			event.Detail = uxSpecPath + " · daily_greeting"
 			event.Why = "Первый ответ салона за день"
@@ -407,7 +410,8 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	draft := botDraftInput{Message: message}
 	defer func() { turn.finishQuestions(draft.Action) }()
 	var catalogAnswer string
-	var additional []string
+	var additional []replyPart
+	var handoffNote, primaryTopic string
 	defer func() {
 		if proposal := state.ProfileSuggestion; proposal != nil && proposal.GuessedBranch && turn.Reply != "" &&
 			!turn.DraftFailed && state.Handoff == nil && (draft.Action == "no_slots" || draft.Action == "no_slots_in_range") {
@@ -416,15 +420,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}()
 	consultedMenus := make(map[int64][]BookingService)
 	defer func() {
-		if turn.Reply == "" || turn.DraftFailed || state.Handoff != nil || turn.NoReply() || ctx.Err() != nil {
+		if turn.DraftFailed || turn.NoReply() || ctx.Err() != nil || previous.Handoff != nil {
 			return
 		}
-		if len(additional) > 0 {
-			turn.Reply = strings.Join(additional, "\n") + "\n" + turn.Reply
-		}
 		if catalogAnswer != "" {
-			turn.Reply = catalogAnswer + "\n" + turn.Reply
+			additional = append([]replyPart{{"intent_consultation", catalogAnswer}}, additional...)
 		}
+		turn.composeReplies(additional, handoffNote, primaryTopic, activeSpecBundle.replies)
 	}()
 	var in botModelInput
 	proposals := make(proposalMenu)
@@ -1097,6 +1099,17 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 		addEvent("orchestrator-route", "ok", "new_booking_task", time.Now())
 	}
+	if slices.Contains([]string{"intent_booking_create", "intent_consultation", "intent_branch_hours", "intent_promo_welcome"}, d.Intent) {
+		for _, rule := range []struct{ pattern, intent string }{
+			{"extra_service_facts", "intent_consultation"},
+			{"extra_branch_facts", "intent_branch_hours"},
+		} {
+			if d.Intent != rule.intent && !slices.Contains(d.Secondary, rule.intent) && botPattern(rule.pattern).MatchString(message) {
+				d.Secondary = append(slices.Clone(d.Secondary), rule.intent)
+				addEvent("orchestrator-route", "ok", "secondary_question_restored", time.Now()).Detail = routerSpecPath + " · " + rule.pattern
+			}
+		}
+	}
 	secondary := d.Secondary
 	priceOnly := d.PriceOnly
 	action := activeSpecBundle.intentActions[d.Intent]
@@ -1325,27 +1338,85 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			turn.Questions = append(turn.Questions, questionBranch{Intent: intent, Result: "pending"})
 		}
 	}
+	// A complaint or explicit escalation takes priority over all read tasks.
+	for _, intent := range secondary {
+		if k := activeSpecBundle.intentActions[intent]; k == "triage_complaint" || k == "handoff" {
+			handoff(intent)
+			return turn
+		}
+	}
+	var deferredReason string
 	for i, intent := range secondary {
-		if action == "handoff" || action == "triage_complaint" {
+		if action == "handoff" || action == "triage_complaint" || action == "no_reply" {
 			break
 		}
 		if action == "start_booking" && activeSpecBundle.intentActions[intent] == "read_service_information" {
 			continue // Use the normalized booking scope and shared service catalog below.
 		}
+		before, beforeAction := *state, draft.Action
 		reply, _ := information(intent, in)
 		if reply == "" {
 			turn.Questions[i+1].Result = "blocked"
+			if h := state.Handoff; h != nil && slices.Contains(activeSpecBundle.replies.Allowed, h.Reason) {
+				deferredReason = h.Reason
+				*state, draft.Action = before, beforeAction
+				continue
+			}
 			return turn
 		}
 		turn.Questions[i+1].Result = "ready"
-		additional = append(additional, reply)
+		additional = append(additional, replyPart{intent, reply})
+	}
+	if deferredReason != "" && action != "start_booking" && action != "read_promo_information" && action != "read_branch_information" && action != "read_service_information" {
+		handoff(deferredReason)
+		return turn
 	}
 	switch action {
 	case "read_promo_information", "read_branch_information", "read_service_information":
+		if staff, rest := staffRequests(message); len(staff) > 0 {
+			if directory == nil {
+				start := time.Now()
+				directory, err = booking.GetBranches(ctx)
+				if err != nil {
+					addEvent("branch-directory-read", "error", "branch_lookup_failed", start)
+					fail("branch_lookup_failed")
+					return turn
+				}
+			}
+			standalone := rest == "" && action == "read_service_information"
+			if standalone && len(turn.Questions) > 0 {
+				turn.Questions = turn.Questions[1:]
+			} else if !standalone && len(turn.Questions) == 0 {
+				turn.Questions = append(turn.Questions, questionBranch{Intent: d.Intent, Result: "pending"})
+			}
+			scope := bookingQuestionBranch(directory, previous.Branch.ID, botDecision{})
+			parts, unknown := turn.staffQuestions(ctx, booking, directory, scope, message, addEvent)
+			if unknown {
+				deferredReason, handoffNote = "staff_unverified", botPrompt("staff_level_check")
+			}
+			if standalone && deferredReason == "" && len(parts) != 0 {
+				last := parts[len(parts)-1]
+				additional = append(additional, parts[:len(parts)-1]...)
+				turn.Reply, draft.Action = last.Text, "answer_service_information"
+				primaryTopic = last.Topic
+				return turn
+			}
+			additional = append(additional, parts...)
+			if standalone {
+				handoff(deferredReason)
+				return turn
+			}
+		}
 		if action == "read_promo_information" {
 			state.Intent = d.Intent
 		}
 		if reply, replyAction := information(d.Intent, in); reply != "" {
+			if deferredReason != "" {
+				additional = append(additional, replyPart{d.Intent, reply})
+				turn.Questions[0].Result = "ready"
+				handoff(deferredReason)
+				return turn
+			}
 			turn.Reply, draft.Action = reply, replyAction
 		}
 		return turn
@@ -1941,6 +2012,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 	}
 	profileChecked := false
+	restoreCombinedServices(&d, previous)
 	request, singleRecipient := profileRequest(d, *state)
 	currentFacts, _ := ctx.Value(memoryFactsKey{}).(conversationFacts)
 	fixed := d.BranchID
@@ -1956,7 +2028,39 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if fixed == 0 && d.ResumeBooking {
 		fixed, _ = branchChoiceFromHistory(ctx, branches)
 	}
-	canSuggest := singleRecipient && currentFacts["OtherRecipient"].Value == "" && !d.UseLastVisit &&
+	questionBranchScope := bookingQuestionBranch(branches, fixed, d)
+	staffParts, unresolvedStaff := turn.staffQuestions(ctx, booking, branches, questionBranchScope, message, addEvent)
+	additional = append(additional, staffParts...)
+	if unresolvedStaff {
+		deferredReason = "staff_unverified"
+		handoffNote = botPrompt("staff_level_check")
+	}
+	compound := len(d.Participants) > 1 || len(d.Participants) == 1 && len(d.Participants[0].Services) > 1
+	if (compound || deferredReason != "") && slices.Contains(secondary, "intent_consultation") {
+		if attached, _ := ctx.Value(botAttachmentContextKey{}).(bool); attached {
+			handoff("consultation_media_requires_human_assessment_mvp")
+			return turn
+		}
+		query := in
+		query.State.RequestedService = d.RequestedService
+		catalogAnswer, _ = consult(query, d.BranchIDs)
+		if catalogAnswer != "" {
+			turn.question("intent_consultation").Result = "ready"
+		} else {
+			turn.question("intent_consultation").Result = "blocked"
+			if state.Handoff != nil && !slices.Contains(activeSpecBundle.replies.Allowed, state.Handoff.Reason) { return turn }
+		}
+	}
+	if deferredReason != "" && !compound {
+		if questionBranchScope.ID > 0 && questionBranchScope.ID != state.Branch.ID {
+			state.clearOffer()
+			state.Branch, state.Service, state.Master = questionBranchScope, BookingService{}, BookingMaster{}
+		}
+		if d.RequestedService != "" { state.RequestedService = d.RequestedService }
+		handoff(deferredReason)
+		return turn
+	}
+	canSuggest := deferredReason == "" && singleRecipient && currentFacts["OtherRecipient"].Value == "" && !d.UseLastVisit &&
 		!d.AnyBranch && !d.BranchUnclear && len(d.BranchIDs) <= 1 && profileTimeOnly(d.Alternatives) && profileTimeOnly(state.Alternatives) &&
 		len(secondary) == 0 && !priceOnly && !d.ChangeService && !d.Alternative && !d.DateNeedsClarification
 	pendingProfile := previous.ProfileSuggestion
@@ -2030,6 +2134,13 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			state.RequestedService = strings.Join(d.Participants[0].Services, ", ")
 			state.RequestedMaster = d.RequestedMaster
 			handoff("compound_booking")
+			handoffNote = activeSpecBundle.replies.Group
+			if questionBranchScope.ID != 0 && len(d.Participants) == 1 && d.Participants[0].Match == "all" && len(d.Participants[0].Services) == 2 {
+				state.Branch, state.Service, state.Master = questionBranchScope, BookingService{}, BookingMaster{}
+				handoffNote = renderBotPrompt("combined_service_check", "{branch}", bookingBranchAddress(state.Branch), "{services}", state.RequestedService)
+			}
+			if unresolvedStaff { handoffNote = botPrompt("staff_level_check") + " " + handoffNote }
+			state.Handoff.Summary = handoffNote
 			return turn
 		}
 		d.RequestedService=d.Participants[0].Services[0]
@@ -2203,7 +2314,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	if wording := d.RequestedService; wording != "" {
 		state.RequestedService = wording
 	}
-	if len(secondary) > 0 && decide("booking_consultation", map[string]bool{
+	if catalogAnswer == "" && len(secondary) > 0 && decide("booking_consultation", map[string]bool{
 		"consultation_requested": slices.Contains(secondary, "intent_consultation"),
 		"service_unresolved":     state.Service.ID == 0 || state.Branch.ID == 0 || d.ChangeService,
 		"schedule_supplied":      d.Date != "" || d.DateFrom != "" || d.DateTo != "" || d.Time != "" || d.After != "" || d.Nearest || len(d.Alternatives) > 0,
@@ -3411,6 +3522,11 @@ var debugStages = map[string]string{
 var debugReasons = map[string]string{
 	"booking_declined": "Отказ от новой записи",
 	"compound_booking": "Для нескольких клиентов или услуг нужно проверить совместимость записи с оператором",
+	"staff_level": "Уровень мастера",
+	"staff_specialization": "Специализация мастера",
+	"staff_branch": "Филиал мастера",
+	"staff_services": "Услуги мастера",
+	"staff_unverified": "Не удалось подтвердить данные мастера",
 	"alternative_plan_ready": "Определили, какие филиалы и дни проверить",
 	"alternative_day_checked": "Проверили расписание по условиям варианта",
 	"alternative_offer_ranked": "Отобрали окна с учётом предпочтений",

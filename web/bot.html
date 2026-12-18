@@ -13,7 +13,8 @@
   <button type="button" class="test-connection" data-journal="journal-{{.TraceID}}" aria-label="Открыть журнал хода" title="Журнал хода">☰</button>
 </header>
 <p><strong>Вы</strong> {{.Message}}</p>
-{{if .State.Handoff}}<p><em>Передаю оператору</em></p>{{else if .NoReply}}<em>Ответ не требуется</em>{{else if .DraftFailed}}<p role="status">Модель не сформировала черновик. Повторите сообщение.</p>{{else}}<p><strong>Бот</strong> {{.Reply}}<br><small style="color:#64748b">{{.TestTime}}</small></p>{{end}}
+{{$at := .TestTime}}{{range .Messages}}<p><strong>Бот</strong> {{.Text}}<br><small style="color:#64748b">{{$at}}</small></p>{{end}}
+{{if .State.Handoff}}<p><em>Требуется передача оператору</em></p>{{else if .NoReply}}<em>Ответ не требуется</em>{{else if .DraftFailed}}<p role="status">Модель не сформировала черновик. Повторите сообщение.</p>{{end}}
 <p>Намерение {{.Intent}} · Шаг {{.State.Step}} · Версия {{.State.Version}}</p>
 <dialog class="bot-journal" id="journal-{{.TraceID}}" aria-labelledby="heading-{{.TraceID}}">
 <header class="bot-turn-header">
