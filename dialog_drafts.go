@@ -248,10 +248,16 @@ func readDraft(w http.ResponseWriter, r *http.Request, db *sql.DB, org tenant, u
 	w.Header().Set("Cache-Control", "no-store")
 	var view draftView
 	var raw, payloads []byte
-	var hints bool
+	var inactive string
 	err := db.QueryRowContext(r.Context(), `SELECT m.id,p.draft_status,p.draft_token,
 		greatest(0,ceil(extract(epoch from (p.draft_due-clock_timestamp())))::int),
-		t.dialog_bot_enabled AND coalesce(p.hints_override,t.dialog_hints),
+		CASE WHEN NOT t.dialog_bot_enabled THEN 'disabled'
+		     WHEN m.outgoing THEN 'answered'
+		     WHEN p.resolved_message_id=m.id THEN 'resolved'
+		     WHEN btrim(m.body)='' THEN 'no_text'
+		     WHEN p.draft_status<>'' AND p.draft_message IS DISTINCT FROM m.id THEN 'idle'
+		     WHEN NOT coalesce(p.hints_override,t.dialog_hints) AND p.draft_status<>'handoff' THEN 'manual'
+		     ELSE '' END,
 		b.turn,coalesce(b.created_at < now()-make_interval(mins=>$5),false),
 		greatest(0,ceil(extract(epoch from (b.created_at+make_interval(mins=>$5)-now())))::int),
 		CASE WHEN $6 THEN d.payloads END
@@ -260,13 +266,15 @@ func readDraft(w http.ResponseWriter, r *http.Request, db *sql.DB, org tenant, u
 		AND account_id=$3 AND conversation_id=$4 ORDER BY sent_at DESC,id DESC LIMIT 1) m ON true
 	LEFT JOIN pilot_turns b ON b.tenant_id=p.tenant_id AND b.login=$7 AND b.conversation_id=$8 AND b.request_id=p.draft_trace
 	LEFT JOIN bot_debug_traces d ON d.tenant_id=p.tenant_id AND d.trace_id=p.draft_trace AND d.expires_at>now()
-	WHERE p.tenant_id=$1 AND p.provider=$2 AND p.account_id=$3 AND p.conversation_id=$4
-	AND NOT m.outgoing AND btrim(m.body)<>'' AND p.resolved_message_id IS DISTINCT FROM m.id
-	AND (p.draft_message=m.id OR p.draft_status='') AND t.dialog_bot_enabled`,
+	WHERE p.tenant_id=$1 AND p.provider=$2 AND p.account_id=$3 AND p.conversation_id=$4`,
 		org.ID, key.Provider, key.AccountID, key.ConversationID, activeSpecBundle.modelLimits.DraftWarnMinutes, user.Role == "admin", draftLogin, draftConversationID(key)).
-		Scan(&view.Message, &view.Status, &view.Token, &view.Seconds, &hints, &raw, &view.Warn, &view.WarnAfter, &payloads)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !hints && view.Status != "handoff" {
-		w.WriteHeader(204)
+		Scan(&view.Message, &view.Status, &view.Token, &view.Seconds, &inactive, &raw, &view.Warn, &view.WarnAfter, &payloads)
+	if errors.Is(err, sql.ErrNoRows) {
+		inactive, err = "idle", nil
+	}
+	if err == nil && inactive != "" {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		renderChecked(w, "live-draft", draftView{Status: inactive})
 		return
 	}
 	if err == nil && len(raw) > 0 {

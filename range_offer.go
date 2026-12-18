@@ -197,6 +197,7 @@ func (v verifiedOffer) render(s *botState, menu proposalMenu) string {
 	if service.PriceMin != nil && service.PriceMax != nil {
 		lines = append(lines, renderBotPrompt("range_cost", "{price}", catalogPriceText(service)))
 	}
+	rows := 0
 	for i := 0; i < len(s.Options); {
 		if i == main {
 			lines = append(lines, botPrompt("range_earlier"))
@@ -217,6 +218,50 @@ func (v verifiedOffer) render(s *botState, menu proposalMenu) string {
 			}
 		}
 		lines = append(lines, row)
+		rows++
 	}
-	return strings.Join(append(lines, botPrompt("flexible_offer_question")), "\n")
+	question := "flexible_offer_question"
+	if rows == 1 {
+		question = "flexible_single_question"
+	}
+	return strings.Join(append(lines, botPrompt(question)), "\n")
+}
+
+func (v verifiedOffer) prepareConfirmation(s *botState) bool {
+	if len(s.Options) != 1 || v.earlier != 0 {
+		return false
+	}
+	slot := s.Options[0]
+	c := v.scope
+	m := c.Master
+	if m.ID != slot.MasterID {
+		_, m = slotStaff(slot, []botFlexibleBranch{c})
+	}
+	if m.ID == 0 || slot.BranchID != c.Branch.ID || slot.ServiceID != c.Service.ID {
+		return false
+	}
+	s.Branch, s.Service, s.Master = c.Branch, c.Service, m
+	s.Date, s.DateFrom, s.DateTo = slot.StartAt.Format(time.DateOnly), "", ""
+	s.BranchChoices, s.FlexibleBooking, s.Nearest = nil, nil, false
+	s.Selected = &slot
+	return true
+}
+
+func (s botState) groupedTimeQuestion(message string, now time.Time) string {
+	if s.ExpectedAnswerFor != activeSpecBundle.expectedAnswerByMissing["missing_time"] ||
+		s.Intent != "intent_booking_create" || s.Step != "slot" || s.Selected != nil || len(s.Options) < 2 ||
+		s.OfferID == "" || s.ConfirmedOfferID != "" || now.Before(s.OfferAt) || now.Sub(s.OfferAt) > botOfferTTL() ||
+		!botPattern("booking_consent").MatchString(strings.TrimSpace(message)) {
+		return ""
+	}
+	first := s.Options[0]
+	var times []string
+	for _, slot := range s.Options {
+		if slot.BranchID != first.BranchID || slot.ServiceID != first.ServiceID || slot.MasterID != first.MasterID ||
+			slot.StartAt.Format(time.DateOnly) != first.StartAt.Format(time.DateOnly) {
+			return ""
+		}
+		times = append(times, slot.StartAt.Format("15:04"))
+	}
+	return renderBotPrompt("range_choose_time", "{times}", strings.Join(times, ", "))
 }

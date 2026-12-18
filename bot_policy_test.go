@@ -8,6 +8,34 @@ import (
 	"time"
 )
 
+func TestPaymentReportHandoff(t *testing.T) {
+	for _, msg := range []string{"Оплатила", "Уже оплатил!", "Добрый день! Внесла предоплату 🌷", "Предоплату перевела", "Оплата прошла", "Оплачено, спасибо", "Оплатила 1000 ₽"} {
+		prev := botState{Intent: "intent_booking_create", Step: "confirmation", OfferID: "previous", Selected: &BookingSlot{}}
+		turn := botRun(t.Context(), botFixture{}, nil, prev, msg, botID(), time.Now(), false)
+		if turn.State.Handoff == nil || turn.State.Handoff.Summary != botPrompt("payment_report_summary") ||
+			turn.State.OfferID != "" || turn.State.Selected != nil || len(turn.Messages()) != 0 || turn.Intent != "handoff" {
+			t.Fatal(msg, turn.Intent, turn.State.Step)
+		}
+	}
+	for _, msg := range []string{"Не оплатила", "Можно оплатить?", "Хочу записаться, могу по предоплате", "Отправила", "Оплатила?", "Оплачу завтра"} {
+		if botPattern("payment_report_handoff").MatchString(msg) {
+			t.Fatal(msg)
+		}
+	}
+	for _, value := range []string{"^paid$", "paid", "("} {
+		src := maps.Clone(activeSpecBundle.Sources)
+		setSpecTestValue(t, src, routerSpecPath, value, "bot_language", "patterns", "payment_report_handoff")
+		b, err := compileSpecBundle(specBundle{Sources: src})
+		if value == "^paid$" {
+			if err != nil || !b.language.compiled["payment_report_handoff"].MatchString("paid") {
+				t.Fatal(err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "payment_report_handoff") {
+			t.Fatal(value, err)
+		}
+	}
+}
+
 func TestBookingConsentSpec(t *testing.T) {
 	for _, value := range []string{"^ok!$", "(", ""} {
 		src := maps.Clone(activeSpecBundle.Sources)

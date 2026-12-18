@@ -36,21 +36,24 @@ func TestBookingStaffQuestion(t *testing.T) {
 	got := run(c)
 	if got.State.Handoff == nil || got.State.Handoff.Reason != "compound_booking" || got.Reply != "" ||
 		got.State.Branch.ID != 2 || len(got.Questions) != 2 || got.Questions[1].Result != "included" ||
-		got.ReplyMode != "reply_then_handoff" || len(got.Replies) != 2 || got.Questions[1].MessageNumber != 1 ||
+		got.ReplyMode != "reply_then_handoff" || len(got.Replies) != 1 || got.Questions[1].MessageNumber != 1 ||
 		got.State.RequestedMaster != "" || got.State.MasterLevel != "" {
 		t.Fatal(got.State, got.Questions, got.Events)
 	}
-	for _, part := range []string{"Анна — топ-мастер.", "Арбат", "стрижка", "сложное окрашивание"} {
-		if !strings.Contains(got.DraftText(), part) {
-			t.Fatal(got.DraftText())
+	if got.DraftText() != "Анна — топ-мастер." {
+		t.Fatal(got.DraftText())
+	}
+	for _, part := range []string{"Арбат", "стрижка", "сложное окрашивание"} {
+		if !strings.Contains(got.HandoffReason(), part) {
+			t.Fatal(got.HandoffReason())
 		}
 	}
 	var html strings.Builder
-	if err := panelTemplates.ExecuteTemplate(&html, "dialog-preview", dialogPreviewPage{Turn: got}); err != nil || strings.Count(html.String(), "chat-bubble bot-example") != 2 {
+	if err := panelTemplates.ExecuteTemplate(&html, "dialog-preview", dialogPreviewPage{Turn: got}); err != nil || strings.Count(html.String(), "chat-bubble bot-example") != 1 || !strings.Contains(html.String(), got.HandoffReason()) {
 		t.Fatal(err, html.String())
 	}
 	c.staff = append(c.staff, BookingMaster{ID: 2, Name: "Анна"})
-	if got := run(c); len(got.Replies) != 2 || got.Replies[0].Text != botPrompt("staff_level_check") || !strings.Contains(got.Replies[1].Text, "Арбат") {
+	if got := run(c); len(got.Messages()) != 0 || !strings.Contains(got.HandoffReason(), botPrompt("staff_level_check")) || !strings.Contains(got.HandoffReason(), "Арбат") {
 		t.Fatal(got.DraftText())
 	}
 	c.err = errors.New("private upstream text")
@@ -137,7 +140,7 @@ func TestReplyPolicy(t *testing.T) {
 	}
 	turn := botTurn{State: botState{Handoff: &botHandoff{Reason: "intent_branch_hours"}}}
 	turn.composeReplies([]replyPart{{"price", "100 ₽"}, {"price", "100 ₽"}}, "", "", p)
-	if len(turn.Replies) != 1 || turn.DraftText() != "100 ₽\nУточним детали." {
+	if len(turn.Replies) != 1 || turn.DraftText() != "100 ₽" {
 		t.Fatal(turn.Replies)
 	}
 }
@@ -171,8 +174,8 @@ func TestPartialReplyCompoundPrice(t *testing.T) {
 	model := mixedBookingModel{scriptedBotModel{decision: d}}
 	got := botRun(context.Background(), branchInformationFixture{}, model, botState{},
 		"Маникюр и укладка на Арбате. Сколько стоит маникюр?", botID(), time.Now(), false)
-	if got.ReplyMode != "reply_then_handoff" || len(got.Replies) != 2 || !strings.Contains(got.Replies[0].Text, "2500 ₽") ||
-		!strings.Contains(got.Replies[1].Text, "укладка") || got.State.Handoff.Reason != "compound_booking" {
+	if got.ReplyMode != "reply_then_handoff" || len(got.Replies) != 1 || !strings.Contains(got.Replies[0].Text, "2500 ₽") ||
+		!strings.Contains(got.HandoffReason(), "укладка") || got.State.Handoff.Reason != "compound_booking" {
 		t.Fatal(got.Questions, got.Replies, got.Events)
 	}
 }
@@ -213,18 +216,19 @@ func TestStaffQuestionNamesakesByService(t *testing.T) {
 	} {
 		c.staff[0].ServiceIDs = tc.ids
 		turn := run()
-		if len(turn.Replies) != 2 || !strings.Contains(turn.Replies[0].Text, tc.want) ||
-			turn.Replies[1].Topic != "handoff" || turn.State.Handoff == nil || turn.State.Handoff.Reason != "compound_booking" {
+		if turn.State.Handoff == nil || turn.State.Handoff.Reason != "compound_booking" ||
+			len(tc.ids) == 1 && (len(turn.Messages()) != 1 || !strings.Contains(turn.DraftText(), tc.want)) ||
+			len(tc.ids) > 1 && (len(turn.Messages()) != 0 || !strings.Contains(turn.HandoffReason(), tc.want)) {
 			t.Fatal(tc, turn.Replies, turn.Questions)
 		}
 	}
 	c.staff[0].ServiceIDs, c.staff[1].ServiceIDs = []int64{1}, []int64{2}
-	if got := run(); got.Replies[0].Text != botPrompt("staff_level_check") {
+	if got := run(); len(got.Messages()) != 0 || !strings.Contains(got.HandoffReason(), botPrompt("staff_level_check")) {
 		t.Fatal("two matching masters", got.Replies)
 	}
 	c.staff = c.staff[:1]
 	c.menu = c.menu[:1]
-	if got := run(); got.Replies[0].Text != botPrompt("staff_level_check") {
+	if got := run(); len(got.Messages()) != 0 || !strings.Contains(got.HandoffReason(), botPrompt("staff_level_check")) {
 		t.Fatal("no tiered variants", got.Replies)
 	}
 }

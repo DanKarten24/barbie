@@ -222,4 +222,7 @@ func TestDebugFindingsSeparateSuccessfulRetryFromBusinessHandoff(t *testing.T) {
 	if len(findings) != 2 || !findings[0].Recovered || findings[0].Rule != "" || findings[1].Rule != "complaint_triage · urgent" || findings[1].Recovered {
 		t.Fatalf("mixed causes: %+v", findings)
 	}
+	if turn.HandoffRule() != findings[1].Rule || turn.HandoffReason() != findings[1].Cause {
+		t.Fatal("operator panel did not use the handoff finding")
+	}
 }

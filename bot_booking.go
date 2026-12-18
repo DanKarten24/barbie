@@ -434,6 +434,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	var serviceQuestion string
 	var namedMasterConflict bool
 	var recoveryPrompt string
+	var rangeReply string
 	failureAction := func(reason string) string {
 		action := activeSpecBundle.failureActions[reason]
 		event := addEvent("orchestrator-route", "ok", action, time.Now())
@@ -445,13 +446,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	}
 	defer func() {
 		if draft.Action == "offer_slots" && state.OfferID == trace && state.Handoff == nil && ctx.Err() == nil {
-			if reply := turn.verified.render(state,proposals); reply!="" {
-				turn.Reply=reply
-				addEvent("conversation-ux","ok",draft.Action,time.Now()).Detail=slotOfferSpecPath+" · range_row"
-				if detailed {traceLog.data(state.Options,reply)}
-				turn.verified=verifiedOffer{}
-				return
-			}
+			if rangeReply != "" { return }
 			if hasChoices(state.Alternatives,"") && turn.Reply!="" {return}
 			if reply := proposals.reply(state, in.Branches, offerStaff); reply != "" {
 				turn.Reply = reply
@@ -670,6 +665,18 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			turn.State = original
 			return
 		}
+		if draft.Action == "offer_slots" && state.OfferID == trace && state.Handoff == nil {
+			rangeReply = turn.verified.render(state, proposals)
+			if rangeReply != "" {
+				if turn.verified.prepareConfirmation(state) {
+					draft.Action = "ask_confirmation"
+				}
+				turn.Reply = rangeReply
+				addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = slotOfferSpecPath + " · range_row"
+				if detailed { traceLog.data(state.Options, rangeReply) }
+				turn.verified = verifiedOffer{}
+			}
+		}
 		decision := addEvent("orchestrator", state.Mode, draft.Action, started)
 		decision.Why = botActionReasons[draft.Action]
 		if draft.Action == "no_reply" {
@@ -691,6 +698,10 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		state.ExpectedAnswerFor = ""
 		if bundle := activeSpecBundle; bundle != nil {
 			switch draft.Action {
+			case "offer_slots", "clarify_slot":
+				if len(state.Options) > 1 && (rangeReply != "" || previous.ExpectedAnswerFor == bundle.expectedAnswerByMissing["missing_time"] && state.OfferID == previous.OfferID) {
+					state.ExpectedAnswerFor = bundle.expectedAnswerByMissing["missing_time"]
+				}
 			case "ask_service", "ask_branch", "ask_date", "ask_master":
 				key := "missing_" + strings.TrimPrefix(draft.Action, "ask_")
 				state.ExpectedAnswerFor = bundle.expectedAnswerByMissing[key]
@@ -714,6 +725,15 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		addEvent("orchestrator-start", "ok", "handoff_already_active", started)
 		state.Step, state.Mode = "handoff", "test_handoff"
 		draft.Action = "awaiting_operator"
+		return turn
+	}
+	if botPattern("payment_report_handoff").MatchString(strings.TrimSpace(message)) {
+		state.clearOffer()
+		state.Intent, turn.Intent = "handoff", "handoff"
+		state.Pending = nil
+		addEvent("orchestrator-route", "ok", "handoff", started).Detail = routerSpecPath + " · bot_language.patterns.payment_report_handoff"
+		handoff("payment_report")
+		state.Handoff.Summary = botPrompt("payment_report_summary")
 		return turn
 	}
 	if previous.Step == "appointment_phone_check" && previous.Intent == "intent_appointment_check" {
@@ -816,6 +836,11 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		}
 	}
 	absentBranches := make(map[int64]bool)
+	if question := previous.groupedTimeQuestion(message, now); question != "" {
+		turn.Intent, turn.Reply, draft.Action = previous.Intent, question, "clarify_slot"
+		addEvent("conversation-ux", "ok", draft.Action, time.Now()).Detail = slotOfferSpecPath + " · range_choose_time"
+		return turn
+	}
 	consent := previous.Intent == "intent_booking_create" && previous.Step == "confirmation" &&
 		previous.Selected != nil && previous.OfferID != "" && previous.ConfirmedOfferID == "" &&
 		previous.Handoff == nil && !now.Before(previous.OfferAt) && now.Sub(previous.OfferAt) <= botOfferTTL() &&
@@ -1723,7 +1748,6 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			handoff(d.Intent)
 			state.Handoff.Summary = renderBotPrompt("change_service_summary",
 				"{details}", visitDetails(branch, start, item.MasterName, item.Services), "{change}", change)
-			turn.Reply = renderBotPrompt("change_service_reply", "{day}", offerDay(start), "{time}", start.Format("15:04"))
 			return turn
 		}
 		if mutation {
@@ -2140,9 +2164,8 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				handoffNote = renderBotPrompt("combined_service_check", "{branch}", bookingBranchAddress(state.Branch), "{services}", state.RequestedService)
 			}
 			if unresolvedStaff {
-				additional = append(additional, replyPart{"staff_unverified", botPrompt("staff_level_check")})
+				handoffNote += " " + botPrompt("staff_level_check")
 			}
-			state.Handoff.Summary = handoffNote
 			return turn
 		}
 		d.RequestedService=d.Participants[0].Services[0]

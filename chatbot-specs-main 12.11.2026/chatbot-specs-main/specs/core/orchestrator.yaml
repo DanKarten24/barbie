@@ -14,8 +14,8 @@ metadata:
 bot_replies:
   max_messages: 3
   reply_before_handoff: [compound_booking, intent_branch_hours, intent_consultation, intent_promo_welcome, intent_loyalty_samosale, intent_booking_reschedule, intent_booking_cancel, catalog_unavailable, masters_unavailable, staff_unverified]
-  handoff_note: "Оставшиеся вопросы нужно уточнить у администратора."
-  group_note: "Возможность совместной записи нужно проверить у администратора."
+  handoff_note: "Бот не смог завершить обработку запроса. Проверьте переписку."
+  group_note: "Запрошено несколько услуг или запись для нескольких человек. Проверьте возможность совместной записи."
   staff_queries:
     specialization: '(?im)(?:^|[.!?]\s*)[ \t]*(?:а\s+)?на ч[её]м специализируется\s+([а-яё-]{2,})\s*\?'
     branch: '(?im)(?:^|[.!?]\s*)[ \t]*(?:а\s+)?(?:где|в каком филиале)\s+работает\s+([а-яё-]{2,})\s*\?'

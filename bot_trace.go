@@ -117,6 +117,7 @@ func (e botEvent) OperationLabel() string {
 // Keep diagnosis separate from permanent events. Attempt details, including
 // names of unexpected JSON fields, are loaded only from expiring payloads.
 type traceFinding struct {
+	Handoff                      bool
 	Step                         botDebugEntry
 	Heading, Cause, Rule, Action string
 	Attempts                     []botDebugEntry
@@ -220,14 +221,17 @@ func (turn botTurn) DebugFindings(rows []botDebugRow) []traceFinding {
 	for i, row := range rows {
 		step := row.Outcome
 		if step.Component == "handoff" && !ruleForHandoff {
-			f := traceFinding{Step: step, Heading: "Причина передачи оператору", Cause: step.Explanation()}
+			f := traceFinding{Step: step, Heading: "Причина передачи оператору", Cause: step.Explanation(), Handoff: true}
+			if turn.State.Handoff != nil {
+				f.Cause = turn.HandoffReason()
+			}
 			// A business rule can request an operator without an error.
 			for j := i - 1; j >= 0; j-- {
 				previous := rows[j].Outcome
 				if previous.Component == "orchestrator-dispatch" {
 					continue
 				}
-				if previous.Checkpoint != "" && previous.Reason == "handoff" {
+				if (previous.Checkpoint != "" || previous.Component == "orchestrator-route") && previous.Reason == "handoff" {
 					f.Rule = previous.Detail
 					f.Step = previous
 					f.Action = previous.TraceResult()
@@ -261,6 +265,7 @@ func (turn botTurn) DebugFindings(rows []botDebugRow) []traceFinding {
 			f.Rule, f.Action = rule.Detail, rule.TraceResult()
 			f.Heading = "Как обработана ошибка"
 			if rule.Reason == "handoff" && turn.State.Handoff != nil {
+				f.Handoff = true
 				f.Heading = "Причина передачи оператору"
 				ruleForHandoff = true
 			}

@@ -264,8 +264,8 @@
             {{end}}
           </div>
         </div>
-        <div class="chat-preview-dock"{{if not $.ShowDialogPreview}} hidden{{end}}><div class="preview-resize" role="separator" aria-label="Высота панели бота" aria-orientation="horizontal" tabindex="0"></div><div id="preview-loading" class="preview-loading"{{if not $.ShowDialogPreview}} hidden{{end}} role="status" aria-label="Загрузка ответа"><span aria-hidden="true"></span></div>
-        <iframe onload="document.getElementById('preview-loading').hidden = true" title="Пример ответа"{{if $.ShowDialogPreview}} src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1"{{end}} class="chat-example"></iframe></div>
+        <div class="chat-preview-dock"><div class="preview-resize" role="separator" aria-label="Высота панели бота" aria-orientation="horizontal" tabindex="0"></div><div id="preview-loading" class="preview-loading" role="status" aria-label="Загрузка ответа"><span aria-hidden="true"></span></div>
+        <iframe onload="document.getElementById('preview-loading').hidden = true" title="Пример ответа" src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1" class="chat-example"></iframe></div>
         <script>
           (() => {
             const handle = document.querySelector(".preview-resize");
@@ -459,7 +459,13 @@
 <body class="preview-page">
 <section class="integration-form preview-panel live-draft" data-message="{{.Message}}" data-token="{{.Token}}">
   <div class="chat-example-mode">
-    {{if eq .Status "queued"}}
+    {{if eq .Status "answered"}}<strong>Ждём ответа клиента</strong>
+    {{else if eq .Status "resolved"}}<strong>Вопрос закрыт</strong>
+    {{else if eq .Status "manual"}}<strong>В этом чате отвечает оператор</strong>
+    {{else if eq .Status "disabled"}}<strong>Бот выключен в настройках организации</strong>
+    {{else if eq .Status "no_text"}}<strong>В последнем сообщении нет текста</strong>
+    {{else if eq .Status "idle"}}<strong>Ждём сообщения клиента</strong>
+    {{else if eq .Status "queued"}}
       {{if gt .Seconds 0}}<span data-seconds="{{.Seconds}}">Бот начнёт обработку через {{.Seconds}} секунд.</span>
       <button data-command="start">Начать сейчас</button>{{else}}В очереди на обработку{{end}}
     {{else if eq .Status "running"}}<span>Бот формирует ответ…</span>
@@ -471,7 +477,7 @@
       {{if eq .Status "ready"}}<button data-command="reject">Отклонить</button>{{end}}
     {{end}}
   </div>
-  {{if or (eq .Status "ready") (eq .Status "handoff")}}
+  {{if and .Turn.Messages (or (eq .Status "ready") (eq .Status "handoff"))}}
     <small class="draft-warn" data-after="{{.WarnAfter}}"{{if not .Warn}} hidden{{end}}>Ответ подготовлен ранее. Проверьте свободное время перед отправкой.</small>
   {{end}}
   {{if .Turn.TraceID}}{{template "draft-body" .}}{{end}}
@@ -484,7 +490,8 @@
   {{with .Turn.HistoryContext}}{{if not .Complete}}<p role="status">История загружена частично. Проверьте переписку перед использованием ответа.</p>{{end}}{{end}}
   {{if .Error}}<p>{{.Error}}</p>{{else if not .Turn.NoReply}}
     {{range .Turn.Messages}}<article class="chat-bubble bot-example"><p>{{.Text}}</p></article>{{end}}
-    {{if .Turn.State.Handoff}}<p><em>Требуется передача оператору</em></p>{{end}}
+    {{with .Turn.HandoffReason}}<p class="handoff-reason"><strong>Причина передачи</strong><br>{{.}}</p>
+    {{with $.Turn.HandoffRule}}<small>Правило · {{.}}</small>{{end}}{{end}}
   {{end}}
   {{if and .Debug .Turn.TraceID}}
   {{template "preview-debug" .Turn}}

@@ -224,10 +224,47 @@ func (t botTurn) DraftText() string {
 }
 
 func (t botTurn) Messages() []replyPart {
+	if t.State.Handoff != nil {
+		// Old drafts could include the operator note, even merged into a client block.
+		var verified []replyPart
+		for _, part := range t.Replies {
+			topics := strings.Split(part.Topic, ",")
+			if !slices.Contains(topics, "handoff") && !slices.Contains(topics, "staff_unverified") {
+				verified = append(verified, part)
+			}
+		}
+		return verified
+	}
 	if len(t.Replies) == 0 && t.Reply != "" {
 		return []replyPart{{t.Intent, t.Reply}}
 	}
 	return t.Replies
+}
+
+func (t botTurn) HandoffRule() string {
+	for _, finding := range t.DebugFindings(t.DebugRows()) {
+		if finding.Handoff {
+			return finding.Rule
+		}
+	}
+	return ""
+}
+
+func (t botTurn) HandoffReason() string {
+	h := t.State.Handoff
+	if h == nil {
+		return ""
+	}
+	reason := debugReasons[h.Reason]
+	if h.Summary != "" && (h.Reason == "compound_booking" || h.Reason == "staff_unverified" ||
+		h.Reason == "payment_report" || h.Summary == botPrompt("payment_report_summary") ||
+		h.Reason == "intent_appointment_check" || h.Reason == "intent_booking_cancel" || h.Reason == "intent_booking_reschedule") {
+		return h.Summary
+	}
+	if reason != "" {
+		return reason
+	}
+	return activeSpecBundle.replies.Note
 }
 
 // Preserve the verified blocks and their provenance. The legacy Reply field
@@ -235,6 +272,7 @@ func (t botTurn) Messages() []replyPart {
 func (t *botTurn) composeReplies(parts []replyPart, note, primary string, p replyPolicy) {
 	h := t.State.Handoff
 	if h != nil {
+		t.Reply = ""
 		t.ReplyMode = "immediate_handoff"
 		if !slices.Contains(p.Allowed, h.Reason) || h.Severity != "" {
 			return
@@ -244,14 +282,12 @@ func (t *botTurn) composeReplies(parts []replyPart, note, primary string, p repl
 				h.Pending = append(h.Pending, q.Intent)
 			}
 		}
-		if note == "" && len(parts) != 0 {
-			note = p.Note
+		if note != "" {
+			h.Summary = note
 		}
-		if note == "" {
+		if len(parts) == 0 {
 			return
 		}
-		t.ReplyMode = "reply_then_handoff"
-		parts = append(parts, replyPart{"handoff", note})
 	} else {
 		if t.Reply == "" {
 			return
@@ -274,7 +310,7 @@ func (t *botTurn) composeReplies(parts []replyPart, note, primary string, p repl
 		if number == 0 {
 			// Keep the closing action separate whenever the limit allows it.
 			limit := p.Max
-			if i != len(parts)-1 && limit > 1 {
+			if h == nil && i != len(parts)-1 && limit > 1 {
 				limit--
 			}
 			if len(t.Replies) < limit {
@@ -297,5 +333,7 @@ func (t *botTurn) composeReplies(parts []replyPart, note, primary string, p repl
 	}
 	if h == nil {
 		t.Reply = t.DraftText()
+	} else if len(t.Replies) > 0 {
+		t.ReplyMode = "reply_then_handoff"
 	}
 }

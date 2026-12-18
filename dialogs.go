@@ -224,7 +224,6 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 					return
 				}
 			}
-			page.ShowDialogPreview = page.SelectedDialog.CanDraft
 		}
 		renderPanel(w, "panel.html", http.StatusOK, page)
 	}

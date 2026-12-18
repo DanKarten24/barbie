@@ -122,7 +122,8 @@ func testDialogControls(t *testing.T, db *sql.DB, id int64, key dialogKey) {
 	r.SetPathValue("account", key.AccountID)
 	r.SetPathValue("conversation", key.ConversationID)
 	showDialogs(db, credentialStore{})(w, r, tenant{ID: id}, account{Role: "admin"})
-	if w.Code != 204 {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Бот выключен в настройках организации") ||
+		strings.Contains(w.Body.String(), "data-command") || strings.Contains(w.Body.String(), "bot-example") {
 		t.Fatal("global switch failed")
 	}
 	var count int

@@ -8,6 +8,18 @@
 
 Финальную просьбу подтвердить запись задаёт `bot_prompts.booking_confirmation` в [conversation_ux_layer.yaml](specs/core/conversation_ux_layer.yaml). Сохраняйте в ней `{details}`. Согласуйте подсказку со списком коротких ответов в `bot_language.patterns.booking_consent` в [router.yaml](specs/core/router.yaml). Выражение должно охватывать весь ответ. Дополнительные условия, например «да, но позже», требуют разбора сообщения.
 
+## Передача оператору
+
+Шаблоны `combined_service_check`, `staff_level_check`, `payment_report_summary` из `core/router.yaml` и `group_note`, `handoff_note` из `core/orchestrator.yaml` предназначены для оператора. В ответ клиенту попадают только готовые самостоятельные ответы для разрешённых причин из `reply_before_handoff`. При замене услуги сведения о визите и пожелании клиента передаются через `change_service_summary`.
+
+## Сообщения о платеже
+
+В `core/router.yaml` шаблон `payment_report_handoff` охватывает всё короткое сообщение. При совпадении модель не вызывается, оператор видит задачу из `payment_report_summary`. Для развёрнутых сообщений Router учитывает просьбу оператора о предоплате и различает состоявшуюся оплату и готовность заплатить.
+
+## Вопрос после списка окон
+
+В `slot-offer-formatting.yaml` ключ `flexible_single_question` завершает одну строку окон, а `flexible_offer_question` используется для нескольких строк. После согласия с одной строкой, где есть несколько времён, бот подставляет список в `range_choose_time` через обязательный параметр `{times}`.
+
 ## Пример для ответа клиенту
 
 Добавьте блок верхнего уровня в активный YAML-файл. Если `bot_prompt_bindings` уже есть, отредактируйте его. В одном документе допустим один такой блок.

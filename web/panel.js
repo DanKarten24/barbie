@@ -688,10 +688,8 @@ let draftTimer;
 function refreshDraft() {
   if (!draftFrame || replayThrough) return;
   clearInterval(draftTimer);
-  const show = dialogList.dataset.canDraft === "true";
-  draftDock.hidden = !show;
-  document.querySelector("#preview-loading").hidden = !show;
-  draftFrame.src = show ? location.pathname + "?preview=1" : "about:blank";
+  document.querySelector("#preview-loading").hidden = false;
+  draftFrame.src = location.pathname + "?preview=1";
 }
 
 function wireDraft() {

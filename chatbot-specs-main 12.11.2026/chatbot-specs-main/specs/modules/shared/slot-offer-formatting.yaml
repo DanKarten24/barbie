@@ -17,6 +17,7 @@ bot_prompts:
   range_scope: "{branch} · {service}"
   range_master: "{scope} · {master}"
   range_row: "• {day} — {times}"
+  range_choose_time: "Какое время вам удобнее — {times}?"
   range_earlier: "Если получится прийти раньше, есть время:"
   range_cost: "Стоимость — {price}."
   range_other_staff: "Мастер — {master}. Подходящих окошек нет. Вот варианты у других специалистов."

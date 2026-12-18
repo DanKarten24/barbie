@@ -98,7 +98,20 @@ func testLiveDrafts(t *testing.T, db *sql.DB, org int64, key dialogKey, add func
 			t.Fatalf("shared draft %d %s", w.Code, w.Body.String())
 		}
 	}
-	post("retry", latest, j.Token)
+	post("reject", latest, j.Token)
+	status("rejected")
+	checkPanel := func(label string, retry bool) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		readDraft(w, httptest.NewRequest("GET", "/?preview", nil), db, tenant{ID: org}, account{Role: "operator"}, key)
+		body := w.Body.String()
+		if w.Code != 200 || !strings.Contains(body, label) || strings.Contains(body, "bot-example") ||
+			strings.Contains(body, `data-command="retry"`) != retry {
+			t.Fatal("wrong draft panel", w.Code, label)
+		}
+	}
+	checkPanel("Черновик отклонён", true)
+	post("retry", latest, "")
 	j = claim()
 	if err := save(j, 1, "no_reply"); err != nil {
 		t.Fatal(err)
@@ -111,6 +124,7 @@ func testLiveDrafts(t *testing.T, db *sql.DB, org int64, key dialogKey, add func
 	}
 	add(9, true)
 	status("")
+	checkPanel("Ждём ответа клиента", false)
 	add(10, false)
 	status("queued")
 	exec("UPDATE tenants SET dialog_bot_enabled=false WHERE id=$1")
@@ -135,6 +149,7 @@ func testLiveDrafts(t *testing.T, db *sql.DB, org int64, key dialogKey, add func
 	}
 	add(12, false)
 	status("")
+	checkPanel("В этом чате отвечает оператор", false)
 	exec("UPDATE dialog_profiles SET hints_override=true WHERE tenant_id=$1")
 	add(13, false)
 	j = claim()
@@ -148,4 +163,5 @@ func testLiveDrafts(t *testing.T, db *sql.DB, org int64, key dialogKey, add func
 	status("queued")
 	exec("UPDATE dialog_profiles SET resolved_message_id=draft_message WHERE tenant_id=$1")
 	status("")
+	checkPanel("Вопрос закрыт", false)
 }

@@ -55,7 +55,6 @@ type panelPage struct {
 	MoreDialogs       bool
 	SelectedDialog    *dialogSummary
 	Messages          []dialogMessage
-	ShowDialogPreview bool
 	DialogReplay      bool
 }
 

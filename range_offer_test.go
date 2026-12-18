@@ -34,6 +34,89 @@ func (c *rangeCatalog) SearchAvailableSlots(ctx context.Context, q BookingSlotQu
 	return slots, nil
 }
 
+type groupedCatalog struct {
+	botFixture
+	one   bool
+	reads int
+}
+
+func (c *groupedCatalog) branchStaff(ctx context.Context, b BookingBranch) ([]BookingMaster, error) {
+	return c.GetMasters(ctx, b.ID, 1)
+}
+
+type groupedModel struct{ scriptedBotModel }
+
+func (m groupedModel) Extract(ctx context.Context, instruction string, in botModelInput) (botDecision, botUsage, error) {
+	if instruction == botTimingInstruction {
+		return botDecision{MasterID: 1, Time: m.decision.Time}, botUsage{}, nil
+	}
+	return m.scriptedBotModel.Extract(ctx, instruction, in)
+}
+
+func (c *groupedCatalog) SearchAvailableSlots(ctx context.Context, q BookingSlotQuery) ([]BookingSlot, error) {
+	c.reads++
+	slots, err := c.botFixture.SearchAvailableSlots(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	for i, hour := range []int{9, 13} {
+		day := slots[i].StartAt
+		slots[i].StartAt = time.Date(day.Year(), day.Month(), day.Day(), hour, 0, 0, 0, day.Location())
+		slots[i].EndAt = slots[i].StartAt.Add(time.Hour)
+	}
+	if c.one {
+		slots = slots[:1]
+	}
+	return slots, nil
+}
+
+func TestGroupedTimePrompt(t *testing.T) {
+	sources := maps.Clone(activeSpecBundle.Sources)
+	setSpecTestValue(t, sources, slotOfferSpecPath, "Время {times}", "bot_prompts", "range_choose_time")
+	prompts, err := loadBotPrompts(sources)
+	if err != nil || prompts["range_choose_time"] != "Время {times}" {
+		t.Fatal("changed time prompt ignored", err)
+	}
+	setSpecTestValue(t, sources, slotOfferSpecPath, "Время", "bot_prompts", "range_choose_time")
+	if _, err := loadBotPrompts(sources); err == nil || !strings.Contains(err.Error(), "range_choose_time") {
+		t.Fatal("missing times accepted", err)
+	}
+}
+
+func TestGroupedOfferConsent(t *testing.T) {
+	now := time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)
+	c := &groupedCatalog{}
+	run := func(prev botState, d botDecision, msg string) botTurn {
+		d.Intent = "intent_booking_create"
+		return botRun(context.Background(), c, groupedModel{scriptedBotModel{decision: d}}, prev, msg, botID(), now, false)
+	}
+	request := botDecision{BranchID: 1, ServiceID: 1, RequestedService: "маникюр", RequestedMaster: "Анна", Date: "2026-12-22"}
+	first := run(botState{}, request, "Маникюр к Анне 22 декабря")
+	if !strings.HasSuffix(first.Reply, "09:00, 13:00\nПодойдёт?") || first.State.Selected != nil {
+		t.Fatal(first.Reply, first.State.Step, first.Events)
+	}
+	for _, yes := range []string{"да", "+"} {
+		next := run(first.State, botDecision{}, yes)
+		if !strings.Contains(next.Reply, "09:00, 13:00") || next.State.Selected != nil || next.State.ConfirmedOfferID != "" || c.reads != 1 {
+			t.Fatal(next.Reply, c.reads)
+		}
+	}
+	pick := run(first.State, botDecision{ServiceID: 1, Time: "13:00"}, "в 13")
+	if pick.State.Selected == nil || pick.State.Selected.StartAt.Hour() != 13 || pick.State.Step != "confirmation" {
+		t.Fatal(pick.Reply)
+	}
+	c.one = true
+	one := run(botState{}, request, "Маникюр к Анне 22 декабря")
+	if one.State.Step != "confirmation" || one.State.Selected == nil || !strings.HasSuffix(one.Reply, "Подойдёт?") {
+		t.Fatal(one.Reply)
+	}
+	c.reads = 0
+	yes := run(one.State, botDecision{}, "да")
+	if yes.State.ConfirmedOfferID == "" || c.reads != 1 {
+		t.Fatal(yes.Reply, c.reads)
+	}
+}
+
 func TestOpenRangeOffers(t *testing.T) {
 	now := time.Date(2026, 12, 8, 7, 0, 0, 0, time.UTC)
 	c := &rangeCatalog{}
@@ -47,7 +130,7 @@ func TestOpenRangeOffers(t *testing.T) {
 	}
 	msg := "Есть ли окошки после 20 числа к Алисе О. на маникюр?"
 	first := run(msg)
-	if !strings.Contains(first.Reply, "Гоголя, 33 · Маникюр + укрепление гелем — Топ-мастер · Алиса О.") {
+	if !strings.Contains(first.Reply, "Гоголя, 33 · Маникюр + укрепление гелем — Топ-мастер · Алиса О.") || !strings.HasSuffix(first.Reply, botPrompt("flexible_offer_question")) {
 		t.Fatal(first.Reply)
 	}
 	if strings.Count(first.Reply, "Алиса О") != 1 || strings.Count(first.Reply, "2390") != 1 {

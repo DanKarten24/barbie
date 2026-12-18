@@ -18,7 +18,7 @@ func TestExistingServiceChange(t *testing.T) {
 		return botRun(ctx, c, model, botState{}, "Здравствуйте! Я могу поменять запись с френчем на запись с однотонным покрытием (темно коричневый)?", botID(), now, true)
 	}
 	turn := run()
-	if turn.State.Handoff == nil || turn.State.Branch.ID != 2 || !strings.Contains(turn.Reply, "13:00") || len(c.history) != 0 {
+	if turn.State.Handoff == nil || turn.State.Branch.ID != 2 || len(turn.Messages()) != 0 || !strings.Contains(turn.HandoffReason(), "13:00") || len(c.history) != 0 {
 		t.Fatalf("wrong record: %+v", turn)
 	}
 	for _, part := range []string{"Анна", "Френч", "Second", "тёмно-коричневое"} {

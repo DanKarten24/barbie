@@ -100,6 +100,7 @@ bot_language:
     - {name: ноября, pattern: 'ноябр[ьяе]'}
     - {name: декабря, pattern: 'декабр[ьяе]'}
   patterns:
+    payment_report_handoff: '(?i)^[\s\p{So}\x{FE0F}]*(?:(?:здравствуйте|добрый (?:день|вечер)|доброе утро|спасибо|да|вс[её])[,!.:\s]+)*(?:я\s+)?(?:уже\s+)?(?:(?:(?:предоплату|оплату|бронь|бронирование|сертификат|деньги|аванс|задаток)\s+)?(?:оплатил[аи]?|оплачено)|(?:предоплату|оплату|бронь|бронирование|сертификат|деньги|аванс|задаток)\s+(?:внес(?:ла|ли)?|внёс|перев[её]л[аи]?|отправил[аи]?|скинул[аи]?)|(?:внес(?:ла|ли)?|внёс|перев[её]л[аи]?|отправил[аи]?|скинул[аи]?)\s+(?:предоплату|оплату|бронь|бронирование|сертификат|деньги|аванс|задаток)|(?:предоплата|оплата|бронь)\s+(?:внесена|прошла|произведена|оплачена))(?:\s+(?:предоплату|оплату|бронь|бронирование|сертификат|деньги|аванс|задаток|по ссылке|за запись|\d[\d ]*(?:руб(?:лей)?|₽)?))*[,.!\s\p{So}\x{FE0F}\x{1F3FB}-\x{1F3FF}]*(?:спасибо[,.!\s\p{So}\x{FE0F}]*)?$'
     booking_consent: '(?i)^(?:\+|(?:да[,! ]+)?(?:подтверждаю(?: запись)?|согласен|согласна|подходит|записывайте|вс[её] верно|верно|да)(?:[, ]+спасибо)?[.! ]*)$'
     optional_refusal: '(?i)^\s*(?:(?:нет|спасибо)[\s,!.]+)*(?:пока\s+)?(?:(?:другие|дополнительные|остальные)\s+(?:услуги|процедуры|варианты|предложения)\s+(?:пока\s+)?не\s+(?:нужны|надо|хочу|интересуют)|(?:больше\s+ничего|ничего\s+(?:больше|дополнительно|ещ[её]))\s+(?:пока\s+)?не\s+(?:нужно|надо|хочу)|без\s+(?:дополнений|дополнительных\s+услуг))[\s,!.()]*?(?:(?:большое\s+)?спасибо(?:\s+большое)?)?[\s,!.()❤🤍🌷🌸🙏😊🥰️]*$'
     optional_offer: '(?i)(?:хотели бы|хотите|предлага\p{L}*|рассмотр\p{L}*|могу предложить|добав\p{L}*|нужно ли)[^?!.]*(?:также|ещ[её]|дополнительно|заодно|что-нибудь|что-то|другие услуги|в (?:это|то) же посещение)|(?:также|дополнительно|заодно)\s+(?:могу|можем|предлага\p{L}*|хотите)'
@@ -187,10 +188,11 @@ bot_booking_context:
     top: '(?i)^топ[ ‑–—-]*мастер(?:$|[ ,:/-])'
     expert: '(?i)^(?:мастер[ ‑–—-]+)?эксперт(?:$|[ ,:/-])'
 bot_prompts:
+  payment_report_summary: "Клиент сообщил об оплате. Проверьте поступление платежа."
   staff_level_answer: "{master} — {level}."
   staff_service_level_answer: "По услуге «{service}» {master} — {level}."
   staff_level_check: "По справочнику не удалось однозначно определить данные мастера."
-  combined_service_check: "Вы выбрали филиал {branch}. Возможность совместить услуги ({services}) в один визит нужно проверить у администратора."
+  combined_service_check: "Клиент хочет совместить несколько услуг за один визит ({services}). Проверьте, можно ли выполнить их вместе в филиале {branch}."
   service_options_list: |-
     {rows}
     {question}
@@ -271,6 +273,7 @@ bot_prompts:
     Examples: completed consultation, salon offers to send more suggestions, customer declines → no_reply. Operator has arranged a visit and offers an extra, customer says "Нет, спасибо" → no_reply. Operator asks which services to schedule, customer says "Только основную, без дополнений" → continue booking. The client declines an extra and asks for directions → answer the question.
   router: |-
     A branch choice continuing a booking plus a short qualification question ("А Анна топ?") is intent_booking_create. The runtime checks named staff questions about level, specialty, workplace or services independently. For a standalone staff question use intent_consultation. Do not infer a booking preference from a staff question. Preserve each separate price, duration, address, hours or Welcome topic even when a group booking needs an operator. For unsupported branch details together with a service question use intent_branch_hours alongside intent_consultation. Complaints and urgent risks always take priority.
+    When the client reports a completed payment, including a transfer or a receipt after an operator requested prepayment, return handoff with Secondary=[], NewBooking=false and PriceOnly=false. A willingness to prepay while requesting a new booking ("могу по предоплате") is not a payment report.
     Message contains the current client request, possibly several consecutive lines before the salon replies. Account for every open question in every line, including questions before a final acknowledgement. Apply later corrections to the same subject. History is background. Do not repeat questions already answered by the salon.
     Choose one primary Intent and list ALL distinct remaining topics in Secondary in order, never repeating Intent. Preserve safety and complaint priority. With a booking request or slot choice use intent_booking_create as primary. For information alone prefer intent_consultation for service facts, then intent_branch_hours for address or regular hours, then intent_promo_welcome for Welcome. Include price and duration together under intent_consultation, address and hours together under intent_branch_hours. Never silently omit unsupported requests such as parking availability, use handoff when staff verification is needed.
     Example "Запишите на маникюр в 19\nСколько стоит и сколько длится?\nКакой адрес?\nКак работает Welcome?" → Intent=intent_booking_create, Secondary=["intent_consultation","intent_branch_hours","intent_promo_welcome"], PriceOnly=false. "Сколько стоит маникюр?\nА где вы и до скольки работаете?" → Intent=intent_consultation, Secondary=["intent_branch_hours"], PriceOnly=false.
