@@ -288,6 +288,7 @@ var traceCheckpoints = map[string]string{
 	"appointment_lookup_result":      "Что сообщить о записи?",
 	"complaint_triage":               "Нужна ли срочная передача жалобы?",
 	"consultation_scope":             "Можно ли ответить по каталогу?",
+	"service_match": "Как запрос соответствует каталогу?",
 	"consultation_facts":             "Какие данные об услуге доступны?",
 	"branch_information":             "Какие сведения о филиале нужны?",
 	"booking_path":                   "Как продолжить запись?",

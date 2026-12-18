@@ -415,17 +415,9 @@ func (m polzaModel) Extract(ctx context.Context, instruction string, in botModel
 			UseLastVisit: result.UseLastVisit, ResumeBooking: result.ResumeBooking, BranchUnclear: result.BranchUnclear, ChangeService: result.ChangeService,
 			BranchIDs: result.BranchIDs, RequestedService: result.RequestedService, Date: result.Date, DateFrom: result.DateFrom, DateTo: result.DateTo, Month: result.Month, MonthPart: result.MonthPart, DateNeedsClarification: result.DateNeedsClarification, After: result.After, AfterExclusive: result.AfterExclusive, Time: result.Time, Confirm: result.Confirm, Alternative: result.Alternative, Nearest: result.Nearest}, usage, err
 	case botServiceInstruction:
-		if in.State.Intent == "intent_consultation" || (activeSpecBundle.baseServices.Popularity.Enabled && in.State.Intent == "intent_booking_create" && in.State.Service.ID == 0 && len(in.Services) > 1) {
-			var result struct {
-				ServiceID int64
-				CandidateIDs []int64
-			}
-			usage, err := call(&result)
-			return botDecision{ServiceID: result.ServiceID, CandidateIDs: result.CandidateIDs}, usage, err
-		}
-		var result struct{ ServiceID int64 }
+		var result serviceMatch
 		usage, err := call(&result)
-		return botDecision{ServiceID: result.ServiceID}, usage, err
+		return botDecision{ServiceID: result.ServiceID, CandidateIDs: result.CandidateIDs, Match: &result}, usage, err
 	case botTimingInstruction:
 		if in.MasterOnly {
 			var result struct {

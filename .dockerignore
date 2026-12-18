@@ -55,6 +55,7 @@
 !bot_judge.go
 !bot_contract.go
 !bot_service.go
+!service_match.go
 !service_proposal.go
 !service_options.go
 !bot_debug.go

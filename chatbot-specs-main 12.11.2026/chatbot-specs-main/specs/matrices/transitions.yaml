@@ -40,6 +40,7 @@ bot_prompts:
   alternative_expired: Выбранное время больше недоступно. Проверить другие варианты?
   recovery_clarify_intent: Подскажите, пожалуйста, чем я могу вам помочь?
   recovery_ask_branch: В каком филиале вам было бы удобно записаться?
+  recovery_service_match: Не удалось точно сопоставить запрос с каталогом. Хотите, чтобы администратор помог с подбором?
   recovery_ask_service: Подскажите, пожалуйста, на какую именно услугу вас записать?
   recovery_ask_master: У вас есть пожелания по мастеру или подойдёт любой свободный специалист?
   recovery_ask_date: Уточните, пожалуйста, на какой день и время вам было бы удобно записаться?
@@ -137,6 +138,13 @@ spec:
     - {id: requires_human, all: [requires_human], action: handoff}
     - {id: no_catalog_fact_requested, all: [no_catalog_fact_requested], action: handoff}
     - {id: fallback, action: read_service_catalog}
+    service_match:
+    - {id: unspecified, all: [not_specified], action: ask_service}
+    - {id: variants, all: [multiple], action: present_service_options}
+    - {id: missing_parameter, all: [needs_clarification], action: clarify_service_parameter}
+    - {id: related_only, all: [partial], action: explain_related_services}
+    - {id: no_match, all: [not_found], action: service_not_found}
+    - {id: fallback, action: use_exact_service}
     consultation_facts:
     - {id: service_unresolved, all: [service_unresolved], action: ask_service}
     - id: price_unavailable

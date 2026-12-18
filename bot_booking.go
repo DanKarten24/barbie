@@ -98,6 +98,7 @@ type botComplaint struct {
 }
 
 type botDecision struct {
+	Match *serviceMatch `json:",omitempty"`
 	browse bool
 	Participants []BookingParticipant
 	Alternatives []BookingAlternative
@@ -171,6 +172,7 @@ type botModel interface {
 }
 
 type botDraftInput struct {
+	ServiceResolution *serviceResolution `json:",omitempty"`
 	BookingPhoneKnown bool `json:",omitempty"`
 	bookingPreferences
 	Message                 string
@@ -434,6 +436,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 	proposals := make(proposalMenu)
 	offerStaff := make(map[proposalKey][]BookingMaster)
 	var serviceQuestion string
+	var resolution *serviceResolution
 	var namedMasterConflict bool
 	var recoveryPrompt string
 	var rangeReply string
@@ -467,7 +470,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			addEvent("conversation-ux", "ok", draft.Action, time.Now())
 			return
 		}
-		if state.RequestedMaster != "" && (namedMasterConflict || draft.Action == "no_slots" || draft.Action == "no_slots_in_range") {
+		if resolution == nil && state.RequestedMaster != "" && (namedMasterConflict || draft.Action == "no_slots" || draft.Action == "no_slots_in_range") {
 			key := "named_master_empty"
 			if namedMasterConflict {
 				key = "named_master_service"
@@ -539,6 +542,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 			}
 			return
 		}
+		if draft.Action == "ask_service" {
+			draft.ServiceResolution = resolution
+		}
 		if draft.Action == "ask_service" && serviceQuestion != "" {
 			turn.Reply = serviceQuestion
 			event := addEvent("conversation-ux", "ok", draft.Action, time.Now())
@@ -556,6 +562,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		if draft.Action == "ask_service" {
 			draft.PreferredTime = ""
 			draft.Service = state.RequestedService
+			if resolution != nil {
+				draft.Service = resolution.RequestedService
+			}
 		}
 		if draft.DiscussPrice {
 			draft.PriceMin, draft.PriceMax = state.Service.PriceMin, state.Service.PriceMax
@@ -596,6 +605,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				prompt := "recovery_ask_service"
 				if state.RequestedService != "" && state.Intent == "intent_booking_create" {
 					prompt = "clarify_visit_services"
+				}
+				if resolution != nil && resolution.Action != "ask_service" {
+					prompt = "recovery_service_match"
 				}
 				state.clearOffer()
 				turn.Reply = botPrompt(prompt)
@@ -1099,6 +1111,35 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		if modules := activeSpecBundle.normalizationSpecs[instruction]; len(modules) > 0 {
 			event.Detail = strings.Join(modules, ", ") + " · prompt_behavior.rules · " + routerOutboundContextRuleID
 		}
+		if instruction == botServiceInstruction && d.Match != nil {
+			status := d.Match.MatchStatus
+			// A remembered request cannot be treated as missing solely because no ID was returned.
+			if status == "not_specified" && in.State.RequestedService != "" {
+				status = "not_found"
+			}
+			matchAction := decide("service_match", map[string]bool{status: true})
+			switch matchAction {
+			case "clarify_service_parameter", "explain_related_services", "service_not_found", "ask_service":
+				d.ServiceAmbiguous = true
+				resolution = d.Match.resolution(in, matchAction)
+				serviceQuestion = ""
+			case "present_service_options":
+				if in.State.Intent == "intent_booking_create" {
+					filtered, filterErr := filterMasterMenu(ctx, booking, in)
+					if filterErr != nil {
+						addEvent("master-directory-read", "error", "masters_unavailable", start)
+						fail("masters_unavailable")
+						return botDecision{}, filterErr
+					}
+					d.ServiceAmbiguous = true
+					serviceQuestion = serviceOptions(filtered, d.CandidateIDs, "")
+					if serviceQuestion == "" {
+						resolution = d.Match.resolution(in, decide("service_match", map[string]bool{"not_found": true}))
+					}
+				}
+			}
+			return d, nil
+		}
 		if instruction == botServiceInstruction && stage == "service_parameters_checked" && d.ServiceID == 0 && len(d.CandidateIDs) > 0 && in.State.Intent == "intent_booking_create" && in.State.Service.ID == 0 {
 			filtered, filterErr := filterMasterMenu(ctx,booking,in)
 			if filterErr != nil {
@@ -1268,12 +1309,21 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		if err != nil {
 			return "", ""
 		}
+		if match.ServiceAmbiguous {
+			draft.Action = "ask_service"
+			return "", ""
+		}
 		ids := match.CandidateIDs
 		if match.ServiceID != 0 {
 			ids = []int64{match.ServiceID}
 		}
 		if query.MasterLevel != "" {
 			ids = servicesAtLevel(catalog.options, ids, query.MasterLevel)
+			if len(ids) == 0 && match.Match != nil {
+				resolution = match.Match.resolution(in, decide("service_match", map[string]bool{"not_found": true}))
+				draft.Action = "ask_service"
+				return "", ""
+			}
 		}
 		lines, missingPrice, missingDuration := catalog.lines(ids, info)
 		if j := currentJudge(ctx); j != nil {
@@ -3526,7 +3576,12 @@ func botValidate(in botModelInput, d botDecision) error {
 	if d.BranchID != 0 && (d.BranchID < 0 || !slices.ContainsFunc(in.Branches, func(b BookingBranch) bool { return b.ID == d.BranchID })) {
 		return errors.New("branch_outside_catalog")
 	}
-	if in.State.Intent == "intent_consultation" {
+	if d.Match != nil {
+		if err := d.Match.validate(in); err != nil {
+			return err
+		}
+	}
+	if in.State.Intent == "intent_consultation" || d.Match != nil {
 		for i, id := range d.CandidateIDs {
 			if d.ServiceID != 0 || id <= 0 || slices.Contains(d.CandidateIDs[:i], id) ||
 				!slices.ContainsFunc(in.Services, func(s BookingService) bool { return s.ID == id }) {

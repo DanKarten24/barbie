@@ -1,6 +1,6 @@
 # Справочник решений Barbie
 
-Точек в реестре Go — 45. Файл формируется автоматически. [Как обновить справочник](VALIDATION.md#обновление-справочника).
+Точек в реестре Go — 46. Файл формируется автоматически. [Как обновить справочник](VALIDATION.md#обновление-справочника).
 
 Найдите точку по имени из [матрицы](specs/matrices/transitions.yaml) или события `orchestrator-route`. [Правила редактирования](RUNTIME_GUIDE.md) · [Примеры](EXAMPLES.md).
 
@@ -46,6 +46,7 @@
 - [master_source](#master_source)
 - [promo_information](#promo_information)
 - [replacement_search](#replacement_search)
+- [service_match](#service_match)
 - [service_question](#service_question)
 - [service_source](#service_source)
 - [single_branch_source](#single_branch_source)
@@ -645,6 +646,28 @@
 - `service_scope_missing`
 - `master_scope_missing`
 
+## service_match
+
+Доступные факты — `not_specified`, `multiple`, `needs_clarification`, `partial`, `not_found`, `exact`.
+
+| Условное действие | Обязательны все | Нужен хотя бы один |
+|---|---|---|
+| `ask_service` | `not_specified` | — |
+| `clarify_service_parameter` | `needs_clarification` | — |
+| `explain_related_services` | `partial` | — |
+| `present_service_options` | `multiple` | — |
+| `service_not_found` | `not_found` | — |
+
+Последний исход — `use_exact_service`.
+
+Для каждого набора ниже хотя бы одно правило до последнего должно срабатывать, даже когда истинны только перечисленные факты.
+
+- `not_specified`
+- `multiple`
+- `needs_clarification`
+- `partial`
+- `not_found`
+
 ## service_question
 
 Доступные факты — `service_missing`.
@@ -708,10 +731,11 @@
 
 ## timing_source
 
-Доступные факты — `timing_value_present`.
+Доступные факты — `timing_value_present`, `extracted_date_conflict`.
 
 | Условное действие | Обязательны все | Нужен хотя бы один |
 |---|---|---|
+| `use_branch_value` | `extracted_date_conflict` | — |
 | `use_timing_value` | `timing_value_present` | — |
 
 Последний исход — `use_branch_value`.

@@ -311,7 +311,7 @@ func TestPolzaUsesComponentModelsAndTypedReplies(t *testing.T) {
 		models <- request.Model
 		replies := map[string]string{
 			"text/router":     `{"Intent":"intent_booking_create","NewBooking":false,"Secondary":[],"PriceOnly":false}`,
-			"text/extraction": `{"ServiceID":3}`,
+			"text/extraction": `{"MatchStatus":"exact","ServiceID":3,"CandidateIDs":[],"RelatedServiceIDs":[],"MissingParameters":[],"MismatchReason":""}`,
 			"text/advisor":    `{"Clarify":true}`,
 			"text/ux":         `{"Text":"Есть окно в 19:00."}`,
 			"text/invalid":    `{"Unexpected":true}`,
@@ -584,7 +584,7 @@ func TestBotContractStrictValidation(t *testing.T) {
 }
 
 func TestServicePreambleSingleAttempt(t *testing.T) {
-	const object = `{"ServiceID":42}`
+	const object = `{"MatchStatus":"exact","ServiceID":42,"CandidateIDs":[],"RelatedServiceIDs":[],"MissingParameters":[],"MismatchReason":""}`
 	for _, reply := range []string{
 		"Подходит услуга. " + object,
 		"Выбор по каталогу.\n\n" + object,
@@ -643,7 +643,7 @@ func TestBotServiceTraceContractAndCorrection(t *testing.T) {
 				return
 			}
 			instruction := req.Messages[0].Content
-			if !strings.Contains(instruction, (botPrompt("example_prefix")+" ")+"{\"ServiceID\":0}") || strings.Contains(instruction, "DateFrom") || strings.Contains(req.Messages[1].Content, "DateFrom") {
+			if !strings.Contains(instruction, (botPrompt("example_prefix")+" ")+`{"CandidateIDs":[],"MatchStatus":"","MismatchReason":"","MissingParameters":[],"RelatedServiceIDs":[],"ServiceID":0}`) || strings.Contains(instruction, "DateFrom") || strings.Contains(req.Messages[1].Content, "DateFrom") {
 				t.Error("wrong service contract or context")
 			}
 			response := "Два варианта. {\"ServiceID\":0} {\"ServiceID\":1}"
@@ -673,7 +673,7 @@ func TestBotServiceTraceContractAndCorrection(t *testing.T) {
 			t.Fatal("expected details of both attempts")
 		}
 		p := turn.Payloads[1]
-		if !strings.Contains(turn.Payloads[0].FormatIssue, "перед JSON") || p.ExpectedFields != "ServiceID" || !strings.Contains(p.FormatIssue, "Лишние") || !strings.Contains(p.UnexpectedFields, "BranchID, DateFrom") || strings.Contains(p.UnexpectedFields, "user") || p.SchemaMode == "" {
+		if !strings.Contains(turn.Payloads[0].FormatIssue, "перед JSON") || p.ExpectedFields != "CandidateIDs, MatchStatus, MismatchReason, MissingParameters, RelatedServiceIDs, ServiceID" || !strings.Contains(p.FormatIssue, "Лишние") || !strings.Contains(p.UnexpectedFields, "BranchID, DateFrom") || strings.Contains(p.UnexpectedFields, "user") || p.SchemaMode == "" {
 			t.Fatal("unsafe or incomplete format diagnostics")
 		}
 	}

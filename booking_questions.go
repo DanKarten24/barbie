@@ -130,6 +130,18 @@ var decisionCapabilities = map[string]decisionCapability{
 		blockFallback:    [][]string{{"requires_human"}, {"no_catalog_fact_requested"}},
 		preempt:          map[string]string{"requires_human": "handoff"},
 	},
+	"service_match": {
+		facts: []string{"not_specified", "multiple", "needs_clarification", "partial", "not_found", "exact"},
+		requiredByAction: map[string][]string{
+			"ask_service": {"not_specified"},
+			"present_service_options": {"multiple"},
+			"clarify_service_parameter": {"needs_clarification"},
+			"explain_related_services": {"partial"},
+			"service_not_found": {"not_found"},
+		},
+		fallback: "use_exact_service",
+		blockFallback: [][]string{{"not_specified"}, {"multiple"}, {"needs_clarification"}, {"partial"}, {"not_found"}},
+	},
 	"consultation_facts": {
 		facts: []string{"service_unresolved", "price_requested", "price_missing", "duration_requested", "duration_missing"},
 		requiredByAction: map[string][]string{

@@ -64,7 +64,7 @@ func TestBookingContextFromActualConversation(t *testing.T) {
 			if !strings.Contains(payload, `"BranchID":1`) || !strings.Contains(payload, `"RequestedService":"маникюр"`) {
 				t.Error("service lost branch or wording")
 			}
-			reply = `{"ServiceID":1}`
+			reply = `{"MatchStatus":"exact","ServiceID":1,"CandidateIDs":[],"RelatedServiceIDs":[],"MissingParameters":[],"MismatchReason":""}`
 		case strings.HasPrefix(instruction, botPrompt("master_only")):
 			if strings.Contains(instruction, "DateNeedsClarification") {
 				t.Error("master selection must not re-extract dates")
