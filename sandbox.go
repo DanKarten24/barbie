@@ -182,7 +182,7 @@ func showSandbox(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 		var raw []byte
 		err := db.QueryRowContext(ctx, "SELECT revision,lines FROM sandbox_dialogs WHERE tenant_id=$1 AND login=$2", current.ID, user.Login).Scan(&p.Revision, &raw)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) || err == nil && json.Unmarshal(raw, &p.Lines) != nil {
-			panelError(w, "Не удалось загрузить тестовый диалог", 503)
+			panelError(w, "Не удалось загрузить тестовый чат", 503)
 			return
 		}
 		if r.Method == http.MethodGet {
@@ -199,10 +199,10 @@ func showSandbox(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 32768)
 		if r.ParseForm() != nil {
-			panelError(w, "Не удалось прочитать форму тестового диалога", 400)
+			panelError(w, "Не удалось прочитать форму тестового чата", 400)
 			return
 		}
-		conflict := "Тестовый диалог уже изменён. Обновите страницу."
+		conflict := "Тестовый чат уже изменён. Обновите страницу."
 		if r.PostForm.Get("revision") != p.Revision {
 			panelError(w, conflict, 409)
 			return
@@ -234,7 +234,7 @@ func showSandbox(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			}
 			sandboxLog(db, current.ID, turn)
 			if ctx.Err() != nil {
-				panelError(w, "Запуск тестового диалога прерван", 408)
+				panelError(w, "Запуск тестового чата прерван", 408)
 				return
 			}
 			if debug {
@@ -244,14 +244,14 @@ func showSandbox(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 		}
 		data, err := json.Marshal(p.Lines)
 		if err != nil {
-			panelError(w, "Не удалось подготовить тестовый диалог к сохранению", 500)
+			panelError(w, "Не удалось подготовить тестовый чат к сохранению", 500)
 			return
 		}
 		// Clearing also rotates the revision, so an outstanding run can never
 		// recreate the old conversation, including across tabs and app restarts.
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
-			panelError(w, "Не удалось начать сохранение тестового диалога", 503)
+			panelError(w, "Не удалось начать сохранение тестового чата", 503)
 			return
 		}
 		defer tx.Rollback()
@@ -265,15 +265,15 @@ func showSandbox(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			return
 		}
 		if err != nil {
-			panelError(w, "Не удалось сохранить тестовый диалог", 503)
+			panelError(w, "Не удалось сохранить тестовый чат", 503)
 			return
 		}
 		if err = p.syncDebug(ctx, tx, current.ID, user.Login, archive); err != nil {
-			panelError(w, "Не удалось сохранить Debug тестового диалога", 503, err)
+			panelError(w, "Не удалось сохранить Debug тестового чата", 503, err)
 			return
 		}
 		if err = tx.Commit(); err != nil {
-			panelError(w, "Не удалось завершить сохранение тестового диалога", 503)
+			panelError(w, "Не удалось завершить сохранение тестового чата", 503)
 			return
 		}
 		if archive != nil && p.judge != nil {

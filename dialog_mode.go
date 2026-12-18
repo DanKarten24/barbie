@@ -54,7 +54,7 @@ func saveDialogMode(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant,
 		}
 		value := r.PostForm.Get("mode")
 		if value != "manual" && value != "hints" && (global || value != "inherit") {
-			panelError(w, "Недоступный режим диалога", http.StatusBadRequest)
+			panelError(w, "Недоступный режим чата", http.StatusBadRequest)
 			return
 		}
 		var err error
@@ -73,13 +73,13 @@ func saveDialogMode(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant,
 				var n int64
 				n, err = result.RowsAffected()
 				if err == nil && n == 0 {
-					panelError(w, "Диалог недоступен или бот выключен", http.StatusConflict)
+					panelError(w, "Чат недоступен или бот выключен", http.StatusConflict)
 					return
 				}
 			}
 		}
 		if err != nil {
-			panelError(w, "Не удалось сохранить режим диалогов", http.StatusServiceUnavailable, err)
+			panelError(w, "Не удалось сохранить режим чатов", http.StatusServiceUnavailable, err)
 			return
 		}
 		http.Redirect(w, r, target, http.StatusSeeOther)

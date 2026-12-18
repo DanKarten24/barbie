@@ -101,7 +101,7 @@ func TestSandboxPostgres(t *testing.T) {
 		w := httptest.NewRecorder()
 		handler(w, httptest.NewRequest("GET", path, nil), tenant{ID: 1}, account{Login: "a", Role: "admin"})
 		html := w.Body.String()
-		if w.Code != 200 || !strings.Contains(html, `href="/dialogs/umnico/8/9"`) || !strings.Contains(html, `href="/sandbox" aria-current="page"`) || strings.Contains(html, "other-preview") || strings.Contains(html, "← Диалоги") || strings.Contains(html, `id="compose"`) != (path == "/sandbox") {
+		if w.Code != 200 || !strings.Contains(html, `href="/dialogs/umnico/8/9"`) || !strings.Contains(html, `href="/sandbox" aria-current="page"`) || strings.Contains(html, "other-preview") || strings.Contains(html, "← Чаты") || strings.Contains(html, `id="compose"`) != (path == "/sandbox") {
 			t.Fatal("workspace", w.Code, html)
 		}
 		if path == "/sandbox" && (!strings.Contains(html, `id="write-client"`) || !strings.Contains(html, `id="write-operator"`) || strings.Contains(html, `id="zone"`) || strings.Contains(html, "Сейчас")) {

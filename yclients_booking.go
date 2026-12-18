@@ -584,6 +584,12 @@ func (b yclientsBooking) appointments(ctx context.Context, q BookingClientQuery,
 		journal.outcome()
 		journal.data(map[string]int64{"Филиал": branch.ID}, map[string]int{"Точных совпадений": len(clients)})
 	}
+	if lookup, ok := ctx.Value(visitLookupKey{}).(*visitLookup); ok && history {
+		lookup.checked++
+		if len(clients) == 1 {
+			lookup.matches[branch.CompanyID] = clients[0]
+		}
+	}
 	result := []BookingAppointment{}
 	if len(clients) == 0 {
 		return result, nil

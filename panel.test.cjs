@@ -3,10 +3,11 @@ const fs = require("node:fs");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function panel() {
+function panel(globals = {}) {
   const script = fs.readFileSync(require.resolve("./web/panel.js"), "utf8");
   const document = {querySelector: () => ({addEventListener() {}}), querySelectorAll: () => []};
-  const context = vm.createContext({document: {...document, querySelector(selector) {
+  const context = vm.createContext({...globals, document: {...document, querySelector(selector) {
+    if (selector === ".copy-notice") return globals.notice;
     return selector === ".toggle" ? document.querySelector() : null;
   }}});
   vm.runInContext(script, context);
@@ -132,4 +133,34 @@ test("quality highlights only all-pass results and routes calls outside the verd
     assert.equal(green, passed);
     assert.deepEqual(calls, [0, 1]);
   }
+});
+
+test("visit history expands only when clipped and can collapse again", () => {
+  const run = panel();
+  run(`
+    let expanded = false;
+    const view = {clientHeight: 300, classList: {contains: () => expanded, toggle() {}}};
+    const button = {setAttribute(name, value) { this[name] = value; }};
+    const measure = height => updateVisitLimit(view, {scrollHeight: height}, button);
+    measure(300);
+  `);
+  assert.equal(run("button.hidden"), true);
+  assert.equal(run("measure(301); button.textContent"), "Раскрыть больше");
+  assert.equal(run("button.hidden"), false);
+  assert.equal(run("expanded = true; view.clientHeight = 600; measure(600); button.textContent"), "Свернуть");
+  assert.equal(run("button['aria-expanded']"), "true");
+  assert.equal(run("expanded = false; view.clientHeight = 300; measure(600); button.hidden"), false);
+});
+
+test("phone copy preserves the number and fades its success notice", async () => {
+  let copied, hide, visible;
+  const notice = {classList: {add() { visible = true; }, remove() { visible = false; }}};
+  const run = panel({notice, clearTimeout() {}, setTimeout(fn) { hide = fn; },
+    navigator: {clipboard: {async writeText(text) { copied = text; }}}});
+  await run('copyPhone({currentTarget: {dataset: {phone: "+70000000000"}}})');
+  assert.equal(copied, "+70000000000");
+  assert.equal(notice.textContent, "Скопировано");
+  assert.equal(visible, true);
+  hide();
+  assert.equal(visible, false);
 });

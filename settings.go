@@ -49,7 +49,7 @@ func (s credentialStore) renderSettings(w http.ResponseWriter, r *http.Request, 
 	model.KeyConfigured = configured[polzaToken]
 	page.LLM = model
 	if err = dbMode(r.Context(), s.db, current.ID, dialogKey{}, &page.DialogMode); err != nil {
-		panelError(w, "Режим диалогов недоступен", http.StatusServiceUnavailable, err)
+		panelError(w, "Режим чатов недоступен", http.StatusServiceUnavailable, err)
 		return
 	}
 	page.BotDebug, err = botDebugEnabled(r.Context(), s.db, current.ID)

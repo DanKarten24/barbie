@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{if .Alerts}}Алерты{{else if .Logs}}Логи{{else if .Settings}}Настройки{{else}}Диалоги{{end}}</title>
+  <title>{{if .Alerts}}Алерты{{else if .Logs}}Логи{{else if .Settings}}Настройки{{else}}Чаты{{end}}</title>
   <link rel="stylesheet" href="/assets/panel.css">
   <script defer src="/assets/panel.js"></script>
 </head>
@@ -36,7 +36,7 @@
   <aside class="sidebar">
     <button class="toggle" type="button" aria-controls="sidebar-menu" aria-expanded="true" aria-label="Свернуть меню" title="Свернуть меню"><span aria-hidden="true">☰</span></button>
     <nav id="sidebar-menu" aria-label="Меню">
-      <a href="/" title="Диалоги" aria-label="Диалоги" {{if not (or .Settings .Alerts .Logs)}}aria-current="page"{{end}}><span aria-hidden="true">▤</span><span class="label">Диалоги</span></a>
+      <a href="/" title="Чаты" aria-label="Чаты" {{if not (or .Settings .Alerts .Logs)}}aria-current="page"{{end}}><span aria-hidden="true">▤</span><span class="label">Чаты</span></a>
       {{if .Admin}}<a class="settings" href="/alerts" title="Алерты" aria-label="Алерты" {{if .Alerts}}aria-current="page"{{end}}><span class="alarm-icon" aria-hidden="true">⚠<i id="alarm-dot" hidden></i></span><span class="label">Алерты</span></a><a href="/logs" title="Логи" aria-label="Логи" {{if .Logs}}aria-current="page"{{end}}><span aria-hidden="true">☷</span><span class="label">Логи</span></a><a href="/settings" title="Настройки" aria-label="Настройки" {{if .Settings}}aria-current="page"{{end}}><span aria-hidden="true">⚙</span><span class="label">Настройки</span></a>{{end}}
     </nav>
   </aside>
@@ -65,7 +65,7 @@
   </dialog>
   <datalist id="timezone-options"></datalist>
   {{end}}
-  <main aria-label="{{if .Alerts}}Алерты{{else if .Logs}}Логи{{else if .Settings}}Настройки{{else}}Диалоги{{end}}">
+  <main aria-label="{{if .Alerts}}Алерты{{else if .Logs}}Логи{{else if .Settings}}Настройки{{else}}Чаты{{end}}">
     {{if .Alerts}}
     <section class="alerts"><h1>Алерты</h1>
     <table><thead><tr><th>Время ({{.Timezones.Viewer}})</th><th>Источник</th><th>Что случилось</th><th>Подробности</th></tr></thead>
@@ -94,16 +94,20 @@
         <div class="integration-actions"><button class="submit">Сохранить</button></div>
       </form>
       <form class="integration-form dialog-modes" id="dialog-mode" method="post" action="/settings/dialog-mode">
-        <h2>Бот в диалогах</h2>
-        <label><input type="checkbox" role="switch" name="enabled" value="1" {{if .DialogMode.Enabled}}checked{{end}}> Включить бота</label>
-        <small>При выключении подсказки недоступны во всех рабочих диалогах. Индивидуальные настройки сохраняются.</small>
+        <h2>Бот в чатах</h2>
+        <label class="debug-switch">
+          <input type="checkbox" role="switch" name="enabled" value="1" {{if .DialogMode.Enabled}}checked{{end}}>
+          <span class="debug-switch-track" aria-hidden="true"></span>Включить бота
+        </label>
+        <small>При выключении подсказки недоступны во всех рабочих чатах. Индивидуальные настройки сохраняются.</small>
         <label for="default-mode">Режим по умолчанию</label>
         <select id="default-mode" name="mode">
-          <option value="hints" {{if .DialogMode.DefaultHints}}selected{{end}}>Подсказки</option>
-          <option value="manual" {{if not .DialogMode.DefaultHints}}selected{{end}}>Ручной</option>
-          <option disabled>Авто · позже</option><option disabled>Авто+ · позже</option>
+          <option disabled>Авто</option>
+          <option disabled>Авто+</option>
+          <option value="hints" {{if .DialogMode.DefaultHints}}selected{{end}}>Полуавто</option>
+          <option value="manual" {{if not .DialogMode.DefaultHints}}selected{{end}}>Оператор</option>
         </select>
-        <small>В режиме подсказок бот готовит пример ответа без отправки клиенту.</small>
+        <small>В режиме «Полуавто» бот готовит пример ответа без отправки клиенту.</small>
         <button class="submit" type="submit">Сохранить</button>
       </form>
       <form class="integration-form" id="debug" method="post" action="/settings/debug">
@@ -191,26 +195,27 @@
     {{else}}
     <section class="dialog-workspace operator-layout{{if .SelectedDialog}} has-selection{{end}}">
       <div class="inbox">
-        <div class="inbox-tools"><h1>Диалоги</h1>
+        <div class="inbox-tools"><h1>Чаты</h1>
           <input type="search" id="dialog-search" aria-label="Поиск по имени, телефону или сообщению" placeholder="Имя, телефон или сообщение" maxlength="160" autocomplete="off">
           <small id="search-status" role="status"></small>
         </div>
         {{template "dialog-list" .}}
       </div>
       {{with .SelectedDialog}}
+      <span class="copy-notice" role="status" aria-live="polite"></span>
       <section class="chat" aria-label="Переписка">
         <header class="chat-header">
-          <a class="chat-back" href="/" aria-label="К списку диалогов">←</a>
+          <a class="chat-back" href="/" aria-label="К списку чатов">←</a>
           {{template "avatar" .}}
-          <div class="chat-contact"><h2>{{.Name}}</h2><small>{{if .Source.Label}}{{.Source.Label}}{{else}}Umnico{{end}}{{if .Phone}} · {{.Phone}}{{end}}</small></div>
+          <div class="chat-contact"><h2>{{.Name}}</h2><small>{{if .Source.File}}<img class="channel-icon" src="/assets/icons/{{.Source.File}}.svg" alt="">{{end}}{{if .Source.Label}}{{.Source.Label}}{{else}}Umnico{{end}}<span id="header-phone">{{if .Phone}} · {{template "chat-phone" .Phone}}{{end}}</span></small></div>
           <form class="chat-mode" method="post" action="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}/mode">
-            <label for="chat-mode">Режим</label>
-            <select id="chat-mode" data-state="{{.Mode.State}}" name="mode" {{if not .Mode.Enabled}}disabled{{end}}>
+            <select id="chat-mode" aria-label="Режим чата" data-state="{{.Mode.State}}" name="mode" {{if not .Mode.Enabled}}disabled{{end}}>
             {{if .Mode.Enabled}}
-              <option value="inherit" {{if not .Mode.Override.Valid}}selected{{end}}>Общий · {{if .Mode.DefaultHints}}Подсказки{{else}}Ручной{{end}}</option>
-              <option value="hints" {{if and .Mode.Override.Valid .Mode.Override.Bool}}selected{{end}}>Подсказки</option>
-              <option value="manual" {{if and .Mode.Override.Valid (not .Mode.Override.Bool)}}selected{{end}}>Ручной</option>
-              <option disabled>Авто · позже</option><option disabled>Авто+ · позже</option>
+              <option disabled>Авто</option>
+              <option disabled>Авто+</option>
+              <option value="hints" {{if and .Mode.Override.Valid .Mode.Override.Bool}}selected{{end}}>Полуавто</option>
+              <option value="manual" {{if and .Mode.Override.Valid (not .Mode.Override.Bool)}}selected{{end}}>Оператор</option>
+              <option value="inherit" {{if not .Mode.Override.Valid}}selected{{end}}>Общий · {{if .Mode.DefaultHints}}Полуавто{{else}}Оператор{{end}}</option>
             {{else}}<option>Бот выключен</option>{{end}}
             </select>
           </form>
@@ -293,23 +298,32 @@
         <h2>Клиент</h2>
         <div class="client-name">{{template "avatar" .}}<strong>{{.Name}}</strong></div>
         <dl>
-          <dt>Телефон</dt><dd>{{if .Phone}}<span>{{.Phone}}</span> <button type="button" class="copy-phone" data-phone="{{.Phone}}">Копировать</button>{{else}}Не указан{{end}}</dd>
+          <dt id="phone-source">Телефон</dt><dd id="card-phone">{{if .Phone}}{{template "chat-phone" .Phone}}{{else}}Не указан{{end}}</dd>
           <dt>Канал</dt><dd>{{if .Source.File}}<img class="channel-icon" src="/assets/icons/{{.Source.File}}.svg" alt="">{{end}}{{if .Source.Label}}{{.Source.Label}}{{else}}Umnico{{end}}</dd>
         </dl>
-        <button type="button" id="client-visits">История визитов <span aria-hidden="true">→</span></button>
+        <div id="client-identity" aria-live="polite"><div class="identity"><small>YCLIENTS</small>Проверяем…</div></div>
+        <h3>История визитов</h3>
+        <div id="client-visits"><div class="visit-body" aria-live="polite"></div></div>
+        <button type="button" id="visit-more" aria-controls="client-visits" aria-expanded="false" hidden>Раскрыть больше</button>
       </section>
       {{else}}
-      <div class="chat-empty">Выберите диалог, чтобы открыть переписку</div>
+      <div class="chat-empty">Выберите чат, чтобы открыть переписку</div>
       {{end}}
     </section>
     {{end}}
   </main>
 </body>
 </html>
+{{define "chat-phone"}}<button type="button" class="copy-phone" data-phone="{{.}}" title="Скопировать номер" aria-label="Скопировать номер {{.}}">{{.}}</button>{{end}}
 {{define "visit-stats"}}
 <dl>{{range .}}<div><dt>{{.Name}}{{if .PeriodDays}}<small>В среднем раз в {{.PeriodDays}} дн.</small>{{end}}</dt><dd>{{.Visits}}</dd></div>{{end}}</dl>
 {{end}}
 {{define "visit-card"}}
+{{if .Label}}<div class="identity {{.Status}}" data-source="{{.Source}}">
+  <small>YCLIENTS</small><strong>{{.Label}}</strong>
+  {{if .Client.ID}}<span>{{.Client.Name}} · № {{.Client.ID}}</span>{{end}}
+  {{if .Phone}}<template>{{template "chat-phone" .Phone}}</template>{{end}}
+</div>{{end}}
 {{if .Message}}{{.Message}}{{else if .Visits}}
 <div class="visit-total"><div>Завершённых визитов<strong>{{.Visits}}</strong></div><div>Последний визит<strong>{{.LastAt.Format "02.01.2006"}}</strong></div></div>
 {{with .Branches}}<h4>Филиалы</h4>{{template "visit-stats" .}}{{end}}
@@ -327,13 +341,13 @@
 {{end}}
 
 {{define "dialog-list"}}
-<section class="dialog-list" data-through="{{.DialogThrough}}" aria-label="Список диалогов">
-  {{if .Sandbox}}<h1>Диалоги</h1>{{end}}
+<section class="dialog-list" data-through="{{.DialogThrough}}" aria-label="Список чатов">
+  {{if .Sandbox}}<h1>Чаты</h1>{{end}}
   {{if .Admin}}
   <a class="sandbox-entry" href="/sandbox"{{if .Sandbox}} aria-current="page"{{end}}>
     <span class="dialog-avatar" aria-hidden="true">🧪</span>
     <span class="dialog-preview">
-      <strong class="dialog-name">Тестовый диалог</strong>
+      <strong class="dialog-name">Тестовый чат</strong>
     </span>
   </a>
   {{end}}
@@ -348,11 +362,13 @@
       </span>
     </span>
     <span class="dialog-meta"><time class="dialog-date" datetime="{{.Timestamp}}" title="{{.TimeHint}}">{{.Date}}</time>
-      {{if .Mode.Hints}}<small class="mode-hints">Подсказки</small>{{else}}<small>Ручной</small>{{end}}
+      {{if .Mode.Override.Valid}}
+        {{if .Mode.Hints}}<small class="mode-hints">Полуавто</small>{{else}}<small>Оператор</small>{{end}}
+      {{end}}
     </span>
   </a>
   {{else}}
-  <p class="dialog-empty">Диалоги не найдены</p>
+  <p class="dialog-empty">Чаты не найдены</p>
   {{end}}
   {{if .MoreDialogs}}<button type="button" class="older load-older-dialogs">Загрузить старее</button>{{end}}
 </section>

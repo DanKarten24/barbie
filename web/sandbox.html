@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Тестовый диалог · Barbie</title>
+  <title>Тестовый чат · Barbie</title>
   <link rel="stylesheet" href="/assets/panel.css">
   <script defer src="/assets/panel.js"></script>
   <script defer src="/assets/trace.js"></script>
@@ -53,17 +53,17 @@
 </head>
 <body class="panel">
 {{template "panel-navigation" .Panel}}
-<main aria-label="Диалоги">
+<main aria-label="Чаты">
 <section class="dialog-workspace has-selection">
   {{template "dialog-list" .Panel}}
   <section class="sandbox" aria-label="Тестовая переписка">
   <header>
     <div class="row">
-      <a class="chat-back" href="/" aria-label="К списку диалогов">←</a>
+      <a class="chat-back" href="/" aria-label="К списку чатов">←</a>
       <div><h1>Тестовый клиент</h1><div class="meta">{{.Phone}}</div></div>
       <form class="push" method="post" action="/sandbox">
         <input type="hidden" name="revision" value="{{.Revision}}">
-        <button class="danger" name="action" value="clear">Очистить диалог</button>
+        <button class="danger" name="action" value="clear">Очистить чат</button>
       </form>
     </div>
   </header>

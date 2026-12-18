@@ -149,7 +149,7 @@
     <dl>
         <dt>Пакет спеков</dt><dd>{{.Turn.State.SpecsVersion}}</dd>
         <dt>Режим</dt><dd>{{.Turn.State.Mode}}</dd>
-        {{with .Turn.State.Step}}<dt>Следующий этап диалога</dt><dd>{{.}}</dd>{{end}}
+        {{with .Turn.State.Step}}<dt>Следующий этап чата</dt><dd>{{.}}</dd>{{end}}
     </dl>
     {{with .Turn.Usage}}
     <p data-total data-input="{{.InputTokens}}" data-output="{{.OutputTokens}}" data-cost="{{with .Cost}}{{.}}{{end}}" data-incomplete="{{$.Turn.MissingCost}}" aria-live="polite"></p>

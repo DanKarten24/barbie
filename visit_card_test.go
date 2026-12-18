@@ -37,3 +37,30 @@ func TestVisitCardPanel(t *testing.T) {
 		t.Fatal("missing contact fallback")
 	}
 }
+
+func TestVisitCardIdentity(t *testing.T) {
+	one := map[int64]BookingClient{1: {ID: 7, Name: "<test>"}}
+	for _, tc := range []struct {
+		mode, label string
+		lookup      visitLookup
+	}{
+		{"", "Не проверен", visitLookup{}},
+		{"", "Клиент не найден", visitLookup{checked: 2}},
+		{"", "Нужно уточнение", visitLookup{2, one}},
+		{"full", "Клиент найден", visitLookup{2, one}},
+		{"cache", "Сохранённая связь", visitLookup{}},
+		{"delta", "Карточки в нескольких филиалах", visitLookup{2, map[int64]BookingClient{1: {ID: 7}, 2: {ID: 9}}}},
+	} {
+		card := visitCard{Phone: "+70000000000", Source: "Umnico"}
+		card.identify(tc.mode, 2, &tc.lookup)
+		w := httptest.NewRecorder()
+		if err := panelTemplates.ExecuteTemplate(w, "visit-card", card); err != nil {
+			t.Fatal(err)
+		}
+		html := w.Body.String()
+		if card.Label != tc.label || !strings.Contains(html, tc.label) ||
+			strings.Contains(html, "&lt;test&gt;") != (tc.label == "Клиент найден") {
+			t.Fatalf("unexpected identity for %s: %s", tc.label, html)
+		}
+	}
+}

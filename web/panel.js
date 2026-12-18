@@ -323,21 +323,26 @@ function advanceLatestLocal(rows) {
 
 const chatMode = document.querySelector("#chat-mode");
 chatMode?.addEventListener("change", () => chatMode.form.requestSubmit());
-document.querySelector("#client-visits")?.addEventListener("click", () => document.querySelector("#visit-open").click());
-document.querySelector(".copy-phone")?.addEventListener("click", async event => {
+const copyNotice = document.querySelector(".copy-notice");
+let copyTimer;
+async function copyPhone(event) {
   const button = event.currentTarget;
   try {
     await navigator.clipboard.writeText(button.dataset.phone);
-    button.textContent = "Скопировано";
+    copyNotice.textContent = "Скопировано";
   } catch {
     const range = document.createRange();
-    range.selectNodeContents(button.previousElementSibling);
-    window.getSelection().removeAllRanges();
-    window.getSelection().addRange(range);
-    button.textContent = "Скопируйте вручную";
+    range.selectNodeContents(button);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    copyNotice.textContent = "Скопируйте номер вручную";
   }
-  setTimeout(() => { button.textContent = "Копировать"; }, 2300);
-});
+  clearTimeout(copyTimer);
+  copyNotice.classList.add("visible");
+  copyTimer = setTimeout(() => copyNotice.classList.remove("visible"), 1600);
+}
+document.querySelectorAll(".copy-phone").forEach(button => button.addEventListener("click", copyPhone));
 
 const searchBox = document.querySelector("#dialog-search");
 const searchStatus = document.querySelector("#search-status");
@@ -453,7 +458,7 @@ async function refreshDialogs(button) {
       }
     }
   } catch {
-    if (searchStatus) searchStatus.textContent = "Не удалось обновить диалоги. Повторяем…";
+    if (searchStatus) searchStatus.textContent = "Не удалось обновить чаты. Повторяем…";
   }
   finally {
     if (button) button.disabled = false;
@@ -467,19 +472,81 @@ async function refreshDialogs(button) {
 }
 if (dialogList) setInterval(refreshDialogs, 10000);
 
-const visitModal = document.querySelector("#visit-modal");
-document.querySelector("#visit-open")?.addEventListener("click", async () => {
-  const box = visitModal.querySelector(".visit-body");
-  const controller = new AbortController();
-  visitModal.addEventListener("close", () => controller.abort(), {once:true});
-  box.textContent = "Загружаем историю визитов…";
-  visitModal.showModal();
-  try {
-    const response = await fetch(location.pathname + "?profile=1", {signal:controller.signal, redirect:"error", cache:"no-store"});
-    if (!response.ok) throw new Error();
-    const html = await response.text();
-    if (!controller.signal.aborted) box.innerHTML = html;
-  } catch {
-    if (!controller.signal.aborted) box.textContent = "Не удалось загрузить историю. Закройте окно и попробуйте ещё раз.";
+function updateVisitLimit(view, body, button) {
+  const expanded = view.classList.contains("expanded");
+  const truncated = body.scrollHeight > view.clientHeight;
+  view.classList.toggle("truncated", truncated);
+  button.hidden = !expanded && !truncated;
+  button.textContent = expanded ? "Свернуть" : "Раскрыть больше";
+  button.setAttribute("aria-expanded", String(expanded));
+}
+
+const visits = document.querySelector("#client-visits");
+if (visits) {
+  const body = visits.querySelector(".visit-body");
+  const more = document.querySelector("#visit-more");
+  const modal = document.querySelector("#visit-modal");
+  const popup = modal.querySelector(".visit-body");
+  let pending = false;
+  let loaded = false;
+
+  async function loadVisits() {
+    if (pending || loaded) return;
+    pending = true;
+    const identity = document.querySelector("#client-identity");
+    const status = identity.querySelector(".identity");
+    status.className = "identity";
+    status.textContent = "YCLIENTS · Проверяем…";
+    for (const box of [body, popup]) box.textContent = "Загружаем историю визитов…";
+    try {
+      const response = await fetch(location.pathname + "?profile=1", {redirect:"error", cache:"no-store"});
+      if (!response.ok) throw new Error();
+      const html = await response.text();
+      popup.innerHTML = html;
+      const badge = popup.querySelector(".identity");
+      if (!badge) throw new Error();
+      const phone = badge.querySelector("template")?.content.querySelector(".copy-phone");
+      if (phone) {
+        const second = phone.cloneNode(true);
+        phone.addEventListener("click", copyPhone);
+        second.addEventListener("click", copyPhone);
+        document.querySelector("#header-phone").replaceChildren(" · ", phone);
+        document.querySelector("#card-phone").replaceChildren(second);
+        document.querySelector("#phone-source").textContent = "Телефон · " + badge.dataset.source;
+      }
+      body.innerHTML = html;
+      identity.replaceChildren(body.querySelector(".identity"));
+      loaded = true;
+    } catch {
+      status.className = "identity failed";
+      status.textContent = "YCLIENTS · Ошибка загрузки";
+      for (const box of [body, popup]) {
+        box.textContent = "Не удалось загрузить историю визитов. ";
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "visit-retry";
+        retry.textContent = "Повторить";
+        retry.addEventListener("click", loadVisits);
+        box.append(retry);
+      }
+    } finally {
+      pending = false;
+    }
   }
-});
+
+  new ResizeObserver(() => {
+    if (!visits.clientWidth) return;
+    if (!body.hasChildNodes()) void loadVisits();
+    updateVisitLimit(visits, body, more);
+  }).observe(body);
+
+  more.addEventListener("click", () => {
+    const expanded = visits.classList.toggle("expanded");
+    updateVisitLimit(visits, body, more);
+    if (!expanded) visits.scrollIntoView({block:"nearest"});
+  });
+  document.querySelector("#visit-open").addEventListener("click", () => {
+    modal.showModal();
+    void loadVisits();
+  });
+}

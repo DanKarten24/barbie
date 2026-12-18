@@ -21,10 +21,27 @@ func TestDialogModePanel(t *testing.T) {
 		{dialogMode{true, true, sql.NullBool{Valid: true}}, "manual", false},
 		{dialogMode{false, true, sql.NullBool{Valid: true, Bool: true}}, "off", false},
 	} {
-		d := dialogSummary{Name: "Тест", Mode: test.mode, Phone: "+70000000000"}
+		d := dialogSummary{Source: channelBadge("max"), Name: "Тест", Mode: test.mode, Phone: "+70000000000"}
 		var b bytes.Buffer
 		if err := panelTemplates.ExecuteTemplate(&b, "panel.html", panelPage{SelectedDialog: &d, Dialogs: []dialogSummary{d}}); err != nil {
 			t.Fatal(err)
+		}
+		html := b.String()
+		if strings.Count(html, `class="copy-phone" data-phone=`) != 2 || !strings.Contains(html, "<h1>Чаты</h1>") || strings.Count(html, "/assets/icons/max.svg") != 3 {
+			t.Fatal("missing chat heading or phone controls")
+		}
+		if strings.Contains(html, "<small class=\"mode-hints\">Полуавто</small>") != (test.mode.Override.Valid && test.show) ||
+			strings.Contains(html, "<small>Оператор</small>") != (test.mode.Override.Valid && !test.show) {
+			t.Fatalf("unexpected list badge for %s", test.want)
+		}
+		if test.mode.Enabled {
+			for _, label := range []string{">Авто</option>", ">Авто+</option>", ">Полуавто</option>", ">Оператор</option>", ">Общий ·"} {
+				_, rest, found := strings.Cut(html, label)
+				if !found {
+					t.Fatalf("missing or misplaced mode %s", label)
+				}
+				html = rest
+			}
 		}
 		if test.mode.Hints() != test.show || !strings.Contains(b.String(), "data-state=\""+test.want+"\"") || !strings.Contains(b.String(), "client-card") {
 			t.Fatal(test.want)
@@ -45,7 +62,7 @@ func testDialogControls(t *testing.T, db *sql.DB, id int64, key dialogKey) {
 			page := httptest.NewRecorder()
 			showDialogs(db, credentialStore{})(page, httptest.NewRequest("GET", "/", nil), tenant{ID: org}, account{Role: role})
 			html := page.Body.String()
-			if page.Code != http.StatusOK || !strings.Contains(html, "Выберите диалог") ||
+			if page.Code != http.StatusOK || !strings.Contains(html, "Выберите чат") ||
 				strings.Contains(html, "chat-example") || strings.Contains(html, "alice") != (org == id) {
 				t.Fatalf("unexpected inbox for %s, status %d", role, page.Code)
 			}

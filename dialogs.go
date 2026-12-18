@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -50,7 +51,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 				SELECT EXISTS (SELECT 1 FROM messages WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4)
 			`, current.ID, key.Provider, key.AccountID, key.ConversationID).Scan(&exists)
 			if err != nil {
-				panelError(w, "Диалог недоступен", http.StatusServiceUnavailable, err)
+				panelError(w, "Чат недоступен", http.StatusServiceUnavailable, err)
 				return
 			}
 			if !exists {
@@ -67,7 +68,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 		if key.ConversationID != "" && r.URL.Query().Has("preview") {
 			var mode dialogMode
 			if err := dbMode(r.Context(), db, current.ID, key, &mode); err != nil {
-				panelError(w, "Режим диалога недоступен", http.StatusServiceUnavailable, err)
+				panelError(w, "Режим чата недоступен", http.StatusServiceUnavailable, err)
 				return
 			}
 			if !mode.Hints() {
@@ -96,7 +97,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			var err error
 			page.Messages, err = loadDialogMessages(r.Context(), db, current.ID, key, 0, 0)
 			if err != nil {
-				panelError(w, "Диалог недоступен", http.StatusServiceUnavailable, err)
+				panelError(w, "Чат недоступен", http.StatusServiceUnavailable, err)
 				return
 			}
 			labelDialogSenders(page.Messages, current.Name)
@@ -113,8 +114,17 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 	}
 }
 
+// Only populated while reading visits for this request. A cached profile
+// must never be presented as a fresh phone search.
+type visitLookupKey struct{}
+type visitLookup struct {
+	checked int
+	matches map[int64]BookingClient
+}
+
 type visitCard struct {
-	Message string
+	Status, Label, Message, Phone, Source string
+	Client                               BookingClient
 	clientProfile
 }
 
@@ -123,42 +133,83 @@ func serveVisitCard(w http.ResponseWriter, r *http.Request, db *sql.DB, s creden
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(activeSpecBundle.profile.TimeoutSeconds)*time.Second)
 	defer cancel()
-	ctx = withDialogIdentity(ctx, db, s, tenantID, key, botID(), "", false)
+	trace := botID()
+	ctx = withDialogIdentity(ctx, db, s, tenantID, key, trace, "", false)
 	phone, source := resolveBotPhone(ctx, false)
-	empty := func(msg string) { renderChecked(w, "visit-card", visitCard{Message: msg}) }
+	card := visitCard{Status: "unknown", Label: "Не проверен"}
 	if source == "conflict" {
-		empty("Номера телефона расходятся. История скрыта до уточнения контакта.")
+		card.Status, card.Label = "warning", "Номера расходятся"
+		card.Message = "Номер Umnico отличается от подтверждённого. Уточните контакт."
+		renderChecked(w, "visit-card", card)
 		return
 	}
 	if phone == "" {
-		empty("Не удалось подтвердить номер телефона в Umnico. Для поиска визитов нужен номер клиента.")
+		card.Message = "Не удалось подтвердить номер телефона в Umnico."
+		renderChecked(w, "visit-card", card)
 		return
 	}
-	fail := func(err error) { panelError(w, "Не удалось загрузить историю визитов", http.StatusServiceUnavailable, err) }
+	card.Phone, card.Source = "+"+phone, "Umnico"
+	if source == "confirmed" {
+		card.Source = "Подтверждённый контакт"
+	}
+	fail := func(err error) {
+		var problem *BookingError
+		if errors.As(err, &problem) && problem.Code == BookingAmbiguous {
+			writeTraceAlert(db, tenantID, "YCLIENTS", "Проверка клиента · неоднозначная связь (ambiguous)", caller(0), trace)
+			card.Status, card.Label = "warning", "Нужно уточнение"
+			card.Message = "Не удалось однозначно связать чат с карточкой клиента."
+			renderChecked(w, "visit-card", card)
+			return
+		}
+		panelError(w, "Не удалось загрузить историю визитов", http.StatusServiceUnavailable, err)
+	}
 	booking := s.booking(tenantID)
 	branches, err := booking.GetBranches(ctx)
 	if err != nil {
 		fail(err)
 		return
 	}
+	if len(branches) == 0 {
+		card.Message = "Нет подключённых филиалов."
+		renderChecked(w, "visit-card", card)
+		return
+	}
 	now := time.Now().In(organizationLocation(ctx))
+	lookup := &visitLookup{matches: make(map[int64]BookingClient)}
+	ctx = context.WithValue(ctx, visitLookupKey{}, lookup)
 	visits, mode, err := s.clientVisits(ctx, tenantID, booking, branches, phone, now)
 	if err != nil {
 		fail(err)
 		return
 	}
-	if mode == "" {
-		if ok, checkErr := profileCandidate(ctx, phone); checkErr != nil {
-			fail(checkErr)
-			return
-		} else if ok && len(branches) > 0 {
-			empty("По номеру из Umnico клиент в подключённых филиалах YCLIENTS не найден.")
-			return
-		}
-		empty("Не удалось однозначно связать диалог с клиентом YCLIENTS.")
-		return
+	card.identify(mode, len(branches), lookup)
+	if card.Message == "" {
+		card.clientProfile = makeVisitCard(buildClientProfile(visits, now), branches).clientProfile
 	}
-	renderChecked(w, "visit-card", makeVisitCard(buildClientProfile(visits, now), branches))
+	renderChecked(w, "visit-card", card)
+}
+
+func (card *visitCard) identify(mode string, branches int, lookup *visitLookup) {
+	switch {
+	case mode == "cache":
+		card.Status, card.Label = "saved", "Сохранённая связь"
+	case branches == 0 || lookup.checked < branches:
+		card.Status, card.Label = "warning", "Не проверен"
+		card.Message = "Уточните телефон и контакт Umnico."
+	case len(lookup.matches) == 0:
+		card.Status, card.Label = "unknown", "Клиент не найден"
+		card.Message = "В подключённых филиалах нет совпадений по номеру."
+	case mode == "":
+		card.Status, card.Label = "warning", "Нужно уточнение"
+		card.Message = "Не удалось подтвердить связь с клиентом."
+	case len(lookup.matches) > 1:
+		card.Status, card.Label = "saved", "Карточки в нескольких филиалах"
+	default:
+		card.Status, card.Label = "found", "Клиент найден"
+		for _, match := range lookup.matches {
+			card.Client = match
+		}
+	}
 }
 
 func makeVisitCard(p clientProfile, branches []BookingBranch) visitCard {
@@ -212,7 +263,7 @@ func populateDialogList(w http.ResponseWriter, r *http.Request, db *sql.DB, curr
 	}
 	dialogs, selected, cursor, more, err := searchDialogs(r.Context(), db, current.ID, key, through, limit, strings.TrimSpace(query))
 	if err != nil {
-		panelError(w, "Диалоги недоступны", http.StatusServiceUnavailable, err)
+		panelError(w, "Чаты недоступны", http.StatusServiceUnavailable, err)
 		return false
 	}
 	page.Dialogs, page.SelectedDialog, page.DialogThrough, page.MoreDialogs = dialogs, selected, cursor, more
@@ -588,7 +639,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 	// Verify ownership before using this tenant's provider credential.
 	messages, err := queryDialogMessages(ctx, db, current.ID, key, 0, 0, through)
 	if err != nil {
-		page.Error = "История диалога недоступна."
+		page.Error = "История чата недоступна."
 		return
 	}
 	if len(messages) == 0 {
@@ -608,7 +659,7 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		report.Attempts = attempt
 		messages, err = refresh()
 		if err != nil {
-			page.Error = "История диалога недоступна."
+			page.Error = "История чата недоступна."
 			return
 		}
 		if !generateDialogPreview(ctx, db, credentials, current, user, key, trace, messages, &page, &reported, &report, refresh) {
@@ -748,7 +799,7 @@ func generateDialogPreview(ctx context.Context, db *sql.DB, credentials credenti
 		return
 	}
 	if err := finishDialogPreview(ctx, db, current.ID, user.Login, id, version, through, page.Turn, page.Debug && user.Role == "admin"); err != nil {
-		page.Error = "Не удалось сохранить пример в истории. Откройте диалог повторно."
+		page.Error = "Не удалось сохранить пример в истории. Откройте чат повторно."
 		return
 	}
 	if page.Turn.DraftFailed {
@@ -820,5 +871,5 @@ func logInterruptedTurn(db *sql.DB, tenantID int64, turn botTurn, cause error) {
 		}
 		details = append(details, fmt.Sprintf("%s · %s · %s · %d мс", event.Component, event.Result, event.Reason, event.DurationMS))
 	}
-	writeTraceAlert(db, tenantID, "Обработка диалога", message, strings.Join(details, " / "), turn.TraceID)
+	writeTraceAlert(db, tenantID, "Обработка чата", message, strings.Join(details, " / "), turn.TraceID)
 }

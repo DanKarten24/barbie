@@ -104,11 +104,11 @@ func showBot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, 
 		switch {
 		case exists:
 			if json.Unmarshal(stateJSON, &state) != nil || state.Version != page.Version || state.SpecsVersion != botSpecsVersion {
-				panelError(w, "Версия тестового диалога недоступна", http.StatusConflict)
+				panelError(w, "Версия тестового чата недоступна", http.StatusConflict)
 				return
 			}
 		case !errors.Is(err, sql.ErrNoRows):
-			panelError(w, "Тестовый диалог недоступен", 503)
+			panelError(w, "Тестовый чат недоступен", 503)
 			return
 		case r.Method == http.MethodGet:
 			http.NotFound(w, r)
@@ -130,7 +130,7 @@ func showBot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, 
 				SELECT EXISTS (SELECT 1 FROM pilot_turns WHERE tenant_id=$1 AND login=$2 AND conversation_id=$3 AND request_id=$4)
 			`, current.ID, user.Login, id, requestID).Scan(&already)
 			if err != nil {
-				panelError(w, "История тестового диалога недоступна", 503)
+				panelError(w, "История тестового чата недоступна", 503)
 				return
 			}
 			if already {
@@ -138,7 +138,7 @@ func showBot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, 
 				return
 			}
 			if page.Version != version {
-				panelError(w, "Диалог уже обновился. Откройте актуальную версию.", 409)
+				panelError(w, "Чат уже обновился. Откройте актуальную версию.", 409)
 				return
 			}
 			var booking BookingCatalog = botFixture{}
@@ -183,11 +183,11 @@ func showBot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, 
 				if existsErr := db.QueryRowContext(ctx, `
 					SELECT EXISTS (SELECT 1 FROM pilot_turns WHERE tenant_id=$1 AND login=$2 AND conversation_id=$3 AND request_id=$4)
 				`, current.ID, user.Login, id, requestID).Scan(&already); existsErr != nil || !already {
-					panelError(w, "Диалог уже обновился. Откройте актуальную версию.", 409)
+					panelError(w, "Чат уже обновился. Откройте актуальную версию.", 409)
 					return
 				}
 			} else if err != nil {
-				panelError(w, "Не удалось сохранить тестовый диалог", 503)
+				panelError(w, "Не удалось сохранить тестовый чат", 503)
 				return
 			}
 			if err == nil { judge.run(turn, debug) }
@@ -199,7 +199,7 @@ func showBot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, 
 			ORDER BY version
 		`, current.ID, user.Login, id)
 		if err != nil {
-			panelError(w, "История тестового диалога недоступна", 503)
+			panelError(w, "История тестового чата недоступна", 503)
 			return
 		}
 		defer rows.Close()
@@ -207,7 +207,7 @@ func showBot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, 
 			var raw []byte
 			var turn botTurn
 			if rows.Scan(&raw) != nil || json.Unmarshal(raw, &turn) != nil {
-				panelError(w, "История тестового диалога недоступна", 503)
+				panelError(w, "История тестового чата недоступна", 503)
 				return
 			}
 			if !turn.CreatedAt.IsZero() {
@@ -216,7 +216,7 @@ func showBot(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, 
 			page.Turns = append(page.Turns, turn)
 		}
 		if rows.Err() != nil {
-			panelError(w, "История тестового диалога недоступна", 503)
+			panelError(w, "История тестового чата недоступна", 503)
 			return
 		}
 		renderBot(w, page, http.StatusOK)
