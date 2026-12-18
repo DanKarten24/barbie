@@ -463,9 +463,6 @@
     {{else}}
       <strong>{{if eq .Status "silent"}}Бот решил, что ответ не нужен{{else if eq .Status "failed"}}Не удалось подготовить ответ{{else if eq .Status "handoff"}}Передано оператору{{else if eq .Status "rejected"}}Черновик отклонён{{else}}<svg class="ai-star" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3Q11 12 19 13Q11 14 10 23Q9 14 1 13Q9 12 10 3M19 0Q20 5 24 6Q20 7 19 12Q18 7 14 6Q18 5 19 0"/></svg>Черновик от AI{{end}}</strong>
       <div class="draft-tools">
-        {{if and .Turn.Messages (or (eq .Status "ready") (eq .Status "handoff"))}}
-          <span class="draft-warn" data-after="{{.WarnAfter}}" title="Ответ подготовлен ранее. Проверьте свободное время." aria-label="Проверьте свободное время" role="img"{{if not .Warn}} hidden{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
-        {{end}}
         {{if ne .Status "handoff"}}<button type="button" class="draft-tool" data-command="retry" title="Сформировать заново" aria-label="Сформировать заново">{{template "draft-refresh-icon"}}</button>{{end}}
         {{if and .Debug .Turn.TraceID}}{{template "draft-debug-icon"}}{{end}}
       </div>

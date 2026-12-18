@@ -326,13 +326,12 @@ nav .settings { margin-top: auto; }
 .chat-example-mode strong { font-weight:600; }
 .live-draft:has(.ai-actions) .chat-example-mode strong { color:#534799; }
 .draft-tools { margin-left:auto; gap:2px; }
-.draft-tool, .draft-warn {
+.draft-tool {
   display:inline-grid; place-items:center; width:26px; height:26px; padding:0; border:0;
   border-radius:7px; color:#65708b; background:transparent;
 }
 .draft-tool:hover, .draft-tool:focus-visible { color:#3449a2; background:#e9e9fc; }
 .draft-tool:disabled { opacity:.45; cursor:default; }
-.draft-warn { color:#a16a18; }
 .draft-tools svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
 .draft-return { padding:4px 0; border:0; background:none; color:#3656ae; font-size:13px; }
 .draft-return:hover { text-decoration:underline; }

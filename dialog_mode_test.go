@@ -32,7 +32,7 @@ func TestInlineDraft(t *testing.T) {
 		}
 		html := b.String()
 		if strings.Count(html, "chat-bubble bot-example") != 2 || strings.Count(html, "class=\"ai-send\"") != 1 ||
-			!strings.Contains(html, "draft-warn") || !strings.Contains(html, "data-command=\"retry\"") ||
+			strings.Contains(html, "draft-warn") || strings.Contains(html, "Ответ подготовлен") || !strings.Contains(html, "data-command=\"retry\"") ||
 			strings.Contains(html, "data-debug-content") != debug || strings.Contains(html, "<script>") {
 			t.Fatal("incorrect live draft fragment")
 		}

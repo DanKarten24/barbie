@@ -723,7 +723,7 @@ function draftCountdown(seconds) {
 }
 
 
-let draftTimer, warningTimer, draftRequest;
+let draftTimer, draftRequest;
 function refreshDraft() {
   if (draftDock && !replayThrough) void fetchDraft("");
 }
@@ -759,7 +759,6 @@ async function fetchDraft(through, forceScroll = false) {
   draftRequest?.abort();
   const controller = draftRequest = new AbortController();
   clearInterval(draftTimer);
-  clearTimeout(warningTimer);
   const params = new URLSearchParams({preview:"1"});
   if (through) params.set("through",through);
   const loading = document.createElement("section");
@@ -798,8 +797,6 @@ async function fetchDraft(through, forceScroll = false) {
 function wireDraft(root) {
   if (root.hidden) return;
   const feedback = root.querySelector(".draft-feedback");
-  const warning = root.querySelector(".draft-warn[hidden]");
-  if (warning) warningTimer = setTimeout(() => {warning.hidden = false;}, Number(warning.dataset.after)*1000);
   const timer = root.querySelector("[data-seconds]");
   if (timer) {
     const due = Date.now() + Number(timer.dataset.seconds)*1000;
