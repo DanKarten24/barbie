@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const dialogPageSize = 50
@@ -23,6 +24,8 @@ type dialogKey struct {
 }
 
 type dialogSummary struct {
+	ManualPhone bool
+	Original string
 	Phone    string
 	Mode     dialogMode
 	TimeHint string
@@ -39,6 +42,64 @@ type dialogMessage struct {
 	Outgoing                   bool
 	Text, Time, Timestamp, Day string
 	HasAttachments             bool
+}
+
+func manualChatPhone(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 40 || modelPhone.FindString(value) != value {
+		return ""
+	}
+	digits := strings.NewReplacer(" ", "", "-", "", "(", "", ")", "").Replace(value)
+	if strings.HasPrefix(digits, "+") {
+		digits = digits[1:]
+		if len(digits) < 10 || len(digits) > 15 || digits[0] == '0' || (digits[0] == '7' && len(digits) != 11) {
+			return ""
+		}
+		return digits
+	}
+	if len(digits) == 10 && digits[0] == '9' || len(digits) == 11 && (digits[0] == '7' || digits[0] == '8') {
+		return bookingPhone(digits)
+	}
+	return ""
+}
+
+func addChatPhone(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, account) {
+	return func(w http.ResponseWriter, r *http.Request, current tenant, user account) {
+		w.Header().Set("Cache-Control", "no-store")
+		if user.Role != "operator" && user.Role != "admin" {
+			panelError(w, "Нет доступа к чату", http.StatusForbidden)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1024)
+		if err := r.ParseForm(); err != nil {
+			panelError(w, "Не удалось прочитать номер телефона", http.StatusBadRequest, err)
+			return
+		}
+		phone := manualChatPhone(r.PostForm.Get("phone"))
+		if phone == "" {
+			panelError(w, "Проверьте номер и код страны", http.StatusBadRequest)
+			return
+		}
+		var stored string
+		err := db.QueryRowContext(r.Context(), `UPDATE dialog_profiles p SET manual_phone=$5,
+			manual_phone_by=CASE WHEN manual_phone='' THEN $6 ELSE manual_phone_by END,
+			manual_phone_at=COALESCE(manual_phone_at,now())
+			WHERE p.tenant_id=$1 AND p.provider=$2 AND p.account_id=$3 AND p.conversation_id=$4
+			AND p.phone='' AND p.umnico_phone='' AND p.manual_phone IN ('',$5)
+			AND EXISTS (SELECT 1 FROM messages m WHERE m.tenant_id=p.tenant_id AND m.provider=p.provider
+				AND m.account_id=p.account_id AND m.conversation_id=p.conversation_id)
+			RETURNING manual_phone`, current.ID, r.PathValue("provider"), r.PathValue("account"), r.PathValue("conversation"), phone, user.Login).Scan(&stored)
+		if errors.Is(err, sql.ErrNoRows) {
+			panelError(w, "Чат недоступен или номер уже добавлен. Обновите страницу.", http.StatusConflict)
+			return
+		}
+		if err != nil {
+			panelError(w, "Не удалось сохранить номер в чате", http.StatusServiceUnavailable, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprint(w, "+", stored)
+	}
 }
 
 func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWriter, *http.Request, tenant, account) {
@@ -172,7 +233,49 @@ type visitLookup struct {
 	matches map[int64]BookingClient
 }
 
+// Only agree on a display name after all branches have been checked.
+func chatClientName(branches []BookingBranch, phone string, clients map[cardClientKey][]BookingClient) string {
+	name := ""
+	for _, branch := range branches {
+		matches, checked := clients[cardClientKey{branch.ID, branch.CompanyID, phone}]
+		if !checked || len(matches) > 1 {
+			return ""
+		}
+		if len(matches) == 0 {
+			continue
+		}
+		candidate := strings.Join(strings.Fields(strings.ReplaceAll(matches[0].Name, "\x00", "")), " ")
+		if matches[0].ID <= 0 || !strings.ContainsFunc(candidate, unicode.IsLetter) ||
+			(name != "" && !strings.EqualFold(name, candidate)) {
+			return ""
+		}
+		if name == "" {
+			name = candidate
+		}
+	}
+	return name
+}
+
+// An empty name supersedes an earlier match without allowing a slower read to restore it.
+func rememberChatName(ctx context.Context, db *sql.DB, tenantID int64, key dialogKey, phone, owner, name string, started time.Time) (bool, error) {
+	if key.Provider != "umnico" || owner == "" {
+		return false, nil
+	}
+	result, err := db.ExecContext(ctx, `INSERT INTO chat_client_names AS n (tenant_id,account_id,customer_id,phone,name,checked_at)
+		SELECT $1::bigint,$2::text,$5::text,$4::text,$6::text,$7::timestamptz WHERE $5::text = (`+profileOwnerSQL+`)
+		ON CONFLICT (tenant_id,account_id,customer_id) DO UPDATE
+		SET phone=excluded.phone, name=excluded.name, checked_at=excluded.checked_at
+		WHERE n.checked_at <= excluded.checked_at`, tenantID, key.AccountID, key.ConversationID, phone, owner, name, started)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
 type visitCard struct {
+	ChatName                             string
+	NameChecked                          bool
 	Status, Label, Message, Phone, Source string
 	Client                               BookingClient
 	Upcoming                             []cardAppointment
@@ -204,11 +307,18 @@ func serveVisitCard(w http.ResponseWriter, r *http.Request, db *sql.DB, s creden
 	if source == "confirmed" {
 		card.Source = "Подтверждённый контакт"
 	}
+	now := time.Now().In(organizationLocation(ctx))
+	var owner string
+	saveName := func(name string) {
+		card.saveChatName(ctx, db, tenantID, key, phone, owner, name, now, trace)
+	}
 	fail := func(err error) {
 		var problem *BookingError
 		if errors.As(err, &problem) && problem.Code == BookingAmbiguous {
 			writeTraceAlert(db, tenantID, "YCLIENTS", "Проверка клиента · неоднозначная связь (ambiguous)", caller(0), trace)
+			saveName("")
 			card.Status, card.Label = "warning", "Нужно уточнение"
+			card.Client = BookingClient{}
 			card.Message = "Не удалось однозначно связать чат с карточкой клиента."
 			renderChecked(w, "visit-card", card)
 			return
@@ -226,10 +336,14 @@ func serveVisitCard(w http.ResponseWriter, r *http.Request, db *sql.DB, s creden
 		renderChecked(w, "visit-card", card)
 		return
 	}
-	now := time.Now().In(organizationLocation(ctx))
+	if err := db.QueryRowContext(ctx, profileOwnerSQL, tenantID, key.AccountID, key.ConversationID, phone).Scan(&owner); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		fail(err)
+		return
+	}
+	clients := make(map[cardClientKey][]BookingClient)
 	lookup := &visitLookup{matches: make(map[int64]BookingClient)}
 	ctx = context.WithValue(ctx, visitLookupKey{}, lookup)
-	ctx = context.WithValue(ctx, cardClientsKey{}, make(map[cardClientKey][]BookingClient))
+	ctx = context.WithValue(ctx, cardClientsKey{}, clients)
 	visits, mode, err := s.clientVisits(ctx, tenantID, booking, branches, phone, now)
 	if err != nil {
 		fail(err)
@@ -253,7 +367,23 @@ func serveVisitCard(w http.ResponseWriter, r *http.Request, db *sql.DB, s creden
 		}
 		card.clientProfile = makeVisitCard(buildClientProfile(visits, now), branches).clientProfile
 	}
+	if owner != "" && (!card.UpcomingFailed || mode != "cache") {
+		name := ""
+		if card.Message == "" {
+			name = chatClientName(branches, phone, clients)
+		}
+		saveName(name)
+	}
 	renderChecked(w, "visit-card", card)
+}
+
+func (card *visitCard) saveChatName(ctx context.Context, db *sql.DB, tenantID int64, key dialogKey, phone, owner, name string, now time.Time, trace string) {
+	saved, err := rememberChatName(ctx, db, tenantID, key, phone, owner, name, now)
+	if err != nil {
+		writeTraceAlert(db, tenantID, "YCLIENTS", "Сохранение имени для чатов · "+safeCause(err), caller(0), trace)
+	} else if saved {
+		card.ChatName, card.NameChecked = name, true
+	}
 }
 
 func (card *visitCard) upcomingFailure(db *sql.DB, tenantID int64, trace string, err error) {
@@ -365,10 +495,12 @@ func searchDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 			FROM messages WHERE tenant_id = $1
 			ORDER BY provider, account_id, conversation_id, sent_at DESC, id DESC
 		), latest AS (
-			SELECT h.* FROM heads h
+			SELECT h.*, COALESCE(n.name, '') AS client_name FROM heads h
 			LEFT JOIN dialog_profiles p ON p.tenant_id=$1 AND p.provider=h.provider AND p.account_id=h.account_id AND p.conversation_id=h.conversation_id
-			WHERE $8::text='' OR strpos(lower(p.display_name),lower($8))>0
-				OR ($9::text<>'' AND strpos(p.phone,$9)>0)
+			LEFT JOIN chat_client_names n ON p.provider='umnico' AND n.tenant_id=p.tenant_id AND n.account_id=p.account_id
+				AND n.customer_id=p.umnico_customer_id AND n.phone=p.umnico_phone AND n.phone=p.phone
+			WHERE strpos(lower(n.name),lower($8))>0 OR $8::text='' OR strpos(lower(p.display_name),lower($8))>0
+				OR ($9::text<>'' AND strpos(COALESCE(NULLIF(p.phone,''),p.manual_phone),$9)>0)
 				OR EXISTS (SELECT 1 FROM messages m WHERE m.tenant_id=$1 AND m.provider=h.provider
 					AND m.account_id=h.account_id AND m.conversation_id=h.conversation_id
 					AND (strpos(lower(m.body),lower($8))>0 OR (NOT m.outgoing AND strpos(lower(m.sender),lower($8))>0)))
@@ -382,8 +514,8 @@ func searchDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 			WHERE (sent_at, id) >= (SELECT sent_at, id FROM messages WHERE tenant_id = $1 AND id = $2)
 		)
 		SELECT d.provider, d.account_id, d.conversation_id, COALESCE((SELECT sender FROM messages m WHERE m.tenant_id = $1 AND m.provider=d.provider AND m.account_id=d.account_id AND m.conversation_id=d.conversation_id AND NOT m.outgoing ORDER BY sent_at DESC,id DESC LIMIT 1), ''), CASE WHEN d.outgoing THEN 'Ответ · ' || d.body ELSE d.body END, d.has_attachments,
-			d.sent_at, COALESCE(p.display_name, ''), COALESCE(p.avatar_url, ''), COALESCE(p.source_type, ''), d.id, d.position, page.size,
-			COALESCE(p.phone,''), t.dialog_bot_enabled,t.dialog_hints,p.hints_override
+			d.sent_at, COALESCE(p.display_name, ''), COALESCE(p.avatar_url, ''), COALESCE(p.source_type, ''), d.id, d.position, page.size, d.client_name,
+			COALESCE(NULLIF(p.phone,''),p.manual_phone,''), COALESCE(p.phone='' AND p.manual_phone<>'',false), t.dialog_bot_enabled,t.dialog_hints,p.hints_override
 		FROM ranked d JOIN tenants t ON t.id=$1
 		LEFT JOIN dialog_profiles p ON p.tenant_id = $1 AND p.provider = d.provider
 			AND p.account_id = d.account_id AND p.conversation_id = d.conversation_id
@@ -396,6 +528,7 @@ func searchDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 	}
 	defer rows.Close()
 
+	now := time.Now().In(viewerZone(ctx))
 	var dialogs []dialogSummary
 	var active *dialogSummary
 	var cursor int64
@@ -403,10 +536,10 @@ func searchDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 	for rows.Next() {
 		var dialog dialogSummary
 		var when time.Time
-		var sender, source string
+		var sender, source, clientName string
 		var id, position, pageSize int64
 		if err := rows.Scan(&dialog.Provider, &dialog.AccountID, &dialog.ConversationID, &sender, &dialog.Text,
-			&dialog.HasAttachments, &when, &dialog.Name, &dialog.Avatar, &source, &id, &position, &pageSize, &dialog.Phone, &dialog.Mode.Enabled, &dialog.Mode.DefaultHints, &dialog.Mode.Override); err != nil {
+			&dialog.HasAttachments, &when, &dialog.Name, &dialog.Avatar, &source, &id, &position, &pageSize, &clientName, &dialog.Phone, &dialog.ManualPhone, &dialog.Mode.Enabled, &dialog.Mode.DefaultHints, &dialog.Mode.Override); err != nil {
 			return nil, nil, 0, false, err
 		}
 		if dialog.Name == "" {
@@ -415,7 +548,13 @@ func searchDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 		if dialog.Name == "" {
 			dialog.Name = "Клиент"
 		}
-		if phone := bookingPhone(dialog.Phone); phone != "" {
+		dialog.Original = dialog.Name
+		if clientName != "" {
+			dialog.Name = clientName
+		}
+		if dialog.ManualPhone {
+			dialog.Phone = "+" + dialog.Phone
+		} else if phone := bookingPhone(dialog.Phone); phone != "" {
 			dialog.Phone = "+" + phone
 		} else {
 			dialog.Phone = ""
@@ -424,8 +563,7 @@ func searchDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 		dialog.Source = channelBadge(source)
 		dialog.Avatar = safeAvatarURL(dialog.Avatar)
 		dialog.Timestamp = when.UTC().Format(time.RFC3339)
-		dialog.Date = when.In(viewerZone(ctx)).Format("02.01 · 15:04")
-		dialog.TimeHint = timeHint(ctx, when)
+		dialog.Date, dialog.TimeHint = chatListTime(when, now)
 		dialog.Selected = dialog.dialogKey == selected
 		if dialog.Selected {
 			active = &dialog
@@ -438,6 +576,19 @@ func searchDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 		}
 	}
 	return dialogs, active, cursor, more, rows.Err()
+}
+
+func chatListTime(at, now time.Time) (string, string) {
+	local := at.In(now.Location())
+	hint := local.Format("02.01.2006 15:04")
+	switch local.Format(time.DateOnly) {
+	case now.Format(time.DateOnly):
+		return local.Format("15:04"), hint
+	case now.AddDate(0, 0, -1).Format(time.DateOnly):
+		return "Вчера", hint
+	default:
+		return local.Format("02.01 · 15:04"), hint
+	}
 }
 
 func loadDialogMessages(ctx context.Context, db *sql.DB, tenantID int64, key dialogKey, before, after int64) ([]dialogMessage, error) {

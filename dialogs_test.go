@@ -8,7 +8,25 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestChatListTime(t *testing.T) {
+	now := time.Date(2027, 1, 1, 0, 15, 0, 0, time.FixedZone("UTC+3", 3*3600))
+	for _, tc := range []struct {
+		age         time.Duration
+		label, hint string
+	}{
+		{time.Minute, "00:14", "01.01.2027 00:14"},
+		{16 * time.Minute, "Вчера", "31.12.2026 23:59"},
+		{25 * time.Hour, "30.12 · 23:15", "30.12.2026 23:15"},
+	} {
+		label, hint := chatListTime(now.Add(-tc.age).UTC(), now)
+		if label != tc.label || hint != tc.hint {
+			t.Fatalf("got %q / %q", label, hint)
+		}
+	}
+}
 
 func TestUmnicoHistoryRequests(t *testing.T) {
 	var requests []string

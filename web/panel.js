@@ -344,6 +344,73 @@ async function copyPhone(event) {
 }
 document.querySelectorAll(".copy-phone").forEach(button => button.addEventListener("click", copyPhone));
 
+function displayChatPhone(phone, source) {
+  function control() {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "copy-phone";
+    button.dataset.phone = button.textContent = phone;
+    button.title = "Скопировать номер";
+    button.setAttribute("aria-label", "Скопировать номер " + phone);
+    button.addEventListener("click", copyPhone);
+    return button;
+  }
+  document.querySelector("#header-phone").replaceChildren(" · ", control());
+  document.querySelector("#card-phone").replaceChildren(control());
+  document.querySelector("#phone-source").textContent = "Телефон · " + source;
+}
+
+const phoneAdd = document.querySelector(".phone-add");
+if (phoneAdd) {
+  const empty = phoneAdd.querySelector(".phone-empty");
+  const add = phoneAdd.querySelector("#add-phone");
+  const form = phoneAdd.querySelector("form");
+  const error = form.querySelector("[role=alert]");
+  const input = form.elements.phone;
+  const cancel = form.querySelector(".phone-cancel");
+  const save = form.querySelector("[type=submit]");
+  add.addEventListener("click", () => {
+    empty.hidden = true;
+    form.hidden = false;
+    input.focus();
+  });
+  cancel.addEventListener("click", () => {
+    form.reset();
+    error.textContent = "";
+    form.hidden = true;
+    empty.hidden = false;
+    add.focus();
+  });
+  input.addEventListener("keydown", event => {
+    if (event.key === "Escape") cancel.click();
+  });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    save.disabled = cancel.disabled = input.readOnly = true;
+    error.textContent = "";
+    try {
+      const response = await fetch(form.action, {method:"POST", redirect:"error", body:new URLSearchParams({phone:input.value})});
+      if (response.status === 400) {
+        error.textContent = "Проверьте номер и код страны";
+        return;
+      }
+      if (response.status === 409) {
+        error.textContent = "Номер или чат изменился. Обновите страницу.";
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const phone = await response.text();
+      if (!/^\+[1-9]\d{9,14}$/.test(phone)) throw new Error();
+      if (phoneAdd.isConnected) displayChatPhone(phone, "Вручную");
+    } catch {
+      error.textContent = "Не удалось сохранить. Попробуйте ещё раз.";
+    } finally {
+      save.disabled = cancel.disabled = input.readOnly = false;
+    }
+  });
+}
+
 const searchBox = document.querySelector("#dialog-search");
 const searchStatus = document.querySelector("#search-status");
 let searchTimer, searchPending = false, displayedSearch = "";
@@ -472,6 +539,21 @@ async function refreshDialogs(button) {
 }
 if (dialogList) setInterval(refreshDialogs, 10000);
 
+function showChatName(name) {
+  const title = document.querySelector(".chat-contact h2");
+  if (!title || name === undefined) return;
+  const display = name || title.dataset.original;
+  if (!display) return;
+  const initials = display.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase();
+  const selected = '.dialog-link[aria-current="page"]';
+  for (const el of document.querySelectorAll('.chat-contact h2, .client-name strong, #visit-title, ' + selected + ' .dialog-name')) {
+    el.textContent = display;
+  }
+  for (const el of document.querySelectorAll('.chat-header .avatar-letters, .client-name .avatar-letters, ' + selected + ' .avatar-letters')) {
+    el.textContent = initials;
+  }
+}
+
 const visits = document.querySelector("#client-visits");
 if (visits) {
   const body = visits.querySelector(".visit-body");
@@ -496,15 +578,9 @@ if (visits) {
       popup.innerHTML = html;
       const badge = popup.querySelector(".identity");
       if (!badge) throw new Error();
+      showChatName(badge.dataset.chatName);
       const phone = badge.querySelector("template")?.content.querySelector(".copy-phone");
-      if (phone) {
-        const second = phone.cloneNode(true);
-        phone.addEventListener("click", copyPhone);
-        second.addEventListener("click", copyPhone);
-        document.querySelector("#header-phone").replaceChildren(" · ", phone);
-        document.querySelector("#card-phone").replaceChildren(second);
-        document.querySelector("#phone-source").textContent = "Телефон · " + badge.dataset.source;
-      }
+      if (phone) displayChatPhone(phone.dataset.phone, badge.dataset.source);
       body.innerHTML = html;
       identity.replaceChildren(body.querySelector(".identity"));
       loaded = true;
@@ -530,9 +606,8 @@ if (visits) {
       void loadVisits();
     });
   }
-  new ResizeObserver(() => {
-    if (visits.clientWidth && !body.hasChildNodes()) void loadVisits();
-  }).observe(visits);
+  // The chat header needs the verified name even when the sidebar is collapsed.
+  void loadVisits();
 
   document.querySelector("#visit-open").addEventListener("click", () => {
     modal.showModal();

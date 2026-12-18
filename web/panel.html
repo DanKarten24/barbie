@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
+  <meta name="format-detection" content="telephone=no">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{if .Alerts}}Алерты{{else if .Logs}}Логи{{else if .Settings}}Настройки{{else}}Чаты{{end}}</title>
   <link rel="stylesheet" href="/assets/panel.css">
@@ -207,7 +208,7 @@
         <header class="chat-header">
           <a class="chat-back" href="/" aria-label="К списку чатов">←</a>
           {{template "avatar" .}}
-          <div class="chat-contact"><h2>{{.Name}}</h2><small>{{if .Source.File}}<img class="channel-icon" src="/assets/icons/{{.Source.File}}.svg" alt="">{{end}}{{if .Source.Label}}{{.Source.Label}}{{else}}Umnico{{end}}<span id="header-phone">{{if .Phone}} · {{template "chat-phone" .Phone}}{{end}}</span></small></div>
+          <div class="chat-contact"><h2 data-original="{{.Original}}">{{.Name}}</h2><small>{{if .Source.File}}<img class="channel-icon" src="/assets/icons/{{.Source.File}}.svg" alt="">{{end}}{{if .Source.Label}}{{.Source.Label}}{{else}}Umnico{{end}}<span id="header-phone">{{if .Phone}} · {{template "chat-phone" .Phone}}{{end}}</span></small></div>
           <form class="chat-mode" method="post" action="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}/mode">
             <select id="chat-mode" aria-label="Режим чата" data-state="{{.Mode.State}}" name="mode" {{if not .Mode.Enabled}}disabled{{end}}>
             {{if .Mode.Enabled}}
@@ -298,7 +299,18 @@
         <h2>Клиент</h2>
         <div class="client-name">{{template "avatar" .}}<strong>{{.Name}}</strong></div>
         <dl>
-          <dt id="phone-source">Телефон</dt><dd id="card-phone">{{if .Phone}}{{template "chat-phone" .Phone}}{{else}}Не указан{{end}}</dd>
+          <dt id="phone-source">Телефон{{if .ManualPhone}} · Вручную{{end}}</dt>
+          <dd id="card-phone">{{if .Phone}}{{template "chat-phone" .Phone}}{{else}}
+            <div class="phone-add">
+              <div class="phone-empty">Не указан <button type="button" class="phone-outline" id="add-phone">Добавить</button></div>
+              <form hidden method="post" action="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}/phone">
+                <input type="tel" name="phone" required maxlength="40" autocomplete="off" placeholder="+7 900 000-00-00" aria-label="Телефон для этого чата">
+                <small>Только для этого чата в Barbie</small>
+                <div><button class="phone-outline" type="submit">Сохранить</button><button type="button" class="phone-cancel">Отмена</button></div>
+                <small role="alert"></small>
+              </form>
+            </div>
+          {{end}}</dd>
           <dt>Канал</dt><dd>{{if .Source.File}}<img class="channel-icon" src="/assets/icons/{{.Source.File}}.svg" alt="">{{end}}{{if .Source.Label}}{{.Source.Label}}{{else}}Umnico{{end}}</dd>
         </dl>
         <div id="client-identity" aria-live="polite"><div class="identity">YCLIENTS …</div></div>
@@ -318,7 +330,7 @@
 <dl>{{range .}}<div><dt>{{.Name}}{{if .PeriodDays}}<small>В среднем раз в {{.PeriodDays}} дн.</small>{{end}}</dt><dd>{{.Visits}}</dd></div>{{end}}</dl>
 {{end}}
 {{define "visit-card"}}
-{{if .Label}}<div class="identity {{.Status}}" data-source="{{.Source}}" title="{{.Label}}{{if .Client.ID}} · {{.Client.Name}} · № {{.Client.ID}}{{end}}{{if .Message}} · {{.Message}}{{end}}">
+{{if .Label}}<div class="identity {{.Status}}" data-source="{{.Source}}" {{if .NameChecked}}data-chat-name="{{.ChatName}}"{{end}} title="{{.Label}}{{if .Client.ID}} · {{.Client.Name}} · № {{.Client.ID}}{{end}}{{if .Message}} · {{.Message}}{{end}}">
   YCLIENTS
   <svg role="img" aria-label="{{.Label}}" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
     {{if or (eq .Status "found") (eq .Status "saved")}}<path d="M3 10l5 5 9-10"/>{{else}}<path d="M5 5l10 10M15 5L5 15"/>{{end}}
@@ -356,7 +368,7 @@
 {{end}}
 {{define "avatar"}}
 <span class="dialog-avatar" aria-hidden="true">
-  {{.Initials}}{{if .Avatar}}<img class="dialog-avatar-image" src="{{.Avatar}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{end}}
+  <span class="avatar-letters">{{.Initials}}</span>{{if .Avatar}}<img class="dialog-avatar-image" src="{{.Avatar}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{end}}
 </span>
 {{end}}
 

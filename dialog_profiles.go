@@ -141,6 +141,9 @@ func updateDialogProfile(ctx context.Context, db *sql.DB, credentials credential
 	_, err = db.ExecContext(ctx, `
 		UPDATE dialog_profiles SET display_name = $4, avatar_url = $5, source_type = $6,
 			next_refresh_at = now() + interval '1 day',
+			manual_phone = CASE WHEN umnico_customer_id=$7 AND $8='' THEN manual_phone ELSE '' END,
+			manual_phone_by = CASE WHEN umnico_customer_id=$7 AND $8='' THEN manual_phone_by ELSE '' END,
+			manual_phone_at = CASE WHEN umnico_customer_id=$7 AND $8='' THEN manual_phone_at END,
 			umnico_customer_id = $7, umnico_phone = $8, phone_updated_at = $9,
 			phone = CASE WHEN umnico_customer_id = $7 AND $7 <> '' AND phone_confirmed_at IS NOT NULL
 				THEN phone ELSE $8 END,

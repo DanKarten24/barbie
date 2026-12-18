@@ -147,3 +147,19 @@ test("phone copy preserves the number and fades its success notice", async () =>
   hide();
   assert.equal(visible, false);
 });
+
+test("verified name updates the active chat and initials, missing result preserves the name", () => {
+  const run = panel();
+  run(`
+    const title = {dataset: {original: "Клиент"}};
+    const labels = [title, {}, {}, {}];
+    const initials = [{}, {}, {}];
+    document.querySelector = () => title;
+    document.querySelectorAll = selector => selector.includes("avatar-letters") ? initials : labels;
+    showChatName("Анна Л.");
+    showChatName(undefined);
+  `);
+  assert.equal(run('labels.every(el => el.textContent === "Анна Л.")'), true);
+  assert.equal(run('initials.every(el => el.textContent === "АЛ")'), true);
+  assert.equal(run('showChatName(""); title.textContent'), "Клиент");
+});

@@ -2,10 +2,11 @@ package main
 
 import (
 	"context"
-	"time"
+	"database/sql"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestVisitCardPhoneForms(t *testing.T) {
@@ -121,5 +122,78 @@ func TestVisitCardCurrentAppointments(t *testing.T) {
 	renderChecked(w, "visit-card", card)
 	if !strings.Contains(w.Body.String(), "Повторить") || strings.Contains(w.Body.String(), "Активных записей нет") || !strings.Contains(w.Body.String(), "Последний визит") {
 		t.Fatal("failed current lookup must preserve visit summary")
+	}
+}
+
+func TestVisitCardChatName(t *testing.T) {
+	branches := []BookingBranch{{ID: 1, CompanyID: 1}, {ID: 2, CompanyID: 2}}
+	const phone = "79000000000"
+	first, second := cardClientKey{1, 1, phone}, cardClientKey{2, 2, phone}
+	clients := map[cardClientKey][]BookingClient{first: {{ID: 1, Name: "  Анна  Л. "}}}
+	if chatClientName(branches, phone, clients) != "" {
+		t.Fatal("incomplete search")
+	}
+	for _, tc := range []struct {
+		other []BookingClient
+		want  string
+	}{
+		{nil, "Анна Л."},
+		{[]BookingClient{{ID: 2, Name: "анна Л."}}, "Анна Л."},
+		{[]BookingClient{{ID: 2, Name: "Вера"}}, ""},
+		{[]BookingClient{{ID: 2, Name: "Анна Л."}, {ID: 3, Name: "Анна Л."}}, ""},
+	} {
+		clients[second] = tc.other
+		if got := chatClientName(branches, phone, clients); got != tc.want {
+			t.Fatalf("got %q, want %q", got, tc.want)
+		}
+	}
+	clients[first], clients[second] = []BookingClient{{ID: 1, Name: phone}}, nil
+	if chatClientName(branches, phone, clients) != "" {
+		t.Fatal("phone accepted as name")
+	}
+}
+
+func testSavedChatNames(t *testing.T, db *sql.DB, tenantID, other int64, key dialogKey) {
+	t.Helper()
+	ctx := t.Context()
+	const phone = "79000000000"
+	now := time.Now()
+	if _, err := db.Exec("UPDATE dialog_profiles SET umnico_customer_id='42',umnico_phone=phone,phone_updated_at=now() WHERE tenant_id=$1", tenantID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		org   int64
+		owner string
+		at    time.Time
+		want  bool
+	}{
+		{tenantID, "42", now, true},
+		{tenantID, "42", now.Add(-time.Hour), false},
+		{tenantID, "43", now, false},
+		{other, "42", now, false},
+	} {
+		ok, err := rememberChatName(ctx, db, tc.org, key, phone, tc.owner, "Анна", tc.at)
+		if err != nil || ok != tc.want {
+			t.Fatalf("save name %t: %v", ok, err)
+		}
+	}
+	rows, selected, _, _, err := searchDialogs(ctx, db, tenantID, key, 0, dialogPageSize, "Анна")
+	if err != nil || len(rows) != 1 || selected == nil || selected.Name != "Анна" || selected.Original != "alice" {
+		t.Fatal("saved name not searchable", err)
+	}
+	if _, err := db.Exec("UPDATE dialog_profiles SET umnico_phone='79000000001' WHERE tenant_id=$1", tenantID); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, _, _, err = searchDialogs(ctx, db, tenantID, key, 0, dialogPageSize, "Анна")
+	if err != nil || len(rows) != 0 {
+		t.Fatal("name visible after phone change", err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	var card visitCard
+	card.saveChatName(cancelled, db, tenantID, key, phone, "42", "Анна", now, "name-failure")
+	var logged bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM app_alerts WHERE tenant_id=$1 AND trace='name-failure' AND NOT important AND detail NOT LIKE '%Анна%')", tenantID).Scan(&logged); err != nil || !logged || card.NameChecked {
+		t.Fatal("failed name update not logged", err)
 	}
 }

@@ -88,6 +88,7 @@ func testDialogControls(t *testing.T, db *sql.DB, id int64, key dialogKey) {
 			t.Fatal("tenant isolation", err)
 		}
 	}
+	testSavedChatNames(t, db, id, other, key)
 	post := func(org int64, global bool, role, body string, want int) {
 		t.Helper()
 		r := httptest.NewRequest("POST", "/dialogs/umnico/12/34/mode", strings.NewReader(body))
@@ -128,7 +129,53 @@ func testDialogControls(t *testing.T, db *sql.DB, id int64, key dialogKey) {
 	}
 	post(id, true, "admin", "mode=hints&enabled=1", 303)
 	post(id, false, "operator", "mode=inherit", 303)
-	if _, err := db.Exec("UPDATE dialog_profiles SET phone='' WHERE tenant_id=$1", id); err != nil {
+	if _, err := db.Exec("UPDATE dialog_profiles SET phone='',umnico_phone='',umnico_customer_id='' WHERE tenant_id=$1", id); err != nil {
 		t.Fatal(err)
+	}
+	testAddChatPhone(t, db, id, other, key)
+}
+
+func TestManualChatPhone(t *testing.T) {
+	for input, want := range map[string]string{
+		"+7 900 000-00-00": "79000000000", "8 (900) 000-00-00": "79000000000", "9000000000": "79000000000",
+		"+4915112345678": "4915112345678", "++79000000000": "", "18.12.2026": "", "123": "", "": "",
+		"телефон 79000000000": "", "79000000000 79000000001": "",
+	} {
+		if got := manualChatPhone(input); got != want {
+			t.Fatal("manual phone validation mismatch")
+		}
+	}
+}
+
+func testAddChatPhone(t *testing.T, db *sql.DB, tenantID, other int64, key dialogKey) {
+	t.Helper()
+	ctx := t.Context()
+	post := func(id int64, value string, want int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/dialogs/umnico/12/34/phone", strings.NewReader("phone="+value))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.SetPathValue("provider", key.Provider)
+		r.SetPathValue("account", key.AccountID)
+		r.SetPathValue("conversation", key.ConversationID)
+		w := httptest.NewRecorder()
+		watchTenant(db, id, w, r, func(out http.ResponseWriter) {
+			addChatPhone(db)(out, r, tenant{ID: id}, account{Login: "test", Role: "operator"})
+		})
+		if w.Code != want || want == 200 && w.Body.String() != "+79000000000" {
+			t.Fatalf("add phone returned %d, want %d", w.Code, want)
+		}
+	}
+	post(tenantID, "12", 400)
+	post(other, "89000000000", 409)
+	post(tenantID, "89000000000", 200)
+	post(tenantID, "79000000000", 200)
+	post(tenantID, "79000000001", 409)
+	_, active, _, _, err := searchDialogs(ctx, db, tenantID, key, 0, dialogPageSize, "89000000000")
+	if err != nil || active == nil || !active.ManualPhone || active.Phone != "+79000000000" {
+		t.Fatal("manual phone missing from chat search", err)
+	}
+	var saved bool
+	if err := db.QueryRow("SELECT phone='' AND umnico_phone='' AND manual_phone_by='test' AND manual_phone_at IS NOT NULL FROM dialog_profiles WHERE tenant_id=$1", tenantID).Scan(&saved); err != nil || !saved {
+		t.Fatal("manual phone mixed with provider identity", err)
 	}
 }

@@ -91,6 +91,7 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	mux.Handle("POST /login", withTenant(db, domain, signIn(db, domain, dummyHash)))
 	mux.Handle("GET /{$}", requireAccount(db, domain, true, false, showDialogs(db, credentials)))
 	mux.Handle("GET /dialogs/{provider}/{account}/{conversation}", requireAccount(db, domain, true, false, showDialogs(db, credentials)))
+	mux.Handle("POST /dialogs/{provider}/{account}/{conversation}/phone", requireAccount(db, domain, true, false, addChatPhone(db)))
 	mux.Handle("POST /dialogs/{provider}/{account}/{conversation}/mode", requireAccount(db, domain, true, false, saveDialogMode(db)))
 	mux.Handle("POST /settings/dialog-mode", requireAccount(db, domain, true, true, saveDialogMode(db)))
 	sandbox := requireAccount(db, domain, true, true, showSandbox(db, credentials))
