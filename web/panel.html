@@ -502,8 +502,7 @@
   {{with .Turn.HistoryContext}}{{if not .Complete}}<p role="status">История загружена частично. Проверьте переписку перед использованием ответа.</p>{{end}}{{end}}
   {{if .Error}}<p>{{.Error}}</p>{{else if not .Turn.NoReply}}
     {{range .Turn.Messages}}<article class="chat-bubble bot-example"><p>{{.Text}}</p></article>{{end}}
-    {{with .Turn.HandoffReason}}<p class="handoff-reason"><strong>Причина передачи</strong><br>{{.}}</p>
-    {{with $.Turn.HandoffRule}}<small>Правило · {{.}}</small>{{end}}{{end}}
+    {{with .Turn.PanelHandoffReason}}<p class="handoff-reason">{{.}}</p>{{end}}
   {{end}}
   {{if and .Debug .Turn.TraceID}}
   {{template "preview-debug" .Turn}}

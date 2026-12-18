@@ -139,8 +139,8 @@ func (j *draftJob) publish(ctx context.Context, tx *sql.Tx, turn botTurn) error 
 		return err
 	}
 	var saved int64
-	err := tx.QueryRowContext(ctx, `UPDATE dialog_profiles p SET draft_status=$7,draft_trace=$6,draft_lease=NULL,
-		hints_override=CASE WHEN $7='handoff' THEN false ELSE hints_override END
+	// A handoff belongs to this message. Only an explicit mode command changes the chat preference.
+	err := tx.QueryRowContext(ctx, `UPDATE dialog_profiles p SET draft_status=$7,draft_trace=$6,draft_lease=NULL
 		FROM tenants t WHERE t.id=p.tenant_id AND t.dialog_bot_enabled AND coalesce(p.hints_override,t.dialog_hints)
 			AND p.tenant_id=$1 AND p.provider=$2 AND p.account_id=$3 AND p.conversation_id=$4
 			AND p.draft_message=$5 AND p.draft_token=$6 AND p.draft_status='running'

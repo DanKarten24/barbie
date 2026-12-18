@@ -145,6 +145,34 @@ func TestReplyPolicy(t *testing.T) {
 	}
 }
 
+func TestPanelHandoffReason(t *testing.T) {
+	for reason, want := range map[string]string{
+		"intent_consultation": "Консультация об услуге",
+		"handoff":             "",
+		"operator_required":   "",
+	} {
+		turn := botTurn{TraceID: "test", State: botState{Handoff: &botHandoff{Reason: reason}}, Events: []botEvent{
+			{Component: "orchestrator-route", Reason: "handoff", Checkpoint: "consultation_scope", Detail: "consultation_scope · requires_human"},
+			{Component: "handoff", Reason: reason, Result: "requested"},
+		}}
+		view := draftView{Status: "handoff", dialogPreviewPage: dialogPreviewPage{Turn: turn}}
+		var html strings.Builder
+		if err := panelTemplates.ExecuteTemplate(&html, "live-draft", view); err != nil {
+			t.Fatal(err)
+		}
+		body := html.String()
+		if !strings.Contains(body, "Передано оператору") || !strings.Contains(body, want) ||
+			strings.Contains(body, "handoff-reason") != (want != "") || !strings.Contains(turn.HandoffRule(), "requires_human") {
+			t.Fatal(reason, body)
+		}
+		for _, hidden := range []string{"Причина передачи", "Правило ·", "requires_human", "Роутер выбрал", "bot-example"} {
+			if strings.Contains(body, hidden) {
+				t.Fatal(reason, hidden)
+			}
+		}
+	}
+}
+
 func TestPartialReplySafety(t *testing.T) {
 	for _, reason := range []string{"intent_complaint_postservice", "operator_required", "consultation_media_requires_human_assessment_mvp"} {
 		turn := botTurn{State: botState{Handoff: &botHandoff{Reason: reason}}}

@@ -295,7 +295,7 @@ runtime_contract:
       - "appointment-lookup verification"
       - "write_result_verified or controlled handoff"
       - "no outbound success message until provider success or verification confirms target state"
-      - "operator_only projection if verification cannot prove safe final state"
+      - "block automation for the affected request without changing mode if verification cannot prove safe final state"
       - "if a newer client inbound arrived during unknown_result, verify actual CRM state first; only then route the newer instruction against the verified state; never infer failure or auto-rollback"
 
   event_requirements_extension:

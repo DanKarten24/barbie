@@ -79,7 +79,7 @@ runtime_contract:
     - "Every accepted transition increments mode_version exactly once."
     - "Every mode_version change invalidates pending_message_review and pending_action_approval unless explicitly carried forward by a validated operator command."
     - "Every accepted transition writes last_mode_change with previous_mode, target_mode, actor, reason and trace_event_id."
-    - "Every transition to lower automation rank is allowed for authenticated operator command, policy block or handoff projection unless a State write conflict occurs."
+    - "Only authenticated human commands can change the conversation mode. Policy blocks and handoffs stop automation for the affected request."
     - "Every transition to higher automation rank after operator_only, handoff or human_takeover requires resume_validation_status=passed."
     - "Router must rerun against the latest client message after increasing automation rank before bot automation continues."
     - "No transition can authorize a write action without a separate confirmation_action_fingerprint, idempotency and tool gate."
@@ -108,14 +108,11 @@ runtime_contract:
         - "mode_changed or mode_change_blocked"
         - "state_updated or state_update_blocked"
     policy_or_handoff_projection:
-      allowed_targets:
-        - "operator_only"
+      scope: "current_request"
       required:
         - "handoff_reason_code or policy_block_reason"
         - "trace_event_id"
       required_events:
-        - "mode_change_requested"
-        - "mode_changed or mode_change_blocked"
         - "handoff_created when handoff_required=true"
         - "state_updated or state_update_blocked"
     automation_resume_validation:
@@ -133,17 +130,17 @@ runtime_contract:
       to_fully_automated: "no_op_or_config_refresh"
       to_automated_with_approval: "allowed_lower_rank"
       to_semi_automated: "allowed_lower_rank"
-      to_operator_only: "allowed_lower_rank_or_handoff_projection"
+      to_operator_only: "authenticated_operator_command"
     from_automated_with_approval:
       to_fully_automated: "requires_resume_validation_if_previous_operator_or_handoff_control"
       to_automated_with_approval: "no_op_or_config_refresh"
       to_semi_automated: "allowed_lower_rank"
-      to_operator_only: "allowed_lower_rank_or_handoff_projection"
+      to_operator_only: "authenticated_operator_command"
     from_semi_automated:
       to_fully_automated: "requires_resume_validation"
       to_automated_with_approval: "requires_resume_validation"
       to_semi_automated: "no_op_or_operator_assignment_refresh"
-      to_operator_only: "allowed_lower_rank_or_handoff_projection"
+      to_operator_only: "authenticated_operator_command"
     from_operator_only:
       to_fully_automated: "requires_operator_command_and_resume_validation"
       to_automated_with_approval: "requires_operator_command_and_resume_validation"
@@ -181,7 +178,7 @@ runtime_contract:
         - "operator command when action_control=human_only"
     handoff_gate:
       source_spec: "handoff-conversation-control"
-      required_projection: "operator_only before any post-handoff automatic Router, outbound or write step"
+      required_projection: "stop automation for this request without changing conversation mode"
 
   replay_ordering_rules:
     mode_change_success:
@@ -215,10 +212,8 @@ runtime_contract:
     handoff_projection:
       order:
         - "handoff_created"
-        - "mode_change_requested"
         - "pending_output_invalidated if needed"
-        - "state_updated with operator_only projection"
-        - "mode_changed"
+        - "state_updated with request-level automation blocked and mode preserved"
         - "handoff_packet_created"
         - "handoff_sent_to_operator or handoff_failed"
 
@@ -268,9 +263,9 @@ prompt_behavior:
   not_applicable: true
 
 test_cases:
-  - id: "transition_control_handoff_forces_operator_only"
+  - id: "transition_control_handoff_preserves_mode"
     condition: "handoff_required=true while mode is fully_automated"
-    expected: "operator_only projection before next Router, outbound or write step"
+    expected: "no mode change and no further automated steps for the same request"
   - id: "transition_control_blocks_stale_operator_command"
     condition: "operator command expected_mode_version=3 but State mode_version=4"
     expected_error_code: "TRANSITION_CONTROL_MODE_VERSION_STALE"

@@ -5,11 +5,11 @@ status: "review"
 owner_role: "architect"
 
 metadata:
-  purpose: "Extension contract that binds Handoff to conversation-control mode projection and safe automation return."
+  purpose: "Route the current request to an operator while preserving the conversation mode."
   source_spec: "specs/core/handoff_conversation_control.yaml"
   change_type: "conversation_control_handoff_projection"
   updated: "2026-07-24T00:00:00Z"
-  notes: "Requires every handoff to atomically move the conversation to operator_only before any further automated send, Router step or tool call."
+  notes: "Only an explicit authenticated human command changes the saved chat mode."
 
 extends:
   - spec_id: "handoff"
@@ -33,13 +33,13 @@ runtime_contract:
   module_version: "v1"
 
   purpose:
-    description: "Make handoff a hard conversation-control transition into operator_only and define the only safe path back to automation."
+    description: "Stop automation for the handed-off request and keep the saved chat mode for subsequent requests."
     boundaries:
       - "This extension does not replace the base Handoff spec."
       - "This extension does not create a new intent."
-      - "This extension does not allow bot continuation after handoff_required."
+      - "The bot cannot continue the handed-off request. A new inbound is evaluated under the existing chat mode and safety checks."
       - "Manual operator_only mode is not a handoff unless a handoff reason exists."
-      - "Return from handoff is an operator command plus validation, not an implicit timeout or bot decision."
+      - "Only an authenticated operator can explicitly resume the same handed-off request."
 
   required_state_read_extension:
     - "handoff_context.handoff_required"
@@ -61,12 +61,10 @@ runtime_contract:
     allowed_writer: "orchestrator"
     required_source: "conversation_control_mvp or handoff_pipeline"
     fields:
-      - "conversation_control_context.mode_profile"
       - "conversation_control_context.active_operator_id"
       - "conversation_control_context.pending_message_review"
       - "conversation_control_context.pending_action_approval"
       - "conversation_control_context.resume_validation_status"
-      - "conversation_control_context.last_mode_change"
       - "handoff_context.handoff_status"
       - "handoff_context.automation_stop_reason"
       - "handoff_context.last_safe_automation_step"
@@ -77,25 +75,25 @@ runtime_contract:
       - "handoff_required=true"
       - "human_takeover_active=true"
       - "handoff_type in [controlled_handoff, immediate_handoff, human_takeover]"
-    required_mode_projection:
-      interaction_mode: "operator_only"
+    required_request_projection:
+      scope: "current_request"
       response_control: "human_only"
       action_control: "human_only"
-      control_owner: "operator_queue"
-      mode_version_rule: "Increment current conversation_control_context.mode_profile.mode_version exactly once in the same atomic State update."
+      request_owner: "operator_queue"
+      mode_version_rule: "Preserve the complete mode profile, mode version and any inherited setting."
       change_reason_source: "handoff_context.handoff_reason_code"
     atomic_sequence:
       - "Validate handoff_reason_code, handoff_type and handoff_severity."
       - "Block pending bot outbound and write flows before any next side effect."
-      - "Invalidate pending_message_review and pending_action_approval if their source_mode_version becomes stale."
-      - "Apply operator_only mode projection with compare-and-set on current mode_version."
+      - "Invalidate pending bot outputs and approvals for the handed-off request."
+      - "Assign this request to the operator queue without writing conversation mode fields."
       - "Set task_context.automation_allowed=false."
       - "Persist handoff_context.automation_stop_reason and last_safe_automation_step."
       - "Create or update handoff packet."
       - "Send to operator queue or mark handoff failed."
-      - "Send client handoff notification only if allowed by base handoff client_message_payload restrictions."
+      - "Display the reason to the operator without generating a client-facing handoff message."
     forbidden:
-      - "Do not call Router after handoff projection except when an authenticated operator asks for assistant draft/read."
+      - "Do not call Router again for the same handed-off request except for an authenticated operator draft or read."
       - "Do not call YClients write tools after handoff projection unless the write is operator-originated and separately satisfies confirmation, idempotency, lock and verification rules."
       - "Do not reuse pending bot draft or pending action approval after mode_version changes."
       - "Do not silently resume automation if queue send or notification fails."
@@ -122,7 +120,7 @@ runtime_contract:
     required_inputs:
       - "authenticated operator_command"
       - "command_type=resolve_handoff or set_mode"
-      - "target_mode in [fully_automated, automated_with_approval, semi_automated, operator_only]"
+      - "target_mode only for a separate authenticated set_mode command"
       - "expected_mode_version equals current mode_version"
     required_checks_before_automation_increase:
       - "handoff_status is resolved_by_operator or returned_to_bot candidate is explicitly requested by operator."
@@ -144,9 +142,9 @@ runtime_contract:
 
   event_requirements_extension:
     required_events:
-      - "mode_change_requested when handoff or operator command requests a control transition"
-      - "mode_changed when handoff projection to operator_only succeeds"
-      - "mode_change_blocked when projection or return validation fails"
+      - "mode_change_requested only for an explicit human mode command"
+      - "mode_changed only for a successful mode command"
+      - "mode_change_blocked when a requested mode change fails validation"
       - "pending_output_invalidated when stale draft or action approval is cleared"
       - "handoff_created when handoff_required is accepted"
       - "handoff_packet_created when packet is built"
@@ -155,7 +153,7 @@ runtime_contract:
       - "automation_resume_validated or automation_resume_blocked when returning to a higher automation rank"
       - "state_updated or state_update_blocked for every handoff/control state mutation"
       - "error_recorded when projection, queue, notification or resume validation fails"
-    ordering_rule: "mode_changed to operator_only must be logged before any post-handoff outbound send, tool call or operator queue side effect that depends on stopped automation."
+    ordering_rule: "Log handoff_created and block automation for this request before queue delivery. Handoff emits no mode change events."
 
   handoff_packet_extension:
     add_required_when_available:
@@ -169,9 +167,9 @@ runtime_contract:
     rule: "Packet should help operator understand why bot stopped and what must be checked before resuming automation."
 
   blocking_rules:
-    - "Block any automatic Router, module, outbound or write-tool step after handoff_required=true until operator resolves or changes mode through validated command."
-    - "Block handoff completion if operator_only projection fails."
-    - "Block client notification if response_control is not human_only after handoff projection."
+    - "Block further automation on this request until an operator explicitly resumes it."
+    - "Block handoff completion if request automation cannot be stopped."
+    - "Block automatic client notifications for the handed-off request."
     - "Block operator return to higher automation rank without passed resume validation."
     - "Block bot write tools while handoff_status is sent_to_operator, human_takeover_active or failed."
     - "Block reuse of client confirmation or operator approval after selected slot, appointment, service, branch, master, time, price, welcome condition or action type changes."
@@ -195,16 +193,15 @@ prompt_behavior:
     - "Do not promise that bot will resume automatically."
 
 test_cases:
-  - id: "handoff_control_projects_operator_only"
+  - id: "handoff_control_preserves_mode"
     condition: "handoff_required=true while current mode is fully_automated"
     expected_events:
-      - "mode_changed"
       - "handoff_created"
       - "state_updated"
-    expected: "interaction_mode becomes operator_only before any next automated step"
-  - id: "handoff_control_blocks_router_after_handoff"
-    condition: "handoff_status=sent_to_operator and new client message arrives"
-    expected_error_code: "HANDOFF_CONTROL_PROJECTION_REQUIRED"
+    expected: "interaction_mode and mode_version are unchanged. Automation stops for this request."
+  - id: "handoff_control_new_inbound_uses_chat_mode"
+    condition: "a new message arrives after a previous message was handed off in semi_automated mode"
+    expected: "prepare a fresh draft under the existing mode without resuming the old request"
   - id: "handoff_control_invalidates_pending_outputs"
     condition: "semi_automated draft and action approval exist when handoff is triggered"
     expected_events:
@@ -223,7 +220,7 @@ test_cases:
 human_notes:
   - "This extension is intentionally separate to avoid fragile patches against handoff.yaml while the developer branch may differ from GitHub main."
   - "Later, after specs stabilize, these rules can be inlined into handoff.yaml or the extension can remain as a focused runtime contract."
-  - "Do not implement handoff as only a queue push; it must first stop automation through conversation-control projection."
+  - "Stop automation for the current request before queue delivery. Preserve the chat mode."
 
 changelog:
   - version: "1.0.0"

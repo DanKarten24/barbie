@@ -316,6 +316,7 @@ nav .settings { margin-top: auto; }
 @media (prefers-reduced-motion: reduce) { .preview-loading > span { animation: none; } }
 
 .preview-page { margin: 0; background: #fff; }
+.preview-panel .handoff-reason { margin: 4px 0 0; color: #485775; font-size: 13px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; }
 .preview-panel.integration-form { margin: 0; border: 0; border-radius: 0; background: #fff; }
 
 .preview-resize { position: absolute; z-index: 1; inset: 0 0 auto; height: 8px; cursor: ns-resize; touch-action: none; }

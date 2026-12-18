@@ -282,7 +282,7 @@ runtime_contract:
     validation_rules:
       - Check mode_profile and mode_version before each continuation pass.
       - A mode downgrade after queue creation blocks automatic continuation.
-      - Human takeover or handoff projects to operator_only before any next automated lifecycle step.
+      - Human takeover or handoff stops the current request without changing the saved conversation mode.
 
   ttl_policy:
     config_key: secondary_intent_ttl_seconds

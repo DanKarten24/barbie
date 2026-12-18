@@ -250,6 +250,15 @@ func (t botTurn) HandoffRule() string {
 	return ""
 }
 
+// Keep generic routing diagnostics in Debug. The panel already shows the handoff status.
+func (t botTurn) PanelHandoffReason() string {
+	h := t.State.Handoff
+	if h == nil || h.Reason == "handoff" || h.Reason == "operator_required" && h.Summary != botPrompt("payment_report_summary") {
+		return ""
+	}
+	return t.HandoffReason()
+}
+
 func (t botTurn) HandoffReason() string {
 	h := t.State.Handoff
 	if h == nil {

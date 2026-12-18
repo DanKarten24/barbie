@@ -383,7 +383,7 @@ runtime_contract:
       - "Validate mode_version against current State before processing operator command, outbound send or write action."
       - "Validate response_control before rendering a sendable message."
       - "Validate action_control before acquiring write lock or calling a YClients write tool."
-      - "Validate that handoff_required or human_takeover_active projects to operator_only before the next automated step."
+      - "Validate that the handed-off request is blocked without changing the saved chat mode."
     operator_command_handling:
       rule: "operator_command is processed before Router and before any bot automation."
       required_validation:
@@ -593,9 +593,9 @@ runtime_contract:
       - "queue_unavailable"
       - "notification_failed"
       - "human_takeover_state_conflict"
-    hard_stop_rule: "After handoff_required=true or human_takeover_active=true, Orchestrator must not continue intent automation."
+    hard_stop_rule: "Stop automation for the current handed-off request."
     failed_handoff_rule: "If handoff pipeline fails, log error, keep automation stopped and avoid silent bot continuation."
-    conversation_control_rule: "Handoff must atomically set interaction_mode=operator_only, response_control=human_only, action_control=human_only, control_owner=operator_queue and increment mode_version before any next automated send or tool call."
+    conversation_control_rule: "Only an explicit human mode command changes chat mode. Preserve the mode and its version on handoff. Process each new incoming message under the saved mode."
 
   shared_capability_registry:
     required: true

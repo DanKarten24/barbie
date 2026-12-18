@@ -149,7 +149,7 @@ runtime_contract:
         - "system_handoff_notification"
       required:
         - "human_operator messages require authenticated operator_id and active_operator_id match."
-        - "system_handoff_notification requires handoff projection to operator_only and handoff notification authorization."
+        - "system_handoff_notification requires a blocked request and separate handoff notification authorization."
         - "current conversation_control_token bound to the final message and actor_type."
       forbidden:
         - "Bot-authored final_client_message must not be sent."
@@ -234,7 +234,7 @@ test_cases:
     condition: "interaction_mode=operator_only and actor_type=bot"
     expected_error_code: "SEND_CONTROL_HUMAN_ONLY_BLOCK"
   - id: "send_control_allows_handoff_notification"
-    condition: "handoff projection to operator_only succeeded and handoff notification is authorized"
+    condition: "automation stopped for the handed-off request and a separate handoff notification is authorized"
     expected: "outbound_message_sent with actor_type=system_handoff_notification"
   - id: "send_control_blocks_idempotency_scope_mismatch"
     condition: "same idempotency_key is reused with a different message_fingerprint"

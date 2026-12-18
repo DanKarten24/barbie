@@ -33,7 +33,7 @@ runtime_contract:
       - "If the client does not react, bot takes no action in any mode."
       - "On later client inbound, actual conversation context may be used by Router to resolve explicit reply, short answer, correction, selection or another relation."
       - "An outbound message is conversational context, not authoritative evidence of current CRM, loyalty, promo, price or slot state."
-      - "A non-bot outbound is never implicit take_over; mode changes only through the existing authenticated mode/handoff contracts."
+      - "Only an explicit authenticated operator mode command changes the saved chat mode."
     mode_behavior:
       fully_automated:
         - "Client reaction may be routed and answered automatically."
@@ -297,15 +297,15 @@ runtime_contract:
 
   handoff_mapping:
     on_handoff_required:
-      target_mode: "operator_only"
-      control_owner: "operator_queue"
-      rule: "Handoff atomically forces operator_only before any further automatic send or tool call."
+      scope: "current_request"
+      request_owner: "operator_queue"
+      rule: "Stop automation for this request. Preserve the chat mode, inheritance and mode_version. Evaluate each new inbound under the saved mode."
     manual_operator_only:
       rule: "Manual switch to operator_only does not create handoff without a handoff reason."
     return_from_handoff:
       required:
         - "operator resolve_handoff command"
-        - "explicit target_mode in [fully_automated, automated_with_approval, semi_automated, operator_only]"
+        - "explicit target_mode only for a separate authenticated mode change"
         - "successful gated transition checks when target mode increases automation"
       forbidden:
         - "Do not clear handoff or resume bot automation implicitly."
@@ -414,9 +414,9 @@ test_cases:
   - id: "control_non_bot_outbound_no_client_reaction"
     condition: "non-bot outbound is observed and client sends nothing"
     expected: "no bot action in any mode"
-  - id: "control_handoff_forces_operator_only"
+  - id: "control_handoff_preserves_mode"
     condition: "handoff_required=true while fully_automated"
-    expected: "mode becomes operator_only and stale bot work is blocked"
+    expected: "mode and version stay unchanged and stale bot work is blocked"
   - id: "control_stale_mode_version_blocks_send"
     condition: "operator takes over while bot response is in flight"
     expected_error_code: "CONTROL_MODE_VERSION_STALE"

@@ -144,14 +144,31 @@ func testLiveDrafts(t *testing.T, db *sql.DB, org int64, key dialogKey, add func
 	}
 	status("handoff")
 	var mode dialogMode
-	if err := dbMode(ctx, db, org, key, &mode); err != nil || mode.Hints() {
-		t.Fatal("handoff did not stop automation", err)
+	if err := dbMode(ctx, db, org, key, &mode); err != nil || mode.State() != "inherit-hints" {
+		t.Fatal("handoff changed inherited mode", mode.State(), err)
 	}
 	add(12, false)
+	status("queued")
+	exec("UPDATE dialog_profiles SET hints_override=true WHERE tenant_id=$1")
+	add(13, false)
+	j = claim()
+	if err := save(j, 3, "handoff"); err != nil {
+		t.Fatal(err)
+	}
+	status("handoff")
+	if err := dbMode(ctx, db, org, key, &mode); err != nil || mode.State() != "hints" {
+		t.Fatal("handoff changed explicit mode", mode.State(), err)
+	}
+	add(14, true)
+	checkPanel("Ждём ответа клиента", false)
+	add(15, false)
+	status("queued")
+	exec("UPDATE dialog_profiles SET hints_override=false WHERE tenant_id=$1")
+	add(16, false)
 	status("")
 	checkPanel("В этом чате отвечает оператор", false)
 	exec("UPDATE dialog_profiles SET hints_override=true WHERE tenant_id=$1")
-	add(13, false)
+	add(17, false)
 	j = claim()
 	j.run(ctx, db, credentialStore{db:db})
 	status("failed")

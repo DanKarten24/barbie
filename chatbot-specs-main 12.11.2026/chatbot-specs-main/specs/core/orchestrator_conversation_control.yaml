@@ -219,7 +219,7 @@ runtime_contract:
 
   handoff_integration:
     rules:
-      - "When handoff_required=true, Orchestrator applies operator_only projection before any further automatic send or tool call."
+      - "When handoff_required=true, stop automation on the current request and preserve the conversation mode."
       - "Manual operator_only switch does not create handoff without a handoff reason."
       - "Returning from handoff requires explicit operator command and target_mode."
       - "Increasing automation after operator_only or handoff requires resume validation and fresh YClients-backed data for active booking context."
