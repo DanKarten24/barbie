@@ -39,6 +39,18 @@ func testDialogControls(t *testing.T, db *sql.DB, id int64, key dialogKey) {
 	if err := db.QueryRow("INSERT INTO tenants(slug,name) VALUES ('other','Other') RETURNING id").Scan(&other); err != nil {
 		t.Fatal(err)
 	}
+	// The authenticated root has no selected dialog, even when the inbox is populated.
+	for _, org := range []int64{id, other} {
+		for _, role := range []string{"admin", "operator"} {
+			page := httptest.NewRecorder()
+			showDialogs(db, credentialStore{})(page, httptest.NewRequest("GET", "/", nil), tenant{ID: org}, account{Role: role})
+			html := page.Body.String()
+			if page.Code != http.StatusOK || !strings.Contains(html, "Выберите диалог") ||
+				strings.Contains(html, "chat-example") || strings.Contains(html, "alice") != (org == id) {
+				t.Fatalf("unexpected inbox for %s, status %d", role, page.Code)
+			}
+		}
+	}
 	if _, err := db.Exec("UPDATE dialog_profiles SET phone='79000000000' WHERE tenant_id=$1", id); err != nil {
 		t.Fatal(err)
 	}

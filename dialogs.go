@@ -107,8 +107,8 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 					return
 				}
 			}
+			page.ShowDialogPreview = page.SelectedDialog.Mode.Hints() && canPreviewDialog(page.Messages)
 		}
-		page.ShowDialogPreview = page.SelectedDialog.Mode.Hints() && canPreviewDialog(page.Messages)
 		renderPanel(w, "panel.html", http.StatusOK, page)
 	}
 }
