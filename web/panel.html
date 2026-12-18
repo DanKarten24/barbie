@@ -211,19 +211,19 @@
           <form class="chat-mode" method="post" action="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}/mode">
             <select id="chat-mode" aria-label="Режим чата" data-state="{{.Mode.State}}" name="mode" {{if not .Mode.Enabled}}disabled{{end}}>
             {{if .Mode.Enabled}}
+              <option value="inherit" {{if not .Mode.Override.Valid}}selected{{end}}>Общий · {{if .Mode.DefaultHints}}Полуавто{{else}}Оператор{{end}}</option>
               <option disabled>Авто</option>
               <option disabled>Авто+</option>
               <option value="hints" {{if and .Mode.Override.Valid .Mode.Override.Bool}}selected{{end}}>Полуавто</option>
               <option value="manual" {{if and .Mode.Override.Valid (not .Mode.Override.Bool)}}selected{{end}}>Оператор</option>
-              <option value="inherit" {{if not .Mode.Override.Valid}}selected{{end}}>Общий · {{if .Mode.DefaultHints}}Полуавто{{else}}Оператор{{end}}</option>
             {{else}}<option>Бот выключен</option>{{end}}
             </select>
           </form>
-          <button type="button" id="visit-open" title="История визитов" aria-label="История визитов" aria-haspopup="dialog" aria-controls="visit-modal">
+          <button type="button" id="visit-open" title="Записи и визиты" aria-label="Записи и визиты" aria-haspopup="dialog" aria-controls="visit-modal">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 6 0 0 1 14 0v2M17 7h5m-4 4h4m-2 4h2"/></svg>
           </button>
           <dialog id="visit-modal" aria-labelledby="visit-title">
-            <form method="dialog"><div><small>История визитов · YCLIENTS</small><h3 id="visit-title">{{.Name}}</h3></div><button aria-label="Закрыть" autofocus>×</button></form>
+            <form method="dialog"><div><small>Записи и визиты · YCLIENTS</small><h3 id="visit-title">{{.Name}}</h3></div><button aria-label="Закрыть" autofocus>×</button></form>
             <div class="visit-body" aria-live="polite"></div>
           </dialog>
         </header>
@@ -301,10 +301,9 @@
           <dt id="phone-source">Телефон</dt><dd id="card-phone">{{if .Phone}}{{template "chat-phone" .Phone}}{{else}}Не указан{{end}}</dd>
           <dt>Канал</dt><dd>{{if .Source.File}}<img class="channel-icon" src="/assets/icons/{{.Source.File}}.svg" alt="">{{end}}{{if .Source.Label}}{{.Source.Label}}{{else}}Umnico{{end}}</dd>
         </dl>
-        <div id="client-identity" aria-live="polite"><div class="identity"><small>YCLIENTS</small>Проверяем…</div></div>
-        <h3>История визитов</h3>
+        <div id="client-identity" aria-live="polite"><div class="identity">YCLIENTS …</div></div>
+        <template id="identity-failure"><div class="identity failed" title="Ошибка загрузки YCLIENTS">YCLIENTS <svg role="img" aria-label="Ошибка загрузки" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg></div></template>
         <div id="client-visits"><div class="visit-body" aria-live="polite"></div></div>
-        <button type="button" id="visit-more" aria-controls="client-visits" aria-expanded="false" hidden>Раскрыть больше</button>
       </section>
       {{else}}
       <div class="chat-empty">Выберите чат, чтобы открыть переписку</div>
@@ -319,20 +318,41 @@
 <dl>{{range .}}<div><dt>{{.Name}}{{if .PeriodDays}}<small>В среднем раз в {{.PeriodDays}} дн.</small>{{end}}</dt><dd>{{.Visits}}</dd></div>{{end}}</dl>
 {{end}}
 {{define "visit-card"}}
-{{if .Label}}<div class="identity {{.Status}}" data-source="{{.Source}}">
-  <small>YCLIENTS</small><strong>{{.Label}}</strong>
-  {{if .Client.ID}}<span>{{.Client.Name}} · № {{.Client.ID}}</span>{{end}}
+{{if .Label}}<div class="identity {{.Status}}" data-source="{{.Source}}" title="{{.Label}}{{if .Client.ID}} · {{.Client.Name}} · № {{.Client.ID}}{{end}}{{if .Message}} · {{.Message}}{{end}}">
+  YCLIENTS
+  <svg role="img" aria-label="{{.Label}}" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+    {{if or (eq .Status "found") (eq .Status "saved")}}<path d="M3 10l5 5 9-10"/>{{else}}<path d="M5 5l10 10M15 5L5 15"/>{{end}}
+  </svg>
   {{if .Phone}}<template>{{template "chat-phone" .Phone}}</template>{{end}}
 </div>{{end}}
-{{if .Message}}{{.Message}}{{else if .Visits}}
+{{if not .Message}}
+<h3>Текущие записи</h3>
+{{if .UpcomingFailed}}<div class="upcoming-error">Не удалось загрузить записи. <button type="button" class="visit-retry">Повторить</button></div>
+{{else}}
+{{range .Upcoming}}
+<article class="upcoming-item">
+  <time datetime="{{.Start.Format "2006-01-02T15:04:05Z07:00"}}">{{.Start.Format "02.01.2006 · 15:04"}}</time>
+  <strong>{{if .Services}}{{.Services}}{{else}}Услуга не указана{{end}}</strong>
+  <div>Мастер · {{if .Master}}{{.Master}}{{else}}Не указан{{end}}</div>
+  <div>Филиал · {{if .Branch}}{{.Branch}}{{else}}Не указан{{end}}</div>
+</article>
+{{else}}<p class="upcoming-empty">Активных записей нет</p>{{end}}
+{{end}}
+<h3>История визитов</h3>
+{{if .Visits}}
 <div class="visit-total"><div>Завершённых визитов<strong>{{.Visits}}</strong></div><div>Последний визит<strong>{{.LastAt.Format "02.01.2006"}}</strong></div></div>
+{{if or .Branches .Services .Combinations .Masters .Levels .Days .Hours}}
+<details class="visit-details"><summary><span>Раскрыть больше</span><span>Свернуть</span></summary>
 {{with .Branches}}<h4>Филиалы</h4>{{template "visit-stats" .}}{{end}}
 {{with .Services}}<h4>Услуги</h4>{{template "visit-stats" .}}{{end}}
 {{with .Combinations}}<h4>Услуги вместе</h4>{{template "visit-stats" .}}{{end}}
 {{with .Masters}}<h4>Мастера</h4>{{template "visit-stats" .}}{{end}}
 {{with .Levels}}<h4>Категории мастеров</h4>{{template "visit-stats" .}}{{end}}
-<details><summary>Дни и время посещений</summary>{{template "visit-stats" .Days}}{{template "visit-stats" .Hours}}</details>
+{{if or .Days .Hours}}<details><summary>Дни и время посещений</summary>{{template "visit-stats" .Days}}{{template "visit-stats" .Hours}}</details>{{end}}
+</details>
+{{end}}
 {{else}}За доступный период завершённых визитов нет.{{end}}
+{{end}}
 {{end}}
 {{define "avatar"}}
 <span class="dialog-avatar" aria-hidden="true">

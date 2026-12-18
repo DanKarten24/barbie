@@ -117,6 +117,56 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 // Only populated while reading visits for this request. A cached profile
 // must never be presented as a fresh phone search.
 type visitLookupKey struct{}
+
+// Scope exact matches to a single card request, including negative results.
+type cardClientsKey struct{}
+type cardClientKey struct {
+	branch, company int64
+	phone           string
+}
+
+type cardAppointment struct {
+	Start                    time.Time
+	Services, Master, Branch string
+}
+
+func currentAppointments(ctx context.Context, reader upcomingReader, branches []BookingBranch, phone string, now time.Time) ([]cardAppointment, error) {
+	var result []cardAppointment
+	for _, branch := range branches {
+		zone, err := bookingLocation(branch, now.Location())
+		if err != nil {
+			return nil, err
+		}
+		rows, err := reader.GetAllUpcomingAppointments(ctx, BookingClientQuery{
+			BranchID: branch.ID, Phone: phone, DateFrom: now.In(zone).Format(time.DateOnly),
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if row.BranchID != branch.ID || row.Attendance < 0 || !row.StartAt.After(now) {
+				continue
+			}
+			var titles []string
+			for _, service := range row.Services {
+				if title := strings.TrimSpace(service.Name); title != "" {
+					titles = append(titles, title)
+				}
+			}
+			name := strings.TrimSpace(branch.Name)
+			if name == "" {
+				name = branch.Address
+			}
+			result = append(result, cardAppointment{
+				Start: row.StartAt.In(zone), Services: strings.Join(titles, ", "),
+				Master: strings.TrimSpace(row.MasterName), Branch: name,
+			})
+		}
+	}
+	slices.SortStableFunc(result, func(a, b cardAppointment) int { return a.Start.Compare(b.Start) })
+	return result, nil
+}
+
 type visitLookup struct {
 	checked int
 	matches map[int64]BookingClient
@@ -125,6 +175,8 @@ type visitLookup struct {
 type visitCard struct {
 	Status, Label, Message, Phone, Source string
 	Client                               BookingClient
+	Upcoming                             []cardAppointment
+	UpcomingFailed                       bool
 	clientProfile
 }
 
@@ -177,6 +229,7 @@ func serveVisitCard(w http.ResponseWriter, r *http.Request, db *sql.DB, s creden
 	now := time.Now().In(organizationLocation(ctx))
 	lookup := &visitLookup{matches: make(map[int64]BookingClient)}
 	ctx = context.WithValue(ctx, visitLookupKey{}, lookup)
+	ctx = context.WithValue(ctx, cardClientsKey{}, make(map[cardClientKey][]BookingClient))
 	visits, mode, err := s.clientVisits(ctx, tenantID, booking, branches, phone, now)
 	if err != nil {
 		fail(err)
@@ -184,9 +237,33 @@ func serveVisitCard(w http.ResponseWriter, r *http.Request, db *sql.DB, s creden
 	}
 	card.identify(mode, len(branches), lookup)
 	if card.Message == "" {
+		reader, ok := booking.(upcomingReader)
+		if !ok {
+			fail(bookingError(BookingNotConfigured))
+			return
+		}
+		card.Upcoming, err = currentAppointments(ctx, reader, branches, phone, now)
+		if err != nil {
+			var problem *BookingError
+			if errors.As(err, &problem) && problem.Code == BookingAmbiguous {
+				fail(err)
+				return
+			}
+			card.upcomingFailure(db, tenantID, trace, err)
+		}
 		card.clientProfile = makeVisitCard(buildClientProfile(visits, now), branches).clientProfile
 	}
 	renderChecked(w, "visit-card", card)
+}
+
+func (card *visitCard) upcomingFailure(db *sql.DB, tenantID int64, trace string, err error) {
+	card.UpcomingFailed = true
+	reason := safeCause(err)
+	var problem *BookingError
+	if errors.As(err, &problem) {
+		reason = string(problem.Code)
+	}
+	writeTraceAlert(db, tenantID, "YCLIENTS", "Чтение текущих записей · "+reason, caller(0), trace)
 }
 
 func (card *visitCard) identify(mode string, branches int, lookup *visitLookup) {

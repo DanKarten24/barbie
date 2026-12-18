@@ -472,19 +472,9 @@ async function refreshDialogs(button) {
 }
 if (dialogList) setInterval(refreshDialogs, 10000);
 
-function updateVisitLimit(view, body, button) {
-  const expanded = view.classList.contains("expanded");
-  const truncated = body.scrollHeight > view.clientHeight;
-  view.classList.toggle("truncated", truncated);
-  button.hidden = !expanded && !truncated;
-  button.textContent = expanded ? "Свернуть" : "Раскрыть больше";
-  button.setAttribute("aria-expanded", String(expanded));
-}
-
 const visits = document.querySelector("#client-visits");
 if (visits) {
   const body = visits.querySelector(".visit-body");
-  const more = document.querySelector("#visit-more");
   const modal = document.querySelector("#visit-modal");
   const popup = modal.querySelector(".visit-body");
   let pending = false;
@@ -496,8 +486,9 @@ if (visits) {
     const identity = document.querySelector("#client-identity");
     const status = identity.querySelector(".identity");
     status.className = "identity";
-    status.textContent = "YCLIENTS · Проверяем…";
-    for (const box of [body, popup]) box.textContent = "Загружаем историю визитов…";
+    status.removeAttribute("title");
+    status.textContent = "YCLIENTS …";
+    for (const box of [body, popup]) box.textContent = "Загружаем записи и визиты…";
     try {
       const response = await fetch(location.pathname + "?profile=1", {redirect:"error", cache:"no-store"});
       if (!response.ok) throw new Error();
@@ -518,15 +509,13 @@ if (visits) {
       identity.replaceChildren(body.querySelector(".identity"));
       loaded = true;
     } catch {
-      status.className = "identity failed";
-      status.textContent = "YCLIENTS · Ошибка загрузки";
+      identity.replaceChildren(document.querySelector("#identity-failure").content.cloneNode(true));
       for (const box of [body, popup]) {
-        box.textContent = "Не удалось загрузить историю визитов. ";
+        box.textContent = "Не удалось загрузить записи и визиты. ";
         const retry = document.createElement("button");
         retry.type = "button";
         retry.className = "visit-retry";
         retry.textContent = "Повторить";
-        retry.addEventListener("click", loadVisits);
         box.append(retry);
       }
     } finally {
@@ -534,17 +523,17 @@ if (visits) {
     }
   }
 
+  for (const box of [body, popup]) {
+    box.addEventListener("click", event => {
+      if (!event.target.closest(".visit-retry")) return;
+      loaded = false;
+      void loadVisits();
+    });
+  }
   new ResizeObserver(() => {
-    if (!visits.clientWidth) return;
-    if (!body.hasChildNodes()) void loadVisits();
-    updateVisitLimit(visits, body, more);
-  }).observe(body);
+    if (visits.clientWidth && !body.hasChildNodes()) void loadVisits();
+  }).observe(visits);
 
-  more.addEventListener("click", () => {
-    const expanded = visits.classList.toggle("expanded");
-    updateVisitLimit(visits, body, more);
-    if (!expanded) visits.scrollIntoView({block:"nearest"});
-  });
   document.querySelector("#visit-open").addEventListener("click", () => {
     modal.showModal();
     void loadVisits();

@@ -135,23 +135,6 @@ test("quality highlights only all-pass results and routes calls outside the verd
   }
 });
 
-test("visit history expands only when clipped and can collapse again", () => {
-  const run = panel();
-  run(`
-    let expanded = false;
-    const view = {clientHeight: 300, classList: {contains: () => expanded, toggle() {}}};
-    const button = {setAttribute(name, value) { this[name] = value; }};
-    const measure = height => updateVisitLimit(view, {scrollHeight: height}, button);
-    measure(300);
-  `);
-  assert.equal(run("button.hidden"), true);
-  assert.equal(run("measure(301); button.textContent"), "Раскрыть больше");
-  assert.equal(run("button.hidden"), false);
-  assert.equal(run("expanded = true; view.clientHeight = 600; measure(600); button.textContent"), "Свернуть");
-  assert.equal(run("button['aria-expanded']"), "true");
-  assert.equal(run("expanded = false; view.clientHeight = 300; measure(600); button.hidden"), false);
-});
-
 test("phone copy preserves the number and fades its success notice", async () => {
   let copied, hide, visible;
   const notice = {classList: {add() { visible = true; }, remove() { visible = false; }}};

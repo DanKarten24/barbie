@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"time"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -62,5 +64,62 @@ func TestVisitCardIdentity(t *testing.T) {
 			strings.Contains(html, "&lt;test&gt;") != (tc.label == "Клиент найден") {
 			t.Fatalf("unexpected identity for %s: %s", tc.label, html)
 		}
+	}
+}
+
+type cardReaderFunc func(BookingClientQuery) ([]BookingAppointment, error)
+
+func (f cardReaderFunc) GetAllUpcomingAppointments(_ context.Context, q BookingClientQuery) ([]BookingAppointment, error) {
+	return f(q)
+}
+
+func TestVisitCardCurrentAppointments(t *testing.T) {
+	now := time.Date(2026, 12, 31, 22, 0, 0, 0, time.UTC)
+	branches := []BookingBranch{{ID: 1, Name: "Центр", TimeZone: "Europe/Moscow"}, {ID: 2, Name: "Север", TimeZone: "UTC"}}
+	read := cardReaderFunc(func(q BookingClientQuery) ([]BookingAppointment, error) {
+		if q.DateTo != "" || q.DateFrom != map[int64]string{1: "2027-01-01", 2: "2026-12-31"}[q.BranchID] {
+			t.Fatal("invalid appointment date range")
+		}
+		if q.BranchID == 2 {
+			return []BookingAppointment{{BranchID: 2, StartAt: now.Add(time.Hour), Services: []BookingService{{Name: "Стрижка"}}}}, nil
+		}
+		return []BookingAppointment{
+			{BranchID: 1, StartAt: now.Add(3*time.Hour), MasterName: "Анна", Services: []BookingService{{Name: "Маникюр"}, {Name: "Дизайн"}}},
+			{BranchID: 1, StartAt: now.Add(-time.Hour)},
+			{BranchID: 1, StartAt: now.Add(time.Hour), Attendance: -1},
+			{BranchID: 99, StartAt: now.Add(time.Hour)},
+		}, nil
+	})
+	rows, err := currentAppointments(t.Context(), read, branches, "70000000000", now)
+	if err != nil || len(rows) != 2 || rows[0].Branch != "Север" || rows[1].Services != "Маникюр, Дизайн" {
+		t.Fatal("unexpected active records", err)
+	}
+	card := visitCard{Upcoming: rows, clientProfile: clientProfile{Visits: 11, LastAt: now, Services: []profileStat{{Name: "Статистика"}}}}
+	w := httptest.NewRecorder()
+	if err := panelTemplates.ExecuteTemplate(w, "visit-card", card); err != nil {
+		t.Fatal(err)
+	}
+	html := w.Body.String()
+	for _, part := range []string{"Текущие записи", "31.12.2026 · 23:00", "01.01.2027 · 04:00", "Маникюр, Дизайн", "Анна", "Центр", "История визитов", "Завершённых визитов", "Последний визит", `<details class="visit-details">`, "Раскрыть больше", "Статистика"} {
+		_, rest, found := strings.Cut(html, part)
+		if !found {
+			t.Fatal("missing or misplaced", part)
+		}
+		html = rest
+	}
+	broken := cardReaderFunc(func(q BookingClientQuery) ([]BookingAppointment, error) {
+		if q.BranchID == 2 {
+			return nil, bookingError(BookingTimeout)
+		}
+		return read(q)
+	})
+	if partial, err := currentAppointments(t.Context(), broken, branches, "70000000000", now); err == nil || partial != nil {
+		t.Fatal("incomplete results shown as complete")
+	}
+	w = httptest.NewRecorder()
+	card.UpcomingFailed = true
+	renderChecked(w, "visit-card", card)
+	if !strings.Contains(w.Body.String(), "Повторить") || strings.Contains(w.Body.String(), "Активных записей нет") || !strings.Contains(w.Body.String(), "Последний визит") {
+		t.Fatal("failed current lookup must preserve visit summary")
 	}
 }

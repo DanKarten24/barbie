@@ -35,7 +35,7 @@ func TestDialogModePanel(t *testing.T) {
 			t.Fatalf("unexpected list badge for %s", test.want)
 		}
 		if test.mode.Enabled {
-			for _, label := range []string{">Авто</option>", ">Авто+</option>", ">Полуавто</option>", ">Оператор</option>", ">Общий ·"} {
+			for _, label := range []string{">Общий ·", ">Авто</option>", ">Авто+</option>", ">Полуавто</option>", ">Оператор</option>"} {
 				_, rest, found := strings.Cut(html, label)
 				if !found {
 					t.Fatalf("missing or misplaced mode %s", label)
@@ -55,6 +55,13 @@ func testDialogControls(t *testing.T, db *sql.DB, id int64, key dialogKey) {
 	var other int64
 	if err := db.QueryRow("INSERT INTO tenants(slug,name) VALUES ('other','Other') RETURNING id").Scan(&other); err != nil {
 		t.Fatal(err)
+	}
+	var failed visitCard
+	failed.upcomingFailure(db, id, "test-upcoming", bookingError(BookingTimeout))
+	var logged bool
+	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM app_alerts WHERE tenant_id=$1
+		AND trace='test-upcoming' AND detail LIKE '%timeout%' AND NOT important)`, id).Scan(&logged); err != nil || !logged || !failed.UpcomingFailed {
+		t.Fatal("missing tenant-scoped appointment error", err)
 	}
 	// The authenticated root has no selected dialog, even when the inbox is populated.
 	for _, org := range []int64{id, other} {

@@ -575,9 +575,17 @@ func (b yclientsBooking) appointments(ctx context.Context, q BookingClientQuery,
 	if err != nil {
 		return nil, err
 	}
-	clients, err := b.FindClientByPhone(ctx, branch.ID, q.Phone)
-	if err != nil {
-		return nil, err
+	cache, _ := ctx.Value(cardClientsKey{}).(map[cardClientKey][]BookingClient)
+	key := cardClientKey{branch.ID, branch.CompanyID, q.Phone}
+	clients, cached := cache[key]
+	if !cached {
+		clients, err = b.FindClientByPhone(ctx, branch.ID, q.Phone)
+		if err != nil {
+			return nil, err
+		}
+		if cache != nil {
+			cache[key] = clients
+		}
 	}
 	if journal, _ := ctx.Value(botTraceContextKey{}).(*botTrace); journal != nil && journal.debug {
 		journal.turn.Events = append(journal.turn.Events, botEvent{Component: "client-identification", Result: "ok", Reason: "Поиск клиента в YCLIENTS"})

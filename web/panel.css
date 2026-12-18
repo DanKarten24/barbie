@@ -527,12 +527,9 @@ nav .settings { margin-top: auto; }
 .chat-contact { min-width:0; }
 .chat-contact .channel-icon { margin-right:5px; vertical-align:-3px; }
 #header-phone { white-space:nowrap; }
-.identity { display:grid; gap:2px; padding:10px 12px; margin-bottom:16px; border-radius:8px; background:#f1f3f6; color:#536175; font-size:13px; overflow-wrap:anywhere; }
-.identity small { font-size:11px; letter-spacing:.04em; }
-.identity.found { background:#e8f7ed; color:#176449; }
-.identity.saved { background:#eef3ff; color:#3656ae; }
-.identity.warning { background:#fff5da; color:#835512; }
-.identity.failed { background:#fff1f1; color:#9c2525; }
+.identity { display:flex; align-items:center; gap:5px; margin-bottom:15px; color:#536175; font-size:12px; font-weight:600; letter-spacing:.04em; }
+.identity svg { color:#bf3541; }
+.identity.found svg, .identity.saved svg { color:#168252; }
 .chat-contact small { color:#596679; display:block; font-size:12px; }
 .chat-mode { min-width:0; margin-left:auto; display:flex; align-items:center; gap:8px; }
 .chat-mode select, .dialog-modes select { min-width:0; max-width:100%; font:inherit; font-size:13px; padding:8px; background:white; color:#1d2735; border:1px solid #c5ceda; border-radius:6px; }
@@ -549,18 +546,28 @@ nav .settings { margin-top: auto; }
 .copy-notice { position:fixed; z-index:12; top:12px; right:16px; pointer-events:none; padding:8px 14px; border-radius:8px; background:#1d2735; color:white; font-size:13px; opacity:0; transition:opacity .35s; }
 .copy-notice.visible { opacity:1; transition-duration:.1s; }
 .client-card h3 { font-size:15px; margin:0 0 12px; }
-#client-visits { max-height:300px; overflow:clip; font-size:13px; }
-#client-visits.expanded { max-height:none; }
-#client-visits.truncated:not(.expanded) { mask-image:linear-gradient(black calc(100% - 24px),transparent); }
+#client-visits { font-size:13px; }
+.visit-body h3 { margin:0 0 9px; font-size:15px; }
+.upcoming-item { display:grid; gap:3px; margin-bottom:10px; padding:10px 12px; border:1px solid #dee3eb; border-radius:9px; color:#596679; overflow-wrap:anywhere; }
+.upcoming-item time { color:#3656ae; font-variant-numeric:tabular-nums; font-weight:600; }
+.upcoming-item strong { color:#1d2735; margin-bottom:2px; }
+.upcoming-empty { margin:0; color:#677386; }
+.visit-body .upcoming-item + h3, .visit-body .upcoming-empty + h3, .visit-body .upcoming-error + h3 { margin-top:20px; }
 #client-visits .visit-body { padding:0; display:flow-root; }
 #client-visits .visit-total { display:grid; padding:10px 12px; }
 #client-visits .visit-total strong { font-size:16px; }
 #client-visits .visit-body :is(h4,summary) { font-size:14px; margin-top:12px; }
 #client-visits dd { flex:none; }
 #client-visits dt small { display:block; color:#677386; }
-#visit-more, .visit-retry { font:inherit; font-size:13px; color:#3656ae; background:#eef3ff; border:0; padding:9px 12px; border-radius:8px; margin-top:8px; }
-#visit-more { width:100%; }
-#visit-more:hover, .visit-retry:hover { background:#dae6ff; }
+.visit-retry, .visit-body .visit-details > summary, #client-visits .visit-details > summary {
+  display:flex; justify-content:center; align-items:center; gap:7px; color:#596679; background:transparent;
+  font:inherit; font-size:13px; border:1px solid #e1e6ed; border-radius:7px; margin:8px 0 0; padding:6px 10px;
+}
+.visit-details > summary::-webkit-details-marker { display:none; }
+.visit-details > summary::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 1px 1px 0; transform:translateY(-2px) rotate(45deg); }
+.visit-details[open] > summary::after { transform:translateY(2px) rotate(225deg); }
+.visit-details[open] > summary span:first-child, .visit-details:not([open]) > summary span:last-child { display:none; }
+.visit-retry:hover, .visit-body .visit-details > summary:hover, #client-visits .visit-details > summary:hover { background:#f6f7fa; }
 @container (min-width:960px) {
   .operator-layout.has-selection { grid-template-columns:clamp(285px,27cqw,354px) minmax(0,1fr) clamp(230px,21cqw,290px); }
   .client-card { display:block; }
