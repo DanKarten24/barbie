@@ -1390,7 +1390,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				turn.Questions = append(turn.Questions, questionBranch{Intent: d.Intent, Result: "pending"})
 			}
 			scope := bookingQuestionBranch(directory, previous.Branch.ID, botDecision{})
-			parts, unknown := turn.staffQuestions(ctx, booking, directory, scope, message, addEvent)
+			parts, unknown := turn.staffQuestions(ctx, booking, directory, scope, message, staffServiceContext(botDecision{}, previous), addEvent)
 			if unknown {
 				deferredReason, handoffNote = "staff_unverified", botPrompt("staff_level_check")
 			}
@@ -2029,7 +2029,7 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 		fixed, _ = branchChoiceFromHistory(ctx, branches)
 	}
 	questionBranchScope := bookingQuestionBranch(branches, fixed, d)
-	staffParts, unresolvedStaff := turn.staffQuestions(ctx, booking, branches, questionBranchScope, message, addEvent)
+	staffParts, unresolvedStaff := turn.staffQuestions(ctx, booking, branches, questionBranchScope, message, staffServiceContext(d, previous), addEvent)
 	additional = append(additional, staffParts...)
 	if unresolvedStaff {
 		deferredReason = "staff_unverified"
@@ -2139,7 +2139,9 @@ func botRun(ctx context.Context, booking BookingCatalog, model botModel, previou
 				state.Branch, state.Service, state.Master = questionBranchScope, BookingService{}, BookingMaster{}
 				handoffNote = renderBotPrompt("combined_service_check", "{branch}", bookingBranchAddress(state.Branch), "{services}", state.RequestedService)
 			}
-			if unresolvedStaff { handoffNote = botPrompt("staff_level_check") + " " + handoffNote }
+			if unresolvedStaff {
+				additional = append(additional, replyPart{"staff_unverified", botPrompt("staff_level_check")})
+			}
 			state.Handoff.Summary = handoffNote
 			return turn
 		}

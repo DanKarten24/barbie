@@ -99,4 +99,6 @@ TestManualChatPhone проверяет формат номера. TestUmnicoWebh
 
 TestBookingStaffQuestion проверяет две реплики при пустом Secondary, чтение уровня в выбранном филиале, черновик двух услуг, тёзок и безопасное событие ошибки без Debug. TestLevelQuestionSingleService проверяет ответ с фактическим уровнем и сохранение альтернатив. TestStaffQuestionSpec проверяет замену и отклонение неверных шаблонов.
 
+TestStaffQuestionNamesakesByService различает тёзок по персональным каталогам, проверяет базовый и топ-тарифы, конфликт привязок и отсутствие уровней. TestBookingStaffQuestion проверяет два отдельных сообщения и при неоднозначности. TestYCBookingCacheLiveReads проверяет кеширование чтений по организации и мастеру.
+
 TestReplyPolicy проверяет лимит сообщений, замену шаблона и отклонение опасных причин передачи. TestPartialReplySafety, TestPartialReplyCompoundPrice и TestClientQuestions проверяют немедленную передачу, восстановление пропущенной темы, сохранение цены и номера ответов. TestDebugArchivePostgres с BARBIE_TEST_ARCHIVE_DB=1 запускается на пустой изолированной базе archive_test и проверяет журнал ошибки справочника без Debug и разделение организаций.

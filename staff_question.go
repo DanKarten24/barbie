@@ -25,6 +25,11 @@ func restoreCombinedServices(d *botDecision, previous botState) {
 	}
 	text := d.RequestedService
 	if text == "" && !d.ChangeService && previous.Service.ID == 0 {
+		if !d.NewBooking && len(previous.Participants) == 1 && previous.Participants[0].Match == "all" &&
+			len(previous.Participants[0].Services) > 1 && validateParticipants(previous.Participants) == nil {
+			d.Participants = previous.Participants
+			return
+		}
 		text = previous.RequestedService
 	}
 	parts := botPattern("combined_services").FindStringSubmatch(text)
@@ -69,7 +74,7 @@ func staffRequests(message string) ([]staffQuery, string) {
 }
 
 func (t *botTurn) staffQuestions(ctx context.Context, catalog BookingCatalog, branches []BookingBranch, branch BookingBranch,
-	message string, event func(string, string, string, time.Time) *botEvent) ([]replyPart, bool) {
+	message string, services []string, event func(string, string, string, time.Time) *botEvent) ([]replyPart, bool) {
 	queries, _ := staffRequests(message)
 	if len(queries) == 0 {
 		return nil, false
@@ -87,7 +92,7 @@ func (t *botTurn) staffQuestions(ctx context.Context, catalog BookingCatalog, br
 		if branch.ID != 0 && query.kind != "branch" {
 			scope = []BookingBranch{branch}
 		}
-		text, err := staffFact(ctx, catalog, scope, query)
+		text, err := staffFact(ctx, catalog, scope, query, services)
 		switch {
 		case err != nil:
 			event("staff-directory-read", "error", "staff_level_lookup_failed", start).Detail = safeCause(err)
@@ -107,22 +112,17 @@ func (t *botTurn) staffQuestions(ctx context.Context, catalog BookingCatalog, br
 	return parts, unresolved
 }
 
-func staffFact(ctx context.Context, catalog BookingCatalog, scope []BookingBranch, query staffQuery) (string, error) {
+func staffFact(ctx context.Context, catalog BookingCatalog, scope []BookingBranch, query staffQuery, services []string) (string, error) {
 	matches, err := staffDirectoryMatches(ctx, catalog, scope, query.name)
+	if err == nil && query.kind == "level" && len(matches) > 0 {
+		return staffLevelAnswer(ctx, catalog, matches, query.name, services)
+	}
 	if err != nil || len(matches) != 1 {
 		return "", err
 	}
 	m := matches[0]
 	var fact string
 	switch query.kind {
-	case "level":
-		policy := activeSpecBundle.bookingContext
-		for _, level := range policy.TierOrder {
-			if len(policy.eligible([]BookingMaster{m.master}, level)) == 1 {
-				return renderBotPrompt("staff_level_answer", "{master}", query.name, "{level}", policy.TierNames[level]), nil
-			}
-		}
-		return "", nil
 	case "specialization":
 		fact = strings.TrimSpace(m.master.Specialization)
 	case "branch":
@@ -144,4 +144,114 @@ func staffFact(ctx context.Context, catalog BookingCatalog, scope []BookingBranc
 		return "", nil
 	}
 	return strings.NewReplacer("{master}", query.name, "{fact}", fact).Replace(activeSpecBundle.replies.Answers[query.kind]), nil
+}
+
+func staffServiceContext(d botDecision, previous botState) []string {
+	if len(d.Participants) == 1 && d.Participants[0].Match == "all" {
+		return d.Participants[0].Services
+	}
+	if len(d.Participants) != 0 || len(d.Alternatives) != 0 {
+		return nil
+	}
+	wording := d.RequestedService
+	if wording == "" && !d.ChangeService && !d.NewBooking {
+		wording = previous.RequestedService
+		if wording == "" {
+			wording = previous.Service.Name
+		}
+	}
+	if parts := botPattern("combined_services").FindStringSubmatch(wording); len(parts) == 3 {
+		return parts[1:]
+	}
+	var services []string
+	for _, demand := range activeSpecBundle.profile.demands(wording) {
+		services = append(services, demand.exact)
+	}
+	return services
+}
+
+// A matching procedure identifies the person, not the feasibility of the whole visit.
+func staffLevelAnswer(ctx context.Context, catalog BookingCatalog, matches []staffBranchMatch, name string, services []string) (string, error) {
+	policy := activeSpecBundle.bookingContext
+	var selected staffBranchMatch
+	var items []BookingService
+	var labels []string
+	if len(matches) == 1 {
+		selected = matches[0]
+	}
+	if len(services) > 0 && *policy.UseServiceLevel {
+		for _, candidate := range matches {
+			menu, err := staffServices(ctx, catalog, candidate)
+			if err != nil {
+				return "", err
+			}
+			if len(matches) > 1 && len(menu) == 0 {
+				return "", nil
+			}
+			for _, item := range menu {
+				base, _ := catalogTitle(item.Name)
+				for _, service := range services {
+					key := serviceKey(service)
+					tail, ok := strings.CutPrefix(base, key)
+					if key == "" || !ok || tail != "" && !botPattern("staff_service_variant").MatchString(tail) {
+						continue
+					}
+					if selected.master.ID != 0 && (selected.master.ID != candidate.master.ID || selected.branch.ID != candidate.branch.ID) {
+						return "", nil
+					}
+					selected = candidate
+					items = append(items, item)
+					if !slices.Contains(labels, key) {
+						labels = append(labels, key)
+					}
+					break
+				}
+			}
+		}
+	}
+	if selected.master.ID == 0 {
+		return "", nil
+	}
+	_, level := staffTitle(selected.master.Name)
+	for _, code := range policy.TierOrder {
+		if len(policy.eligible([]BookingMaster{selected.master}, code)) == 1 {
+			if level != "" && level != code {
+				return "", nil
+			}
+			level = code
+		}
+	}
+	if len(items) > 0 {
+		menu, err := catalog.GetServices(ctx, selected.branch.ID)
+		if err != nil {
+			return "", err
+		}
+		directoryLevel := level
+		verified := true
+		for _, item := range items {
+			if item.ID <= 0 || !slices.ContainsFunc(menu, func(s BookingService) bool {
+				return s.ID == item.ID && serviceKey(s.Name) == serviceKey(item.Name)
+			}) {
+				return "", nil
+			}
+			_, tier, valid := serviceTier(item, menu)
+			if !valid || level != "" && tier != "" && tier != level {
+				return "", nil
+			}
+			if tier == "" {
+				verified = false
+				continue
+			}
+			level = tier
+		}
+		if verified && level != "" {
+			return renderBotPrompt("staff_service_level_answer", "{master}", name,
+				"{service}", strings.Join(labels, ", "), "{level}", policy.TierNames[level]), nil
+		}
+		level = directoryLevel
+	}
+	if level == "" {
+		return "", nil
+	}
+	return renderBotPrompt("staff_level_answer", "{master}", name, "{level}", policy.TierNames[level]), nil
 }

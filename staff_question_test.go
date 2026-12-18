@@ -50,7 +50,7 @@ func TestBookingStaffQuestion(t *testing.T) {
 		t.Fatal(err, html.String())
 	}
 	c.staff = append(c.staff, BookingMaster{ID: 2, Name: "Анна"})
-	if got := run(c); !strings.Contains(got.DraftText(), botPrompt("staff_level_check")) {
+	if got := run(c); len(got.Replies) != 2 || got.Replies[0].Text != botPrompt("staff_level_check") || !strings.Contains(got.Replies[1].Text, "Арбат") {
 		t.Fatal(got.DraftText())
 	}
 	c.err = errors.New("private upstream text")
@@ -80,7 +80,7 @@ func TestLevelQuestionSingleService(t *testing.T) {
 }
 
 func TestStaffQuestionSpec(t *testing.T) {
-	for _, key := range []string{"staff_level_answer", "staff_level_check", "combined_service_check"} {
+	for _, key := range []string{"staff_level_answer", "staff_service_level_answer", "staff_level_check", "combined_service_check"} {
 		changed := "Проверка " + botPrompt(key)
 		for _, raw := range []string{changed, ""} {
 			src := maps.Clone(activeSpecBundle.Sources)
@@ -95,7 +95,7 @@ func TestStaffQuestionSpec(t *testing.T) {
 			}
 		}
 	}
-	for key, pattern := range map[string]string{"staff_level_question": "^(test)$", "combined_services": "^(te)(st)$", "extra_service_facts": "^test$", "extra_branch_facts": "^test$"} {
+	for key, pattern := range map[string]string{"staff_level_question": "^(test)$", "staff_service_variant": "^test$", "combined_services": "^(te)(st)$", "extra_service_facts": "^test$", "extra_branch_facts": "^test$"} {
 		for _, raw := range []string{pattern, "("} {
 			src := maps.Clone(activeSpecBundle.Sources)
 			setSpecTestValue(t, src, routerSpecPath, raw, "bot_language", "patterns", key)
@@ -174,5 +174,57 @@ func TestPartialReplyCompoundPrice(t *testing.T) {
 	if got.ReplyMode != "reply_then_handoff" || len(got.Replies) != 2 || !strings.Contains(got.Replies[0].Text, "2500 ₽") ||
 		!strings.Contains(got.Replies[1].Text, "укладка") || got.State.Handoff.Reason != "compound_booking" {
 		t.Fatal(got.Questions, got.Replies, got.Events)
+	}
+}
+
+type staffMenuFixture struct {
+	levelDirectory
+	menu []BookingService
+}
+
+func (c staffMenuFixture) GetServices(_ context.Context, branch int64) ([]BookingService, error) {
+	if branch != 2 {
+		return nil, errors.New("wrong branch")
+	}
+	return c.menu, nil
+}
+
+func TestStaffQuestionNamesakesByService(t *testing.T) {
+	c := staffMenuFixture{levelDirectory{staff: []BookingMaster{
+		{ID: 1, Name: "Анна", Specialization: "Окрашивания | Уходовые процедуры", ServiceIDs: []int64{1}},
+		{ID: 2, Name: "Анна", Specialization: "Маникюр", ServiceIDs: []int64{3}},
+	}}, []BookingService{
+		{ID: 1, Name: "Сложное окрашивание - Каре"},
+		{ID: 2, Name: "Сложное окрашивание - Каре — Топ-мастер"},
+		{ID: 3, Name: "Маникюр"},
+	}}
+	run := func() botTurn {
+		m := scriptedBotModel{decision: botDecision{Intent: "intent_booking_create", BranchIDs: []int64{2}, ResumeBooking: true}}
+		prev := botState{RequestedService: "стрижка, сложное окрашивание"}
+		return botRun(context.Background(), c, m, prev, "А Анна Топ?\nУдобнее на Арбате", botID(), time.Now(), false)
+	}
+	for _, tc := range []struct {
+		ids []int64
+		want string
+	}{
+		{[]int64{1}, "Анна — мастер."},
+		{[]int64{2}, "Анна — топ-мастер."},
+		{[]int64{1, 2}, botPrompt("staff_level_check")},
+	} {
+		c.staff[0].ServiceIDs = tc.ids
+		turn := run()
+		if len(turn.Replies) != 2 || !strings.Contains(turn.Replies[0].Text, tc.want) ||
+			turn.Replies[1].Topic != "handoff" || turn.State.Handoff == nil || turn.State.Handoff.Reason != "compound_booking" {
+			t.Fatal(tc, turn.Replies, turn.Questions)
+		}
+	}
+	c.staff[0].ServiceIDs, c.staff[1].ServiceIDs = []int64{1}, []int64{2}
+	if got := run(); got.Replies[0].Text != botPrompt("staff_level_check") {
+		t.Fatal("two matching masters", got.Replies)
+	}
+	c.staff = c.staff[:1]
+	c.menu = c.menu[:1]
+	if got := run(); got.Replies[0].Text != botPrompt("staff_level_check") {
+		t.Fatal("no tiered variants", got.Replies)
 	}
 }
