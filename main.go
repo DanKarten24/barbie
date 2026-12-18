@@ -143,6 +143,7 @@ func main() {
 	for range activeSpecBundle.modelLimits.DraftWorkers {
 		go runDraftWorker(ctx, db, credentials)
 	}
+	go runManualOutbox(ctx, db, credentials)
 	go runDialogProfiles(ctx, db, credentials)
 	go runHistorySync(ctx, db, credentials)
 	go runBotDebugCleanup(ctx, db)

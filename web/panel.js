@@ -654,33 +654,7 @@ function draftCountdown(seconds) {
 }
 
 const manualText = document.querySelector("#manual-text");
-if (manualText) {
-  const manual = manualText.parentElement;
-  const copy = manual.querySelector("button");
-  const hint = manual.querySelector("small");
-  const original = hint.textContent;
-  const storageKey = JSON.stringify(["barbie-message",manualText.dataset.user,location.pathname]);
-  try { manualText.value = sessionStorage.getItem(storageKey) || ""; }
-  catch { hint.textContent = "Сохранение в этой вкладке недоступно"; }
-  copy.disabled = !manualText.value.trim();
-  manualText.addEventListener("input", () => {
-    copy.disabled = !manualText.value.trim();
-    hint.textContent = original;
-    try {
-      if (manualText.value) sessionStorage.setItem(storageKey,manualText.value);
-      else sessionStorage.removeItem(storageKey);
-    } catch { hint.textContent = "Сохранение в этой вкладке недоступно"; }
-  });
-  copy.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(manualText.value);
-      hint.textContent = "Скопировано";
-    } catch {
-      manualText.select();
-      hint.textContent = "Скопируйте выделенный текст вручную";
-    }
-  });
-}
+// The manual composer owns per-chat storage and the undo window.
 
 const draftDock = document.querySelector(".chat-preview-dock");
 const draftFrame = draftDock?.querySelector("iframe");
@@ -746,6 +720,10 @@ function wireDraft() {
             setTimeout(() => {button.textContent = label;}, 1500);
           } catch { feedback.textContent = "Выделите текст и скопируйте вручную"; }
         } else {
+          if (manualText.disabled || manualText.readOnly) {
+            feedback.textContent = "Дождитесь отправки или отмените её";
+            return;
+          }
           manualText.value += (manualText.value ? "\n\n" : "") + text;
           manualText.dispatchEvent(new Event("input"));
           manualText.focus();

@@ -100,6 +100,9 @@ var chatQueueMigration string
 //go:embed migrations/031_dialog_drafts.sql
 var dialogDraftsMigration string
 
+//go:embed migrations/032_manual_outbox.sql
+var manualOutboxMigration string
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -113,7 +116,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY)"); err != nil {
 		return err
 	}
-	for index, migration := range []string{tenantsMigration, panelMigration, credentialsMigration, messagingMigration, incomingMessagesMigration, dialogProfilesMigration, messagesMigration, yclientsBranchesMigration, botDialogsMigration, diagnosticsMigration, llmSettingsMigration, requireLLMProviderMigration, botDebugMigration, alertsMigration, importantMigration, dialogPhonesMigration, conversationMemoryMigration, botDebugTracesMigration, popularityMigration, judgeMigration, judgeRequestsMigration, debugRetentionMigration, timezonesMigration, judgeUsageMigration, sandboxMigration, historySyncMigration, clientProfilesMigration, dialogModesMigration, chatNamesMigration, chatQueueMigration, dialogDraftsMigration} {
+	for index, migration := range []string{tenantsMigration, panelMigration, credentialsMigration, messagingMigration, incomingMessagesMigration, dialogProfilesMigration, messagesMigration, yclientsBranchesMigration, botDialogsMigration, diagnosticsMigration, llmSettingsMigration, requireLLMProviderMigration, botDebugMigration, alertsMigration, importantMigration, dialogPhonesMigration, conversationMemoryMigration, botDebugTracesMigration, popularityMigration, judgeMigration, judgeRequestsMigration, debugRetentionMigration, timezonesMigration, judgeUsageMigration, sandboxMigration, historySyncMigration, clientProfilesMigration, dialogModesMigration, chatNamesMigration, chatQueueMigration, dialogDraftsMigration, manualOutboxMigration} {
 		version := index + 1
 		var applied bool
 		err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)", version).Scan(&applied)

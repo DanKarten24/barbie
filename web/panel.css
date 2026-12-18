@@ -524,9 +524,33 @@ nav .settings { margin-top: auto; }
 .operator-layout .chat { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto auto; }
 .queue-tabs b { font-size:11px; border-radius:12px; padding:1px 5px; background:#e1e9fa; color:#3457a4; }
 .queue-tabs [data-queue=waiting] b { color:#b02039; background:#ffe2e7; }
-.manual-composer { grid-row:4; background:white; padding:10px 14px; border-top:1px solid #e6eaf0; }
-.manual-composer textarea { box-sizing:border-box; width:100%; display:block; min-height:46px; max-height:18dvh; resize:vertical; border:1px solid #d5dbe6; border-radius:9px; font:inherit; font-size:14px; color:inherit; padding:8px 11px; }
-.manual-composer > div { margin-top:6px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.manual-composer { grid-row:4; background:#fff; position:relative; padding:12px 14px 9px; border-top:1px solid #e6eaf0; display:flex; flex-direction:column; gap:4px; min-width:0; height:120px; }
+.manual-composer [hidden] { display:none!important; }
+.manual-composer.dragging { box-shadow:inset 0 0 0 2px #526fc2; }
+#manual-resize { touch-action:none; }
+.undo-other { position:fixed; bottom:14px; right:14px; z-index:20; background:white; border:1px solid #d5dbe6; border-radius:10px; padding:10px 12px; box-shadow:0 6px 20px #14234024; display:grid; gap:8px; max-width:calc(100vw - 28px); }
+.undo-other:empty { display:none; }
+.undo-other div { display:flex; gap:10px; align-items:center; font-size:13px; }
+.undo-other span { max-width:170px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.undo-other button { border:0; color:#294ca9; background:#edf3ff; border-radius:6px; padding:6px 8px; }
+.manual-composer textarea { width:100%; flex:1; min-height:32px; resize:none; border:0; border-radius:6px; font:inherit; font-size:14px; color:inherit; padding:4px; }
+.manual-composer textarea:focus { outline:1px solid #d5dbe6; }
+.compose-bar,.compose-file { display:flex; align-items:center; gap:6px; }
+.compose-bar button,.compose-file button { display:grid; place-items:center; color:#5f7086; border:0; border-radius:8px; padding:7px; background:transparent; }
+.compose-bar button:hover,.compose-file button:hover { background:#f0f4fc; color:#294ca9; }
+.compose-bar svg { width:19px; height:19px; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; fill:none; }
+#compose-status { flex:1; min-width:0; overflow-wrap:anywhere; }
+#manual-send { color:white; background:#345ac5; }
+#manual-send:hover { background:#2547ae; }
+#undo-send { color:#284d9f; font-size:13px; font-weight:600; background:#edf3ff; }
+.compose-file { background:#f3f6fb; border-radius:7px; padding:2px 6px; width:fit-content; max-width:100%; font-size:12px; }
+.compose-file span { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.compose-file img { width:34px; height:34px; border-radius:5px; object-fit:cover; }
+.compose-file button { font-size:18px; padding:0 6px; }
+#emoji-picker { position:absolute; bottom:48px; left:10px; max-width:calc(100% - 20px); z-index:5; }
+#emoji-picker em-emoji-picker { --font-family:system-ui,sans-serif; height:min(410px,65dvh); width:min(340px,100%); }
+.draft-spinner { flex:none; width:15px; height:15px; border:2px solid #cbd5e1; border-top-color:#15803d; border-radius:50%; animation:preview-spin .8s linear infinite; }
+@media (prefers-reduced-motion:reduce) { .draft-spinner { animation:none; } }
 .manual-composer small, .draft-feedback { color:#62718a; font-size:12px; }
 .manual-composer button:disabled { opacity:.5; cursor:default; }
 .live-draft.integration-form { display:block; padding:14px 14px 8px; max-width:none; width:100%; }

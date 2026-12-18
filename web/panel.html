@@ -203,7 +203,8 @@
       </form>
     </section>
     {{else}}
-    <section class="dialog-workspace operator-layout{{if .SelectedDialog}} has-selection{{end}}">
+    <section class="dialog-workspace operator-layout{{if .SelectedDialog}} has-selection{{end}}" data-user="{{.Login}}">
+      <script defer src="/assets/composer.js"></script>
       <div class="inbox">
         <div class="inbox-tools"><h1>Чаты</h1>
           <div class="queue-tabs" role="group" aria-label="Фильтр чатов">
@@ -314,10 +315,21 @@
             apply();
           })();
         </script>
-        <div class="manual-composer">
-          <textarea id="manual-text" rows="2" placeholder="Напишите сообщение…" aria-label="Сообщение клиенту" data-user="{{$.Login}}" maxlength="12000"></textarea>
-          <div><small role="status">Для отправки скопируйте текст в Umnico</small><button type="button" class="phone-outline" disabled>Копировать</button></div>
+        <div class="manual-composer" data-chat="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}" data-user="{{$.Login}}">
+          <div id="manual-resize" class="preview-resize" role="separator" aria-label="Высота поля ответа" aria-orientation="horizontal" tabindex="0"></div>
+          <div class="compose-file" hidden><img alt="Предпросмотр" hidden><span></span><button type="button" aria-label="Убрать вложение">×</button></div>
+          <textarea id="manual-text" rows="2" autocomplete="off" placeholder="Напишите сообщение…" aria-label="Сообщение клиенту" maxlength="12000" disabled></textarea>
+          <div class="compose-bar">
+            <input id="compose-file" type="file" accept=".jpg,.jpeg,.png,.webp,.gif,.pdf,.txt,.docx,.xlsx" hidden>
+            <button type="button" id="attach" title="Прикрепить файл или фото" aria-label="Прикрепить файл или фото"><svg viewBox="0 0 24 24"><path d="m20 11-8.5 8.5a6 6 0 0 1-8.5-8.5l8.4-8.3a4 4 0 0 1 5.7 5.7L8.7 16.8a2 2 0 0 1-2.8-2.9l7.8-7.8"/></svg></button>
+            <button type="button" id="emoji-open" aria-label="Эмодзи" title="Эмодзи" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14q4 5 8 0M9 9v1m6-1v1"/></svg></button>
+            <small role="status" id="compose-status"></small>
+            <button type="button" id="undo-send" hidden>Отменить отправку</button>
+            <button type="button" id="manual-send" title="Отправить" aria-label="Отправить" disabled><svg viewBox="0 0 24 24"><path d="M21 3 3 10l8 3 3 8 7-18Zm0 0L11 13"/></svg></button>
+          </div>
+          <div id="emoji-picker" hidden></div>
         </div>
+
       </section>
       <section class="client-card" aria-label="Карточка клиента">
         <h2>Клиент</h2>
@@ -467,8 +479,8 @@
     {{else if eq .Status "idle"}}<strong>Ждём сообщения клиента</strong>
     {{else if eq .Status "queued"}}
       {{if gt .Seconds 0}}<span data-seconds="{{.Seconds}}">Бот начнёт обработку через {{.Seconds}} секунд.</span>
-      <button data-command="start">Начать сейчас</button>{{else}}В очереди на обработку{{end}}
-    {{else if eq .Status "running"}}<span>Бот формирует ответ…</span>
+      <button data-command="start">Начать сейчас</button>{{else}}<span class="draft-spinner" aria-hidden="true"></span>В очереди на обработку{{end}}
+    {{else if eq .Status "running"}}<span class="draft-spinner" aria-hidden="true"></span><span role="status">Бот формирует ответ…</span>
     {{else if not .Status}}<button data-command="start">Сформировать ответ</button>
     {{else}}
       <strong>{{if eq .Status "silent"}}Бот решил, что ответ не нужен{{else if eq .Status "failed"}}Не удалось подготовить ответ{{else if eq .Status "handoff"}}Передано оператору{{else if eq .Status "rejected"}}Черновик отклонён{{else}}Черновик бота{{end}}</strong>

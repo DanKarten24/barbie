@@ -27,6 +27,7 @@
 !dialogs.go
 !dialog_mode.go
 !dialog_drafts.go
+!manual_outbox.go
 !sync_history.go
 !memory_history.go
 !dialog_context.go

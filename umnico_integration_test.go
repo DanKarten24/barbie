@@ -236,4 +236,5 @@ func TestUmnicoWebhookAndHistoryPostgres(t *testing.T) {
 			t.Fatalf("invalid replay boundary was accepted: %+v, %v", rows, err)
 		}
 	}
+	testManualOutbox(t, db, tenantID)
 }

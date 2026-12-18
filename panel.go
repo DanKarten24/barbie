@@ -16,7 +16,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-//go:embed web/*.html web/panel.css web/panel.js web/trace.js web/icons/*.svg
+//go:embed web/*.html web/panel.css web/panel.js web/trace.js web/composer.js web/emoji.js web/icons/*.svg
 var panelFiles embed.FS
 
 var panelTemplates = template.Must(template.ParseFS(panelFiles, "web/*.html"))
@@ -73,7 +73,7 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	if err != nil {
 		panic(err)
 	}
-	for _, name := range []string{"panel.css", "panel.js", "trace.js"} {
+	for _, name := range []string{"panel.css", "panel.js", "trace.js", "composer.js", "emoji.js"} {
 		mux.HandleFunc("GET /assets/"+name, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, assets, name)
 		})
@@ -95,6 +95,9 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	mux.Handle("POST /dialogs/{provider}/{account}/{conversation}/phone", requireAccount(db, domain, true, false, addChatPhone(db)))
 	mux.Handle("POST /dialogs/{provider}/{account}/{conversation}/queue", requireAccount(db, domain, true, false, updateChatQueue(db)))
 	mux.Handle("POST /dialogs/{provider}/{account}/{conversation}/draft", requireAccount(db, domain, true, false, requestDraft(db)))
+	for _, method := range []string{"GET", "POST"} {
+		mux.Handle(method+" /dialogs/umnico/{account}/{conversation}/outbox", requireAccount(db, domain, false, false, manualOutbox(db)))
+	}
 	mux.Handle("POST /dialogs/{provider}/{account}/{conversation}/mode", requireAccount(db, domain, true, false, saveDialogMode(db)))
 	mux.Handle("POST /settings/dialog-mode", requireAccount(db, domain, true, true, saveDialogMode(db)))
 	sandbox := requireAccount(db, domain, true, true, showSandbox(db, credentials))
