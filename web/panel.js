@@ -445,10 +445,16 @@ for (const tab of queueTabs) tab.addEventListener("click", () => {
 
 function applyQueue(next) {
   const data = next.dataset;
+  const before = draftRevision(dialogList.dataset);
   Object.assign(dialogList.dataset, data);
+  if (before !== draftRevision(data)) refreshDraft();
   for (const tab of queueTabs) {
     tab.setAttribute("aria-pressed", String(tab.dataset.queue === data.filter));
-    tab.querySelector("b").textContent = data[tab.dataset.queue || "total"];
+    const counter = tab.querySelector("b");
+    if (counter) {
+      counter.textContent = data[tab.dataset.queue];
+      counter.hidden = counter.textContent === "0";
+    }
   }
   if (queueTabs.length) {
     const url = new URL(location.href);
@@ -458,7 +464,11 @@ function applyQueue(next) {
     const back = document.querySelector(".chat-back");
     if (back) back.href = data.filter ? "/?queue=" + data.filter : "/";
   }
-  if (resolveChat) resolveChat.parentElement.hidden = data.pending !== "true";
+  if (resolveChat) {
+    const active = ["queued","running"].includes(data.draft);
+    resolveChat.parentElement.hidden = data.pending !== "true" && !active;
+    resolveChat.parentElement.querySelector("span").textContent = active ? "В работе у бота" : "Ждёт ответа";
+  }
 }
 
 function visibleIncoming(id, pane, list) {
@@ -632,6 +642,128 @@ async function refreshDialogs(button) {
   }
 }
 if (dialogList) setInterval(refreshDialogs, 10000);
+
+function draftRevision(data) {
+  return [data.head, data.draft, data.token, data.canDraft].join("/");
+}
+
+function draftCountdown(seconds) {
+  const units = seconds % 10, tens = seconds % 100;
+  const word = tens >= 11 && tens <= 14 ? "секунд" : units === 1 ? "секунду" : units >= 2 && units <= 4 ? "секунды" : "секунд";
+  return seconds > 0 ? "Бот начнёт обработку через " + seconds + " " + word + "." : "В очереди на обработку";
+}
+
+const manualText = document.querySelector("#manual-text");
+if (manualText) {
+  const manual = manualText.parentElement;
+  const copy = manual.querySelector("button");
+  const hint = manual.querySelector("small");
+  const original = hint.textContent;
+  const storageKey = JSON.stringify(["barbie-message",manualText.dataset.user,location.pathname]);
+  try { manualText.value = sessionStorage.getItem(storageKey) || ""; }
+  catch { hint.textContent = "Сохранение в этой вкладке недоступно"; }
+  copy.disabled = !manualText.value.trim();
+  manualText.addEventListener("input", () => {
+    copy.disabled = !manualText.value.trim();
+    hint.textContent = original;
+    try {
+      if (manualText.value) sessionStorage.setItem(storageKey,manualText.value);
+      else sessionStorage.removeItem(storageKey);
+    } catch { hint.textContent = "Сохранение в этой вкладке недоступно"; }
+  });
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(manualText.value);
+      hint.textContent = "Скопировано";
+    } catch {
+      manualText.select();
+      hint.textContent = "Скопируйте выделенный текст вручную";
+    }
+  });
+}
+
+const draftDock = document.querySelector(".chat-preview-dock");
+const draftFrame = draftDock?.querySelector("iframe");
+let draftTimer;
+function refreshDraft() {
+  if (!draftFrame || replayThrough) return;
+  clearInterval(draftTimer);
+  const show = dialogList.dataset.canDraft === "true";
+  draftDock.hidden = !show;
+  document.querySelector("#preview-loading").hidden = !show;
+  draftFrame.src = show ? location.pathname + "?preview=1" : "about:blank";
+}
+
+function wireDraft() {
+  const doc = draftFrame.contentDocument;
+  const root = doc?.querySelector(".live-draft");
+  if (!root || root.dataset.wired) return;
+  clearInterval(draftTimer);
+  root.dataset.wired = "1";
+  const feedback = root.querySelector(".draft-feedback");
+  const warning = root.querySelector(".draft-warn[hidden]");
+  if (warning) draftFrame.contentWindow.setTimeout(() => {warning.hidden = false;}, Number(warning.dataset.after)*1000);
+  const timer = root.querySelector("[data-seconds]");
+  if (timer) {
+    const due = Date.now() + Number(timer.dataset.seconds)*1000;
+    const update = () => {
+      const remaining = Math.max(0, Math.ceil((due-Date.now())/1000));
+      timer.textContent = draftCountdown(remaining);
+      if (!remaining) {
+        clearInterval(draftTimer);
+        root.querySelector("[data-command=start]").hidden = true;
+        requestListUpdate();
+      }
+    };
+    draftTimer = setInterval(update, 500);
+    update();
+  }
+  for (const button of root.querySelectorAll("[data-command]")) {
+    button.addEventListener("click", async () => {
+      const buttons = root.querySelectorAll("button");
+      for (const el of buttons) el.disabled = true;
+      try {
+        const response = await fetch(location.pathname + "/draft", {method:"POST",
+          body:new URLSearchParams({action:button.dataset.command,message:root.dataset.message,token:root.dataset.token})});
+        if (response.status !== 204 || response.redirected) throw new Error();
+        refreshDraft();
+        requestListUpdate();
+      } catch {
+        feedback.textContent = "Не удалось выполнить действие. Повторите ещё раз.";
+        for (const el of buttons) el.disabled = false;
+      }
+    });
+  }
+  for (const block of root.querySelectorAll("article.bot-example")) {
+    const text = block.querySelector("p").textContent;
+    for (const label of ["Копировать","Редактировать"]) {
+      const button = doc.createElement("button");
+      button.textContent = label;
+      block.append(button);
+      button.addEventListener("click", async () => {
+        if (label === "Копировать") {
+          try {
+            await navigator.clipboard.writeText(text);
+            button.textContent = "Скопировано";
+            setTimeout(() => {button.textContent = label;}, 1500);
+          } catch { feedback.textContent = "Выделите текст и скопируйте вручную"; }
+        } else {
+          manualText.value += (manualText.value ? "\n\n" : "") + text;
+          manualText.dispatchEvent(new Event("input"));
+          manualText.focus();
+        }
+      });
+    }
+  }
+}
+
+if (draftFrame) {
+  draftFrame.addEventListener("load", wireDraft);
+  if (draftFrame.contentDocument?.readyState === "complete") wireDraft();
+  setInterval(() => {
+    if (!document.hidden && ["queued","running"].includes(dialogList.dataset.draft)) void refreshDialogs();
+  }, 3000);
+}
 
 function showChatName(name) {
   const title = document.querySelector(".chat-contact h2");

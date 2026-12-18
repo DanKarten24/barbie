@@ -24,6 +24,8 @@ type dialogKey struct {
 }
 
 type dialogSummary struct {
+	DraftStatus, DraftToken string
+	CanDraft bool
 	HeadID int64
 	Unread, Waiting bool
 	ManualPhone bool
@@ -106,7 +108,7 @@ func addChatPhone(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, a
 
 type chatQueue struct {
 	Filter string
-	Total, Unread, Waiting int
+	Total, Unread, Waiting, Bot int
 }
 
 func updateChatQueue(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant, account) {
@@ -176,6 +178,10 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 			return
 		}
 		if key.ConversationID != "" && r.URL.Query().Has("preview") {
+			if !r.URL.Query().Has("through") {
+				readDraft(w,r,db,current,user,key)
+				return
+			}
 			var mode dialogMode
 			if err := dbMode(r.Context(), db, current.ID, key, &mode); err != nil {
 				panelError(w, "Режим чата недоступен", http.StatusServiceUnavailable, err)
@@ -218,7 +224,7 @@ func showDialogs(db *sql.DB, credentials credentialStore) func(http.ResponseWrit
 					return
 				}
 			}
-			page.ShowDialogPreview = page.SelectedDialog.Mode.Hints() && canPreviewDialog(page.Messages)
+			page.ShowDialogPreview = page.SelectedDialog.CanDraft
 		}
 		renderPanel(w, "panel.html", http.StatusOK, page)
 	}
@@ -519,7 +525,7 @@ func populateDialogList(w http.ResponseWriter, r *http.Request, db *sql.DB, curr
 	}
 	page.Queue.Filter = r.URL.Query().Get("queue")
 	switch page.Queue.Filter {
-	case "", "unread", "waiting":
+	case "", "unread", "waiting", "bot":
 	default:
 		panelError(w, "Неизвестный фильтр чатов", http.StatusBadRequest)
 		return false
@@ -556,8 +562,11 @@ func queuedDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 			ORDER BY provider, account_id, conversation_id, sent_at DESC, id DESC
 		), latest AS (
 			SELECT h.*, COALESCE(n.name, '') AS client_name,
-				NOT h.outgoing AND h.sent_at >= t.queue_started_at AND p.read_message_id IS DISTINCT FROM h.id AS unread,
-				NOT h.outgoing AND h.sent_at >= t.queue_started_at AND p.resolved_message_id IS DISTINCT FROM h.id AS waiting,
+				job.status,coalesce(p.draft_token,'') AS token,
+				NOT h.outgoing AND h.sent_at >= t.queue_started_at AND p.read_message_id IS DISTINCT FROM h.id AND job.status <> 'silent' AS unread,
+				NOT h.outgoing AND (h.sent_at >= t.queue_started_at OR job.status<>'') AND p.resolved_message_id IS DISTINCT FROM h.id AND job.status NOT IN ('queued','running','silent') AS waiting,
+				job.status IN ('queued','running','silent') AS bot,
+				NOT h.outgoing AND btrim(h.body)<>'' AND p.resolved_message_id IS DISTINCT FROM h.id AND t.dialog_bot_enabled AND (coalesce(p.hints_override,t.dialog_hints) OR job.status='handoff') AS can_draft,
 				(strpos(lower(n.name),lower($8))>0 OR $8::text='' OR strpos(lower(p.display_name),lower($8))>0
 				OR ($9::text<>'' AND strpos(COALESCE(NULLIF(p.phone,''),p.manual_phone),$9)>0)
 				OR EXISTS (SELECT 1 FROM messages m WHERE m.tenant_id=$1 AND m.provider=h.provider
@@ -565,16 +574,18 @@ func queuedDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 					AND (strpos(lower(m.body),lower($8))>0 OR (NOT m.outgoing AND strpos(lower(m.sender),lower($8))>0)))) IS TRUE AS found
 			FROM heads h JOIN tenants t ON t.id=$1
 			LEFT JOIN dialog_profiles p ON p.tenant_id=$1 AND p.provider=h.provider AND p.account_id=h.account_id AND p.conversation_id=h.conversation_id
+			CROSS JOIN LATERAL (SELECT CASE WHEN p.draft_message=h.id AND t.dialog_bot_enabled THEN p.draft_status ELSE '' END AS status) job
 			LEFT JOIN chat_client_names n ON p.provider='umnico' AND n.tenant_id=p.tenant_id AND n.account_id=p.account_id
 				AND n.customer_id=p.umnico_customer_id AND n.phone=p.umnico_phone AND n.phone=p.phone
 		), filtered AS (
-			SELECT latest.*, found AND ($10='' OR ($10='unread' AND unread) OR ($10='waiting' AND waiting)) AS matches
+			SELECT latest.*, found AND ($10='' OR ($10='unread' AND unread) OR ($10='waiting' AND waiting) OR ($10='bot' AND bot)) AS matches
 			FROM latest
 		), ranked AS (
 			SELECT filtered.*, row_number() OVER (ORDER BY matches DESC, sent_at DESC, id DESC) AS position,
 				count(*) FILTER (WHERE found) OVER () AS total,
 				count(*) FILTER (WHERE found AND unread) OVER () AS unread_count,
-				count(*) FILTER (WHERE found AND waiting) OVER () AS waiting_count
+				count(*) FILTER (WHERE found AND waiting) OVER () AS waiting_count,
+				count(*) FILTER (WHERE found AND bot) OVER () AS bot_count
 			FROM filtered
 		), page AS (
 			SELECT greatest($7::bigint, count(*) + $3::bigint, (
@@ -586,7 +597,7 @@ func queuedDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 		SELECT d.provider, d.account_id, d.conversation_id, COALESCE((SELECT sender FROM messages m WHERE m.tenant_id = $1 AND m.provider=d.provider AND m.account_id=d.account_id AND m.conversation_id=d.conversation_id AND NOT m.outgoing ORDER BY sent_at DESC,id DESC LIMIT 1), ''), CASE WHEN d.outgoing THEN 'Ответ · ' || d.body ELSE d.body END, d.has_attachments,
 			d.sent_at, COALESCE(p.display_name, ''), COALESCE(p.avatar_url, ''), COALESCE(p.source_type, ''), d.id, d.position, page.size, d.client_name,
 			COALESCE(NULLIF(p.phone,''),p.manual_phone,''), COALESCE(p.phone='' AND p.manual_phone<>'',false), t.dialog_bot_enabled,t.dialog_hints,p.hints_override,
-			d.unread, d.waiting, d.matches, d.total, d.unread_count, d.waiting_count
+			d.unread, d.waiting, d.matches, d.total, d.unread_count, d.waiting_count,d.bot_count,d.status,d.token,d.can_draft
 		FROM ranked d JOIN tenants t ON t.id=$1
 		LEFT JOIN dialog_profiles p ON p.tenant_id = $1 AND p.provider = d.provider
 			AND p.account_id = d.account_id AND p.conversation_id = d.conversation_id
@@ -614,7 +625,7 @@ func queuedDialogs(ctx context.Context, db *sql.DB, tenantID int64, selected dia
 		var matches bool
 		if err := rows.Scan(&dialog.Provider, &dialog.AccountID, &dialog.ConversationID, &sender, &dialog.Text,
 			&dialog.HasAttachments, &when, &dialog.Name, &dialog.Avatar, &source, &id, &position, &pageSize, &clientName, &dialog.Phone, &dialog.ManualPhone, &dialog.Mode.Enabled, &dialog.Mode.DefaultHints, &dialog.Mode.Override,
-			&dialog.Unread, &dialog.Waiting, &matches, &queue.Total, &queue.Unread, &queue.Waiting); err != nil {
+			&dialog.Unread, &dialog.Waiting, &matches, &queue.Total, &queue.Unread, &queue.Waiting,&queue.Bot,&dialog.DraftStatus,&dialog.DraftToken,&dialog.CanDraft); err != nil {
 			return nil, nil, 0, false, err
 		}
 		if dialog.Name == "" {
@@ -943,6 +954,11 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 		}
 		renderChecked(w, "dialog-preview", page)
 	}()
+	processPreview(ctx,db,credentials,current,user,key,trace,&page,&reported)
+}
+
+func processPreview(ctx context.Context, db *sql.DB, credentials credentialStore, current tenant,user account,key dialogKey,trace string,page *dialogPreviewPage,reported *bool) {
+	through:=page.Through
 	// Verify ownership before using this tenant's provider credential.
 	messages, err := queryDialogMessages(ctx, db, current.ID, key, 0, 0, through)
 	if err != nil {
@@ -969,13 +985,22 @@ func showDialogPreview(w http.ResponseWriter, r *http.Request, db *sql.DB, crede
 			page.Error = "История чата недоступна."
 			return
 		}
-		if !generateDialogPreview(ctx, db, credentials, current, user, key, trace, messages, &page, &reported, &report, refresh) {
+		if job,ok:=ctx.Value(draftJobKey{}).(*draftJob);ok && (ctx.Err()!=nil || !canPreviewDialog(messages) || messages[len(messages)-1].Local!=strconv.FormatInt(job.Message,10)) {
+			return
+		}
+		if !generateDialogPreview(ctx, db, credentials, current, user, key, trace, messages, page, reported, &report, refresh) {
 			return
 		}
 	}
 	// A busy conversation is not a provider failure.
-	reported = true
+	*reported = true
 	page.Error = "Переписка продолжает меняться. Обновите ответ после следующего сообщения."
+}
+
+func draftConversationID(key dialogKey) string {
+	encodedKey, _ := json.Marshal(key)
+	digest := sha256.Sum256(append([]byte("dialog-preview:"), encodedKey...))
+	return fmt.Sprintf("%x", digest[:16])
 }
 
 type dialogPreviewPage struct {
@@ -1005,9 +1030,7 @@ func generateDialogPreview(ctx context.Context, db *sql.DB, credentials credenti
 		page.Error = "Настройки Debug недоступны."
 		return
 	}
-	encodedKey, _ := json.Marshal(key)
-	digest := sha256.Sum256(append([]byte("dialog-preview:"), encodedKey...))
-	id := fmt.Sprintf("%x", digest[:16])
+	id := draftConversationID(key)
 	var version int64
 	var stored []byte
 	if through == 0 {
@@ -1106,7 +1129,8 @@ func generateDialogPreview(ctx context.Context, db *sql.DB, credentials credenti
 		return
 	}
 	if err := finishDialogPreview(ctx, db, current.ID, user.Login, id, version, through, page.Turn, page.Debug && user.Role == "admin"); err != nil {
-		page.Error = "Не удалось сохранить пример в истории. Откройте чат повторно."
+		if errors.Is(err,errBotConflict) { *reported=true; return }
+		page.Error = "Не удалось сохранить черновик · "+safeCause(err)
 		return
 	}
 	if page.Turn.DraftFailed {

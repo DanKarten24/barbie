@@ -102,7 +102,8 @@ func saveIncomingMessage(ctx context.Context, db *sql.DB, tenantID int64, provid
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", lockKey); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `
+	var insertedID int64
+	err = tx.QueryRowContext(ctx, `
 		WITH inserted AS (
 		INSERT INTO messages (
 			tenant_id, provider, account_id, conversation_id, channel_id, message_id,
@@ -113,14 +114,24 @@ func saveIncomingMessage(ctx context.Context, db *sql.DB, tenantID int64, provid
 			AND webhook_id IS NULL AND message_id=$6 AND body=$9 AND has_attachments=$10 AND sent_at=$11 AND outgoing=$12
 		)
 		ON CONFLICT DO NOTHING
-		RETURNING tenant_id, provider, account_id, conversation_id
+		RETURNING tenant_id, provider, account_id, conversation_id, id
+		), profile AS (
+			INSERT INTO dialog_profiles (tenant_id, provider, account_id, conversation_id)
+			SELECT tenant_id, provider, account_id, conversation_id FROM inserted
+			ON CONFLICT DO NOTHING
 		)
-		INSERT INTO dialog_profiles (tenant_id, provider, account_id, conversation_id)
-		SELECT tenant_id, provider, account_id, conversation_id FROM inserted
-		ON CONFLICT DO NOTHING
+		-- History sync can win the race with a live event. Reuse that exact
+		-- message without advancing a pending timer on repeated delivery.
+		SELECT coalesce((SELECT id FROM inserted),(SELECT id FROM messages
+			WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4
+			AND webhook_id IS NULL AND message_id=$6 AND body=$9 AND has_attachments=$10 AND sent_at=$11 AND outgoing=$12
+			ORDER BY id DESC LIMIT 1),0)
 	`, tenantID, provider, event.AccountID, event.ConversationID, event.ChannelID, event.MessageID,
 		event.WebhookID, strings.ReplaceAll(event.Sender, "\x00", ""), strings.ReplaceAll(event.Text, "\x00", ""),
-		event.HasAttachments, when, event.Outgoing)
+		event.HasAttachments, when, event.Outgoing).Scan(&insertedID)
+	if err == nil && insertedID != 0 {
+		err = scheduleIncomingDraft(ctx, tx, tenantID, dialogKey{provider,event.AccountID,event.ConversationID}, insertedID)
+	}
 	if err != nil {
 		return err
 	}

@@ -14,6 +14,15 @@ function panel(globals = {}) {
   return code => vm.runInContext(code, context);
 }
 
+test("draft timer counts down in Russian and stops at zero", () => {
+  const run = panel();
+  for (const [seconds, word] of [[120,"секунд"],[111,"секунд"],[21,"секунду"],[22,"секунды"],[1,"секунду"]]) {
+    assert.equal(run("draftCountdown(" + seconds + ")"), "Бот начнёт обработку через " + seconds + " " + word + ".");
+  }
+  assert.equal(run("draftCountdown(0)"), "В очереди на обработку");
+  assert.notEqual(run('draftRevision({head:"1",draft:"ready",token:"a"})'), run('draftRevision({head:"1",draft:"ready",token:"b"})'));
+});
+
 test("queue only acknowledges the exact visible incoming message in a visible tab", () => {
   const run = panel();
   run(`

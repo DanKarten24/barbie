@@ -52,6 +52,10 @@ func (s credentialStore) renderSettings(w http.ResponseWriter, r *http.Request, 
 		panelError(w, "Режим чатов недоступен", http.StatusServiceUnavailable, err)
 		return
 	}
+	if err = s.db.QueryRowContext(r.Context(), "SELECT coalesce(draft_delay_minutes,$2) FROM tenants WHERE id=$1", current.ID, activeSpecBundle.modelLimits.DraftDelay).Scan(&page.DraftDelay); err != nil {
+		panelError(w, "Интервал бота недоступен", http.StatusServiceUnavailable, err)
+		return
+	}
 	page.BotDebug, err = botDebugEnabled(r.Context(), s.db, current.ID)
 	if err != nil {
 		panelError(w, "Настройки Debug недоступны", http.StatusServiceUnavailable)

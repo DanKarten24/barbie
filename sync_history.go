@@ -232,6 +232,17 @@ func saveHistoryBatch(ctx context.Context, db *sql.DB, tenant int64, key dialogK
 			return stats, err
 		}
 	}
+	// A backfill can supersede an active draft, but must never start generation.
+	if added+updated > 0 {
+		_, err = tx.ExecContext(ctx, `UPDATE dialog_profiles SET draft_status='',draft_token='',draft_trace=''
+			WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4 AND draft_status<>''
+			AND draft_message IS DISTINCT FROM (SELECT CASE WHEN NOT outgoing THEN id END FROM messages
+				WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4 ORDER BY sent_at DESC,id DESC LIMIT 1)`,
+			tenant,key.Provider,key.AccountID,key.ConversationID)
+		if err != nil {
+			return stats, err
+		}
+	}
 	var synced time.Time
 	var total int
 	err = tx.QueryRowContext(ctx, `UPDATE dialog_profiles SET history_sources=$5::jsonb, history_synced_at=now(),

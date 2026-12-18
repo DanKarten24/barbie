@@ -60,14 +60,26 @@ func saveDialogMode(db *sql.DB) func(http.ResponseWriter, *http.Request, tenant,
 		var err error
 		target := "/settings?saved=1#dialog-mode"
 		if global {
-			_, err = db.ExecContext(r.Context(), "UPDATE tenants SET dialog_bot_enabled=$2,dialog_hints=$3 WHERE id=$1",
-				current.ID, r.PostForm.Get("enabled") == "1", value == "hints")
+			delay := r.PostForm.Get("delay")
+			switch delay {
+			case "", "0", "1", "2", "5", "10":
+			default:
+				panelError(w, "Недоступный интервал бота", http.StatusBadRequest)
+				return
+			}
+			_, err = db.ExecContext(r.Context(), "UPDATE tenants SET dialog_bot_enabled=$2,dialog_hints=$3,draft_delay_minutes=coalesce(nullif($4,'')::int,draft_delay_minutes) WHERE id=$1",
+				current.ID, r.PostForm.Get("enabled") == "1", value == "hints", delay)
 		} else {
 			target = strings.TrimSuffix(r.URL.EscapedPath(), "/mode")
 			override := sql.NullBool{Valid: value != "inherit", Bool: value == "hints"}
 			var result sql.Result
-			result, err = db.ExecContext(r.Context(), `UPDATE dialog_profiles p SET hints_override=$5 FROM tenants t
-				WHERE p.tenant_id=$1 AND p.provider=$2 AND p.account_id=$3 AND p.conversation_id=$4
+			result, err = db.ExecContext(r.Context(), `UPDATE dialog_profiles p SET hints_override=$5,
+				draft_status=CASE WHEN NOT coalesce(p.hints_override,t.dialog_hints) AND coalesce($5,t.dialog_hints)
+					AND p.draft_status='' AND p.draft_expires>now() AND p.resolved_message_id IS DISTINCT FROM p.draft_message
+					AND p.draft_message=(SELECT CASE WHEN NOT outgoing AND btrim(body)<>'' AND sent_at>=t.draft_started_at THEN id END
+						FROM messages WHERE tenant_id=$1 AND provider=$2 AND account_id=$3 AND conversation_id=$4
+						ORDER BY sent_at DESC,id DESC LIMIT 1) THEN 'queued' ELSE draft_status END
+				FROM tenants t WHERE p.tenant_id=$1 AND p.provider=$2 AND p.account_id=$3 AND p.conversation_id=$4
 				AND t.id=p.tenant_id AND t.dialog_bot_enabled`, current.ID, key.Provider, key.AccountID, key.ConversationID, override)
 			if err == nil {
 				var n int64

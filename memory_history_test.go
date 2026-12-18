@@ -56,7 +56,9 @@ func TestHistoryArchiveBoundedReplay(t *testing.T) {
 func TestHistorySettings(t *testing.T) {
 	const orchestratorPath = "specs/core/orchestrator.yaml"
 	src := maps.Clone(activeSpecBundle.Sources)
-	settings := map[string]int{"history_refresh_attempts": 3, "history_context_bytes": 2048, "history_reference_lines": 6, "history_reference_radius": 2}
+	settings := map[string]int{"history_refresh_attempts": 3, "history_context_bytes": 2048, "history_reference_lines": 6, "history_reference_radius": 2,
+		"draft_workers":3,"draft_delay_minutes":5,"draft_fresh_hours":4,"draft_warn_minutes":30,"draft_job_seconds":1800,"draft_claim_attempts":3}
+
 	for key, value := range settings {
 		setSpecTestValue(t, src, orchestratorPath, value, "bot_model_limits", key)
 	}
@@ -73,6 +75,10 @@ func TestHistorySettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	limits := bundle.modelLimits
+	if limits.DraftWorkers != 3 || limits.DraftDelay != 5 || limits.DraftFreshHours != 4 ||
+		limits.DraftWarnMinutes != 30 || limits.DraftJobSeconds != 1800 || limits.DraftClaims != 3 {
+		t.Fatal(limits)
+	}
 	if limits.HistoryRefreshAttempts != 3 || limits.HistoryContextBytes != 2048 || limits.HistoryReferenceLines != 6 || limits.HistoryReferenceRadius != 2 {
 		t.Fatal(limits)
 	}

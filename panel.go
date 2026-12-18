@@ -24,6 +24,7 @@ var panelTemplates = template.Must(template.ParseFS(panelFiles, "web/*.html"))
 const passwordCost = 12
 
 type panelPage struct {
+	DraftDelay        int
 	DialogMode        dialogMode
 	Sandbox           bool
 	Timezones timezoneSettings
@@ -94,6 +95,7 @@ func registerPanel(mux *http.ServeMux, db *sql.DB, domain string, dummyHash []by
 	mux.Handle("GET /dialogs/{provider}/{account}/{conversation}", requireAccount(db, domain, true, false, showDialogs(db, credentials)))
 	mux.Handle("POST /dialogs/{provider}/{account}/{conversation}/phone", requireAccount(db, domain, true, false, addChatPhone(db)))
 	mux.Handle("POST /dialogs/{provider}/{account}/{conversation}/queue", requireAccount(db, domain, true, false, updateChatQueue(db)))
+	mux.Handle("POST /dialogs/{provider}/{account}/{conversation}/draft", requireAccount(db, domain, true, false, requestDraft(db)))
 	mux.Handle("POST /dialogs/{provider}/{account}/{conversation}/mode", requireAccount(db, domain, true, false, saveDialogMode(db)))
 	mux.Handle("POST /settings/dialog-mode", requireAccount(db, domain, true, true, saveDialogMode(db)))
 	sandbox := requireAccount(db, domain, true, true, showSandbox(db, credentials))

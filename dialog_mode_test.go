@@ -178,6 +178,7 @@ func testChatQueue(t *testing.T, db *sql.DB, other, org int64) {
 			t.Fatalf("queue status %d, want %d", w.Code, status)
 		}
 	}
+	if _,err:=db.Exec("UPDATE tenants SET dialog_hints=false WHERE id=$1",org);err!=nil {t.Fatal(err)}
 	add(-3600, false)
 	check("waiting", 0, 0, 0)
 	add(1, false)
@@ -213,6 +214,7 @@ func testChatQueue(t *testing.T, db *sql.DB, other, org int64) {
 	check("", 0, 0, 1)
 	add(5, false)
 	check("unread", 1, 1, 1)
+	testLiveDrafts(t,db,org,key,add)
 	if _, err := db.Exec("DELETE FROM messages WHERE tenant_id=$1", org); err != nil {
 		t.Fatal(err)
 	}

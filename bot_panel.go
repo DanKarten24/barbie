@@ -253,6 +253,11 @@ func saveBotTurn(ctx context.Context, db *sql.DB, tenantID int64, login, id, sou
 		return err
 	}
 	defer tx.Rollback()
+	if job, ok := ctx.Value(draftJobKey{}).(*draftJob); ok {
+		if err := job.publish(ctx, tx, turn); err != nil {
+			return err
+		}
+	}
 	if expected == 0 {
 		_, err = tx.ExecContext(ctx, `INSERT INTO pilot_conversations (tenant_id,login,id,source) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, tenantID, login, id, source)
 		if err != nil {

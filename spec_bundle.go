@@ -63,6 +63,12 @@ type botReadLimits struct {
 }
 
 type botModelLimits struct {
+	DraftWorkers int `yaml:"draft_workers"`
+	DraftClaims int `yaml:"draft_claim_attempts"`
+	DraftDelay int `yaml:"draft_delay_minutes"`
+	DraftFreshHours int `yaml:"draft_fresh_hours"`
+	DraftWarnMinutes int `yaml:"draft_warn_minutes"`
+	DraftJobSeconds int `yaml:"draft_job_seconds"`
 	QualityHistoryMessages int `yaml:"quality_history_messages"`
 	QualityOutputTokens int `yaml:"quality_output_tokens"`
 	QualityConcurrency int `yaml:"quality_concurrency"`
@@ -473,6 +479,25 @@ func compileSpecBundle(bundle specBundle) (*specBundle, error) {
 	}
 	if limits.HistoryReferenceRadius < 1 || limits.HistoryReferenceRadius > limits.HistoryReferenceLines {
 		return nil, errors.New(orchestratorPath + ": invalid bot_model_limits.history_reference_radius")
+	}
+	for _, setting := range []struct {
+		key string
+		value, upper int
+	}{
+		{"draft_workers", limits.DraftWorkers, 8},
+		{"draft_claim_attempts", limits.DraftClaims, 5},
+		{"draft_fresh_hours", limits.DraftFreshHours, 24},
+		{"draft_warn_minutes", limits.DraftWarnMinutes, 1440},
+		{"draft_job_seconds", limits.DraftJobSeconds, 7200},
+	} {
+		if setting.value < 1 || setting.value > setting.upper {
+			return nil, errors.New(orchestratorPath + ": invalid bot_model_limits." + setting.key)
+		}
+	}
+	switch limits.DraftDelay {
+	case 1, 2, 5, 10:
+	default:
+		return nil, errors.New(orchestratorPath + ": invalid bot_model_limits.draft_delay_minutes")
 	}
 	if limits.HistoryRefreshAttempts < 1 || limits.HistoryRefreshAttempts > 4 {
 		return nil, errors.New(orchestratorPath + ": invalid bot_model_limits.history_refresh_attempts")

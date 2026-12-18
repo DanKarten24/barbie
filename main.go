@@ -140,6 +140,9 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	for range activeSpecBundle.modelLimits.DraftWorkers {
+		go runDraftWorker(ctx, db, credentials)
+	}
 	go runDialogProfiles(ctx, db, credentials)
 	go runHistorySync(ctx, db, credentials)
 	go runBotDebugCleanup(ctx, db)

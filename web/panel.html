@@ -108,7 +108,16 @@
           <option value="hints" {{if .DialogMode.DefaultHints}}selected{{end}}>Полуавто</option>
           <option value="manual" {{if not .DialogMode.DefaultHints}}selected{{end}}>Оператор</option>
         </select>
-        <small>В режиме «Полуавто» бот готовит пример ответа без отправки клиенту.</small>
+        <small>В режиме «Полуавто» бот готовит черновик без отправки клиенту.</small>
+        <label for="draft-delay">Интервал перед ответом</label>
+        <select id="draft-delay" name="delay">
+          <option value="0" {{if eq .DraftDelay 0}}selected{{end}}>Без интервала</option>
+          <option value="1" {{if eq .DraftDelay 1}}selected{{end}}>1 минута</option>
+          <option value="2" {{if eq .DraftDelay 2}}selected{{end}}>2 минуты</option>
+          <option value="5" {{if eq .DraftDelay 5}}selected{{end}}>5 минут</option>
+          <option value="10" {{if eq .DraftDelay 10}}selected{{end}}>10 минут</option>
+        </select>
+        <small>Каждое новое сообщение клиента запускает отсчёт заново.</small>
         <button class="submit" type="submit">Сохранить</button>
       </form>
       <form class="integration-form" id="debug" method="post" action="/settings/debug">
@@ -198,9 +207,9 @@
       <div class="inbox">
         <div class="inbox-tools"><h1>Чаты</h1>
           <div class="queue-tabs" role="group" aria-label="Фильтр чатов">
-            <button type="button" data-queue="" aria-pressed="{{eq .Queue.Filter ""}}">Все <b>{{.Queue.Total}}</b></button>
-            <button type="button" data-queue="unread" aria-pressed="{{eq .Queue.Filter "unread"}}">Непрочитанные <b>{{.Queue.Unread}}</b></button>
-            <button type="button" data-queue="waiting" aria-pressed="{{eq .Queue.Filter "waiting"}}">Ждут ответа <b>{{.Queue.Waiting}}</b></button>
+            <button type="button" data-queue="" aria-pressed="{{eq .Queue.Filter ""}}">Все</button>
+            <button type="button" data-queue="bot" aria-pressed="{{eq .Queue.Filter "bot"}}">Бот <b{{if not .Queue.Bot}} hidden{{end}}>{{.Queue.Bot}}</b></button>
+            <button type="button" data-queue="waiting" aria-pressed="{{eq .Queue.Filter "waiting"}}">Требуют внимания <b{{if not .Queue.Waiting}} hidden{{end}}>{{.Queue.Waiting}}</b></button>
           </div>
           <input type="search" id="dialog-search" aria-label="Поиск по имени, телефону или сообщению" placeholder="Имя, телефон или сообщение" maxlength="160" autocomplete="off">
           <small id="search-status" role="status"></small>
@@ -234,8 +243,8 @@
             <div class="visit-body" aria-live="polite"></div>
           </dialog>
         </header>
-        <div class="queue-action" {{if not .Waiting}}hidden{{end}}>
-          <span>Ждёт ответа</span>
+        <div class="queue-action" {{if not (or .Waiting (eq .DraftStatus "queued") (eq .DraftStatus "running"))}}hidden{{end}}>
+          <span>{{if .Waiting}}Ждёт ответа{{else}}В работе у бота{{end}}</span>
           <button type="button" id="resolve-chat" disabled>Ответ не нужен</button>
         </div>
         <div class="queue-error" role="status"></div>
@@ -255,7 +264,7 @@
             {{end}}
           </div>
         </div>
-        {{if or $.ShowDialogPreview $.DialogReplay}}<div class="chat-preview-dock"{{if not $.ShowDialogPreview}} hidden{{end}}><div class="preview-resize" role="separator" aria-label="Высота панели бота" aria-orientation="horizontal" tabindex="0"></div><div id="preview-loading" class="preview-loading"{{if not $.ShowDialogPreview}} hidden{{end}} role="status" aria-label="Генерация ответа"><span aria-hidden="true"></span></div>
+        <div class="chat-preview-dock"{{if not $.ShowDialogPreview}} hidden{{end}}><div class="preview-resize" role="separator" aria-label="Высота панели бота" aria-orientation="horizontal" tabindex="0"></div><div id="preview-loading" class="preview-loading"{{if not $.ShowDialogPreview}} hidden{{end}} role="status" aria-label="Загрузка ответа"><span aria-hidden="true"></span></div>
         <iframe onload="document.getElementById('preview-loading').hidden = true" title="Пример ответа"{{if $.ShowDialogPreview}} src="/dialogs/{{.Provider}}/{{.AccountID}}/{{.ConversationID}}?preview=1"{{end}} class="chat-example"></iframe></div>
         <script>
           (() => {
@@ -263,7 +272,7 @@
             const dock = handle.parentElement;
             const key = "barbie_preview_height";
             const saved = document.cookie.match(/(?:^|;\s*)barbie_preview_height=(\d+)(?:;|$)/);
-            let preferred = saved ? Number(saved[1]) : dock.offsetHeight;
+            let preferred = saved ? Number(saved[1]) : 196;
             let drag;
             const apply = () => {
               const max = Math.floor(window.innerHeight / 2);
@@ -305,7 +314,10 @@
             apply();
           })();
         </script>
-        {{end}}
+        <div class="manual-composer">
+          <textarea id="manual-text" rows="2" placeholder="Напишите сообщение…" aria-label="Сообщение клиенту" data-user="{{$.Login}}" maxlength="12000"></textarea>
+          <div><small role="status">Для отправки скопируйте текст в Umnico</small><button type="button" class="phone-outline" disabled>Копировать</button></div>
+        </div>
       </section>
       <section class="client-card" aria-label="Карточка клиента">
         <h2>Клиент</h2>
@@ -386,7 +398,7 @@
 {{define "dialog-list"}}
 <section class="dialog-list" data-through="{{.DialogThrough}}" aria-label="Список чатов"
   data-filter="{{.Queue.Filter}}" data-total="{{.Queue.Total}}" data-unread="{{.Queue.Unread}}" data-waiting="{{.Queue.Waiting}}"
-  {{with .SelectedDialog}}data-head="{{.HeadID}}" data-new="{{.Unread}}" data-pending="{{.Waiting}}"{{end}}>
+  data-bot="{{.Queue.Bot}}" {{with .SelectedDialog}}data-head="{{.HeadID}}" data-new="{{.Unread}}" data-pending="{{.Waiting}}" data-draft="{{.DraftStatus}}" data-token="{{.DraftToken}}" data-can-draft="{{.CanDraft}}"{{end}}>
   {{if .Sandbox}}<h1>Чаты</h1>{{end}}
   {{if and .Admin (not .Queue.Filter)}}
   <a class="sandbox-entry" href="/sandbox"{{if .Sandbox}} aria-current="page"{{end}}>
@@ -407,14 +419,17 @@
       </span>
     </span>
     <span class="dialog-meta"><span class="queue-time">{{if .Unread}}<span class="queue-dot" role="img" aria-label="Не прочитано" title="Не прочитано"></span>{{end}}<time class="dialog-date" datetime="{{.Timestamp}}" title="{{.TimeHint}}">{{.Date}}</time></span>
-      {{if .Waiting}}<small class="queue-wait">Ждёт ответа</small>{{end}}
+      {{if eq .DraftStatus "silent"}}<small>Ответ не нужен</small>
+      {{else if eq .DraftStatus "running"}}<small>Бот отвечает</small>
+      {{else if eq .DraftStatus "queued"}}<small>В очереди</small>
+      {{else if .Waiting}}<small class="queue-wait">{{if eq .DraftStatus "ready"}}Проверить ответ{{else if eq .DraftStatus "handoff"}}Передан оператору{{else if eq .DraftStatus "failed"}}Ошибка бота{{else}}Ждёт ответа{{end}}</small>{{end}}
       {{if .Mode.Override.Valid}}
         {{if .Mode.Hints}}<small class="mode-hints">Полуавто</small>{{else}}<small>Оператор</small>{{end}}
       {{end}}
     </span>
   </a>
   {{else}}
-  <p class="dialog-empty">{{if eq .Queue.Filter "unread"}}Нет непрочитанных чатов{{else if eq .Queue.Filter "waiting"}}Нет чатов в ожидании ответа{{else}}Чаты не найдены{{end}}</p>
+  <p class="dialog-empty">{{if eq .Queue.Filter "bot"}}У бота нет чатов{{else if eq .Queue.Filter "waiting"}}Нет чатов, требующих внимания{{else}}Чаты не найдены{{end}}</p>
   {{end}}
   {{if .MoreDialogs}}<button type="button" class="older load-older-dialogs">Загрузить старее</button>{{end}}
 </section>
@@ -431,8 +446,41 @@
     <button id="open-preview-debug" class="preview-debug-button" type="button" aria-label="Debug" title="Debug" aria-haspopup="dialog"><span aria-hidden="true">☷</span></button>
     {{end}}
     <a class="preview-debug-button preview-refresh" href="?preview=1{{if .Through}}&amp;through={{.Through}}{{end}}" onclick="const status = window.parent.document.getElementById('preview-loading'); if (status) { if (!status.hidden) return false; status.hidden = false; }" aria-label="Сформировать ответ заново" title="Сформировать ответ заново"><span aria-hidden="true">↻</span></a>
-    <span style="margin-left:auto">{{if .Through}}Тест по выбранному сообщению{{else}}Ручной режим{{end}}</span>
+    {{if .Through}}<button type="button" class="preview-debug-button" onclick="window.parent.location.reload()">К текущему ответу</button>{{end}}
   </div>
+  {{template "draft-body" .}}
+</section>
+</body></html>
+{{end}}
+
+{{define "live-draft"}}
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><link rel="stylesheet" href="/assets/panel.css"><script defer src="/assets/trace.js"></script></head>
+<body class="preview-page">
+<section class="integration-form preview-panel live-draft" data-message="{{.Message}}" data-token="{{.Token}}">
+  <div class="chat-example-mode">
+    {{if eq .Status "queued"}}
+      {{if gt .Seconds 0}}<span data-seconds="{{.Seconds}}">Бот начнёт обработку через {{.Seconds}} секунд.</span>
+      <button data-command="start">Начать сейчас</button>{{else}}В очереди на обработку{{end}}
+    {{else if eq .Status "running"}}<span>Бот формирует ответ…</span>
+    {{else if not .Status}}<button data-command="start">Сформировать ответ</button>
+    {{else}}
+      <strong>{{if eq .Status "silent"}}Бот решил, что ответ не нужен{{else if eq .Status "failed"}}Не удалось подготовить ответ{{else if eq .Status "handoff"}}Передано оператору{{else if eq .Status "rejected"}}Черновик отклонён{{else}}Черновик бота{{end}}</strong>
+      {{if and .Debug .Turn.TraceID}}<button id="open-preview-debug" class="preview-debug-button" aria-label="Debug">☷</button>{{end}}
+      {{if ne .Status "handoff"}}<button data-command="retry" title="Сформировать заново">{{if eq .Status "failed"}}Повторить{{else}}↻ Заново{{end}}</button>{{end}}
+      {{if eq .Status "ready"}}<button data-command="reject">Отклонить</button>{{end}}
+    {{end}}
+  </div>
+  {{if or (eq .Status "ready") (eq .Status "handoff")}}
+    <small class="draft-warn" data-after="{{.WarnAfter}}"{{if not .Warn}} hidden{{end}}>Ответ подготовлен ранее. Проверьте свободное время перед отправкой.</small>
+  {{end}}
+  {{if .Turn.TraceID}}{{template "draft-body" .}}{{end}}
+  <small role="status" class="draft-feedback"></small>
+</section>
+</body></html>
+{{end}}
+
+{{define "draft-body"}}
   {{with .Turn.HistoryContext}}{{if not .Complete}}<p role="status">История загружена частично. Проверьте переписку перед использованием ответа.</p>{{end}}{{end}}
   {{if .Error}}<p>{{.Error}}</p>{{else if not .Turn.NoReply}}
     {{range .Turn.Messages}}<article class="chat-bubble bot-example"><p>{{.Text}}</p></article>{{end}}
@@ -456,6 +504,4 @@
     });
   </script>
   {{end}}
-</section>
-</body></html>
 {{end}}
